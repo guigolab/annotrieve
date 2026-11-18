@@ -7,6 +7,7 @@ import { GenesEmptyState } from "@/components/genes/genes-empty-state"
 import { GenesErrorAlert } from "@/components/genes/genes-error-alert"
 import { GenesAnnotationsView } from "@/components/genes/genes-annotations-view"
 import { GenesOverviewSection } from "@/components/genes/genes-overview"
+import { GenesExportMenu } from "@/components/genes/genes-export-menu"
 import { GenesPrefixSheet } from "@/components/genes/genes-prefix-sheet"
 import { GenesQueryBar } from "@/components/genes/genes-query-bar"
 import { formatGenesStat } from "@/components/genes/genes-stat"
@@ -70,31 +71,23 @@ function GenesPageContent() {
       )}
 
       <header className="z-10 shrink-0 border-b border-border/60 bg-background/95 supports-[backdrop-filter]:bg-background/75 backdrop-blur-sm">
-        <div className="flex flex-col gap-2.5 px-3 py-2.5 sm:px-4 lg:px-6 sm:py-3">
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-            <div className="min-w-0 flex-1">
+        <div className="flex flex-col gap-2 px-3 py-2.5 sm:px-4 lg:px-6 sm:py-3">
+          {explorer.showResults ? null : (
+            <div className="min-w-0">
               <h1 className="text-lg font-semibold tracking-tight text-foreground sm:text-2xl leading-tight">
                 Genes
               </h1>
-              <p className="text-xs text-muted-foreground sm:text-sm tabular-nums leading-tight truncate">
+              <p className="text-xs text-muted-foreground sm:text-sm leading-tight">
                 {summaryLabel}
               </p>
             </div>
-            {explorer.showResults ? (
-              <GenesViewTabs
-                view={explorer.view}
-                onViewChange={explorer.setView}
-                annotationTotal={explorer.annotationTotal}
-                pinCount={pinCount}
-                className="w-full sm:w-auto"
-              />
-            ) : null}
-          </div>
+          )}
 
           <GenesQueryBar
             queryText={geneSet.queryText}
             onQueryTextChange={geneSet.setQueryText}
-            onSearch={() => geneSet.runSearch()}
+            onCommitDraft={geneSet.commitDraft}
+            onKeepPrefix={geneSet.applyPrefixTerm}
             onOpenPrefix={() => geneSet.openPrefix()}
             onPasteCommit={geneSet.commitPaste}
             queryNames={geneSet.queryNames}
@@ -109,8 +102,40 @@ function GenesPageContent() {
             includeTaxa={explorer.includeTaxa}
             excludeTaxa={explorer.excludeTaxa}
             onApplyTaxa={explorer.setTaxa}
+            includeTaxids={explorer.includeTaxids}
+            excludeTaxids={explorer.excludeTaxids}
             editorOpenSignal={editorOpenSignal}
+            trailing={
+              explorer.showResults ? (
+                <>
+                  <span className="hidden whitespace-nowrap text-sm tabular-nums text-muted-foreground lg:inline">
+                    {summaryLabel}
+                  </span>
+                  <GenesExportMenu
+                    adapter={explorer.adapter}
+                    getPipeline={explorer.getAnnotationsPipeline}
+                    activeTerms={explorer.adapterTerms}
+                    includeTaxids={explorer.includeTaxids}
+                    excludeTaxids={explorer.excludeTaxids}
+                    scopeTotal={explorer.overviewAnnotationTotal}
+                    view={explorer.view}
+                    onViewChange={explorer.setView}
+                    pinCount={pinCount}
+                  />
+                </>
+              ) : null
+            }
           />
+
+          {explorer.showResults ? (
+            <GenesViewTabs
+              view={explorer.view}
+              onViewChange={explorer.setView}
+              annotationTotal={explorer.annotationTotal}
+              pinCount={pinCount}
+              className="w-full sm:w-auto"
+            />
+          ) : null}
         </div>
       </header>
 
@@ -170,8 +195,6 @@ function GenesPageContent() {
                   overviewTotal={explorer.overviewAnnotationTotal}
                   activeTerms={explorer.adapterTerms}
                   activeNames={explorer.active}
-                  includeTaxids={explorer.includeTaxids}
-                  excludeTaxids={explorer.excludeTaxids}
                   sources={explorer.sources}
                   sourceCounts={explorer.sourceCounts}
                   onToggleSource={explorer.toggleSource}

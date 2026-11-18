@@ -41,8 +41,6 @@ import {
 import type { GenesListFilters } from "@/lib/genes/list-filters"
 import type { GenesDrawer } from "@/lib/genes/store"
 import { GENES_TSV_DOWNLOAD_CAP } from "@/lib/genes/ui"
-import { GenesLociExport } from "@/components/genes/genes-loci-export"
-import { planLociExport } from "@/lib/genes/loci-export"
 import { cn } from "@/lib/utils"
 
 interface GenesAnnotationsViewProps {
@@ -57,8 +55,6 @@ interface GenesAnnotationsViewProps {
   overviewTotal: number
   activeTerms: ResolvedTerm[]
   activeNames: string[]
-  includeTaxids: number[]
-  excludeTaxids: number[]
   sources: Set<number>
   sourceCounts: Map<number, number>
   onToggleSource: (code: number) => void
@@ -98,8 +94,6 @@ export function GenesAnnotationsView({
   overviewTotal,
   activeTerms,
   activeNames,
-  includeTaxids,
-  excludeTaxids,
   sources,
   sourceCounts,
   onToggleSource,
@@ -325,36 +319,6 @@ export function GenesAnnotationsView({
     [drawer, annotationIdsInOrder, rows, onOpenDrawer],
   )
 
-  const onDownload = useCallback(() => {
-    if (!adapter || !pipeline) return
-    const anns = pipeline.annotations
-      .slice(0, GENES_TSV_DOWNLOAD_CAP)
-      .map((a) => a.row)
-    const matched = pipeline.annotations
-      .slice(0, GENES_TSV_DOWNLOAD_CAP)
-      .map((a) => a.k)
-    const tsv = hitsToTsv(anns, adapter.terms, matched)
-    const blob = new Blob([tsv], { type: "text/tab-separated-values" })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement("a")
-    a.href = url
-    a.download = "genes-hits.tsv"
-    a.click()
-    URL.revokeObjectURL(url)
-  }, [adapter, pipeline])
-
-  const lociPlan = useMemo(
-    () =>
-      planLociExport({
-        names: activeTerms.map((t) => t.id),
-        includeTaxids,
-        excludeTaxids,
-        visibleIds: (pipeline?.annotations ?? []).map((a) => a.row.annotationId),
-        scopeTotal: overviewTotal,
-      }),
-    [activeTerms, includeTaxids, excludeTaxids, pipeline, overviewTotal],
-  )
-
   const assemblyName = useMemo(() => {
     if (!drawer || !adapter) return null
     return (
@@ -394,11 +358,6 @@ export function GenesAnnotationsView({
           visibleTotal={visibleTotal}
           showReset={showReset}
           onReset={onReset}
-          onDownload={onDownload}
-          exportActions={
-            <GenesLociExport plan={lociPlan} disabled={!adapter || loading} />
-          }
-          downloadDisabled={!adapter || loading}
         />
 
         {loading && !pipeline ? (

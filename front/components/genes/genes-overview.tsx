@@ -1,5 +1,6 @@
 "use client"
 
+import { useRegisterExport } from "@/lib/genes/export-registry"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Dna } from "lucide-react"
 
@@ -178,6 +179,19 @@ export function GenesOverviewSection({
 
   const empty = !loading && (!roots.length || !columns.length)
 
+  const heatmapExport = useMemo(
+    () =>
+      empty || loading
+        ? null
+        : {
+            formats: ["svg", "png", "tsv"],
+            run: (format: string) => onExportHeatmap(format as HeatmapExportFormat),
+            busy: exporting,
+          },
+    [empty, loading, exporting, onExportHeatmap],
+  )
+  useRegisterExport("heatmap", heatmapExport)
+
   return (
     <div
       className={cn(
@@ -195,9 +209,6 @@ export function GenesOverviewSection({
           onViewRankChange={onViewRankChange}
           unit={unit}
           onUnitChange={onUnitChange}
-          onExport={onExportHeatmap}
-          exportDisabled={!roots.length || !columns.length}
-          exporting={exporting}
           zeroHitCount={zeroHitCount}
           onReviewZeroHits={onReviewZeroHits}
         />

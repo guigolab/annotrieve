@@ -45,10 +45,6 @@ interface GenesAnnotationsToolbarProps {
   visibleTotal: number
   showReset: boolean
   onReset: () => void
-  onDownload: () => void
-  /** Extra export actions rendered before Download TSV (for example the loci export). */
-  exportActions?: ReactNode
-  downloadDisabled?: boolean
   className?: string
 }
 
@@ -67,9 +63,6 @@ export function GenesAnnotationsToolbar({
   visibleTotal,
   showReset,
   onReset,
-  onDownload,
-  exportActions,
-  downloadDisabled,
   className,
 }: GenesAnnotationsToolbarProps) {
   const searchRef = useRef<HTMLInputElement>(null)
@@ -282,25 +275,6 @@ export function GenesAnnotationsToolbar({
         </PopoverContent>
       </Popover>
 
-      <div className="ml-auto flex items-center gap-2">
-        {exportActions}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-9 gap-1.5 text-xs"
-          disabled={downloadDisabled || visibleTotal === 0}
-          onClick={onDownload}
-        >
-          <Download className="h-3.5 w-3.5" />
-          Download TSV
-          {visibleTotal > GENES_TSV_DOWNLOAD_CAP ? (
-            <span className="text-muted-foreground">
-              (first {GENES_TSV_DOWNLOAD_CAP.toLocaleString()})
-            </span>
-          ) : null}
-        </Button>
-      </div>
     </GenesViewToolbar>
   )
 }

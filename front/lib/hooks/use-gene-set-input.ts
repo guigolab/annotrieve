@@ -106,6 +106,25 @@ export function useGeneSetInput() {
     return { openedPrefix: false as const, committed: ok }
   }, [commitNames, setQueryText])
 
+  /**
+   * Enter in the add-genes field: add exact names and valid prefix terms (`seleno*`) as typed.
+   * Only a malformed wildcard (`se*`, `sel*no`) goes to the prefix sheet to be fixed.
+   */
+  const commitDraft = useCallback(() => {
+    const text = useGenesStore.getState().queryText
+    const tokens = tokenizeGeneQuery(text)
+    const bad = tokens.filter((t) => t.includes("*") && !isPrefixTerm(t))
+    const good = tokens.filter((t) => !bad.includes(t))
+    if (good.length) {
+      commitNames(good, { leaveQueryText: bad.join(", ") })
+    } else if (bad.length) {
+      setQueryText(bad.join(", "))
+    }
+    if (bad.length) {
+      dispatch({ type: "open", seed: bad[0]!.replace(/\*+$/, "").trim() })
+    }
+  }, [commitNames, setQueryText])
+
   const openPrefix = useCallback(
     (explicitSeed?: string) => {
       if (explicitSeed != null && explicitSeed !== "") {
@@ -298,6 +317,7 @@ export function useGeneSetInput() {
     queryNames,
     nameCount,
     runSearch,
+    commitDraft,
     openPrefix,
     cancelPrefix,
     applyPrefix,

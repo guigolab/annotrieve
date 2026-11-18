@@ -2,15 +2,10 @@
 
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { Download, Loader2, MapPin } from "lucide-react"
+import { Download, Loader2 } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover"
 import {
   downloadLoci,
   lociExportUrl,
@@ -24,7 +19,8 @@ type Format = "tsv" | "bed"
 
 interface GenesLociExportProps {
   plan: LociExportPlan
-  disabled?: boolean
+  /** Called after a download starts (for example to close the menu). */
+  onDone?: () => void
 }
 
 /**
@@ -32,8 +28,7 @@ interface GenesLociExportProps {
  * end, strand and a ready GFF slice link. Follows the table (gene terms, scope, and the
  * annotations currently shown).
  */
-export function GenesLociExport({ plan, disabled }: GenesLociExportProps) {
-  const [open, setOpen] = useState(false)
+export function GenesLociExport({ plan, onDone }: GenesLociExportProps) {
   const [format, setFormat] = useState<Format>("tsv")
   const [includeAlias, setIncludeAlias] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -42,7 +37,7 @@ export function GenesLociExport({ plan, disabled }: GenesLociExportProps) {
 
   const size = useQuery({
     queryKey: ["genes-loci-size", params],
-    enabled: open && params.names.length > 0,
+    enabled: params.names.length > 0,
     staleTime: 5 * 60 * 1000,
     queryFn: ({ signal }) => searchLoci({ ...params, dry_run: true }, { signal }),
   })
@@ -63,14 +58,14 @@ export function GenesLociExport({ plan, disabled }: GenesLociExportProps) {
       document.body.appendChild(a)
       a.click()
       a.remove()
-      setOpen(false)
+      onDone?.()
       return
     }
     setBusy(true)
     try {
       const { blob, filename } = await downloadLoci(params, format)
       triggerBlobDownload(blob, filename)
-      setOpen(false)
+      onDone?.()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Locus export failed")
     } finally {
@@ -79,28 +74,7 @@ export function GenesLociExport({ plan, disabled }: GenesLociExportProps) {
   }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-9 gap-1.5 text-xs"
-          disabled={disabled}
-        >
-          <MapPin className="h-3.5 w-3.5" />
-          Loci
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 space-y-3 p-3">
-        <div className="space-y-0.5">
-          <p className="text-sm font-semibold tracking-tight">Gene coordinates</p>
-          <p className="text-xs text-muted-foreground">
-            One row per matching gene, with seqid, start, end, strand and a link to
-            the GFF slice.
-          </p>
-        </div>
-
+    <div className="space-y-3">
         <div className="rounded-md bg-muted/40 px-2.5 py-2 text-xs">
           {size.isFetching ? (
             <span className="flex items-center gap-1.5 text-muted-foreground">
@@ -178,7 +152,6 @@ export function GenesLociExport({ plan, disabled }: GenesLociExportProps) {
           )}
           Download {format.toUpperCase()}
         </Button>
-      </PopoverContent>
-    </Popover>
+    </div>
   )
 }

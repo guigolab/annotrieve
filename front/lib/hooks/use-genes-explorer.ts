@@ -293,6 +293,21 @@ export function useGenesExplorer() {
     })
   }, [adapter, filter, taxonIndex, keep, sort, sortDir, search, view])
 
+  /** The annotations table for the current filters, computed on demand (exports from any view). */
+  const getAnnotationsPipeline = useCallback(() => {
+    if (!adapter) return null
+    return runAnnotationsPipeline({
+      adapter,
+      filter,
+      taxonIndex,
+      keep,
+      group: "none",
+      sort,
+      sortDir,
+      search,
+    })
+  }, [adapter, filter, taxonIndex, keep, sort, sortDir, search])
+
   const coverageData = useMemo(
     () =>
       adapter
@@ -403,6 +418,7 @@ export function useGenesExplorer() {
     annotationTotal,
     overviewAnnotationTotal,
     overviewSpeciesTotal,
+    getAnnotationsPipeline,
     taxonIndex,
 
     isLoading,

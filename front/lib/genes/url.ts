@@ -86,7 +86,6 @@ export function listFiltersFromUrlState(
     includeNames,
     nameMatch: state.gm,
     includeCells,
-    includeAnnotationIds: [],
   }
 }
 

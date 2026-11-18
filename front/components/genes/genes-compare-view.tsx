@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { Pin } from "lucide-react"
+import { toast } from "sonner"
 
 import {
   GenesCompareTracks,
@@ -10,7 +11,14 @@ import {
 import { GenesCompareToolbar } from "@/components/genes/genes-compare-toolbar"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import { postSequences, XrefsApiError } from "@/lib/api/xrefs"
 import { useCompareStore } from "@/lib/genes/compare-store"
+import {
+  buildSequencesBody,
+  sequencesDownloadReady,
+  triggerBlobDownload,
+  type SequencesDownloadParams,
+} from "@/lib/genes/sequences-download"
 import { toastUndo } from "@/lib/genes/toast-undo"
 import { cn } from "@/lib/utils"
 
@@ -36,11 +44,33 @@ export function GenesCompareView({
   const [zoom, setZoom] = useState(1)
   const [featureMode, setFeatureMode] =
     useState<CompareFeatureMode>("all")
+  const [resolvedMap, setResolvedMap] = useState<
+    Record<string, string | null>
+  >({})
+  const [downloading, setDownloading] = useState(false)
 
   const pinKey = pins.map((p) => p.id).join(",")
   useEffect(() => {
     setZoom(1)
   }, [pinKey])
+
+  const onResolvedTranscripts = useCallback(
+    (map: Record<string, string | null>) => {
+      setResolvedMap((prev) => {
+        const keys = Object.keys(map)
+        if (
+          keys.length === Object.keys(prev).length &&
+          keys.every((k) => prev[k] === map[k])
+        ) {
+          return prev
+        }
+        return map
+      })
+    },
+    [],
+  )
+
+  const downloadReady = sequencesDownloadReady(pins, resolvedMap)
 
   const onClear = useCallback(() => {
     const snapshot = [...useCompareStore.getState().pins]
@@ -70,6 +100,37 @@ export function GenesCompareView({
   const zoomIn = useCallback(() => {
     setZoom((z) => Math.min(ZOOM_MAX, Math.round(z * ZOOM_STEP * 100) / 100))
   }, [])
+
+  const onDownload = useCallback(
+    async (params: SequencesDownloadParams) => {
+      const body = buildSequencesBody(pins, resolvedMap, params)
+      if (!body) {
+        toast.error("Waiting for transcript models…")
+        return
+      }
+      setDownloading(true)
+      try {
+        const result = await postSequences(body)
+        triggerBlobDownload(result.blob, result.filename)
+        toast.success(
+          `Downloaded ${result.sequenceCount} sequence${
+            result.sequenceCount === 1 ? "" : "s"
+          }`,
+        )
+      } catch (err) {
+        const message =
+          err instanceof XrefsApiError
+            ? err.message
+            : err instanceof Error
+              ? err.message
+              : "Sequence download failed"
+        toast.error(message)
+      } finally {
+        setDownloading(false)
+      }
+    },
+    [pins, resolvedMap],
+  )
 
   if (!pins.length) {
     return (
@@ -118,12 +179,16 @@ export function GenesCompareView({
         onZoomIn={zoomIn}
         onClear={onClear}
         onAddGenes={onGoToAnnotations}
+        downloadDisabled={!downloadReady}
+        downloading={downloading}
+        onDownload={onDownload}
       />
 
       <GenesCompareTracks
         pins={pins}
         onSetTranscript={setPinTranscript}
         onRemovePin={onRemovePin}
+        onResolvedTranscripts={onResolvedTranscripts}
         zoom={zoom}
         featureMode={featureMode}
       />

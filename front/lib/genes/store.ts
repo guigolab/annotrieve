@@ -22,12 +22,6 @@ import {
   type GenesListFilters,
 } from "@/lib/genes/list-filters"
 import { MAX_NAMES_GET } from "@/lib/genes/prefix"
-import {
-  EMPTY_SELECTION,
-  reduceSelection,
-  type DistributionSelection,
-  type SelectionAction,
-} from "@/lib/genes/selection"
 import type { SelectedTaxon } from "@/lib/genes/taxa"
 import { taxidsOf } from "@/lib/genes/taxa"
 import { uniqueNames } from "@/lib/genes/tokenize"
@@ -59,15 +53,8 @@ export interface GenesState {
    * Not a user-facing Review UI concept (removed in P2).
    */
   excluded: Set<string>
-  /** Include-only Annotations list filters (Show only hand-off). */
+  /** Include-only Annotations list filters. */
   listFilters: GenesListFilters
-  /** In-memory Annotations table multi-select (rows = annotation ids). */
-  annotationsSelection: DistributionSelection
-  /** Anchor for Annotations table selection. */
-  annotationsSelectionAnchor: {
-    row: string | null
-    col: string | null
-  }
   sources: Set<number>
   coverage: CoverageRange | null
   keep: KeepPolicy
@@ -104,11 +91,6 @@ export interface GenesState {
   setCoverage: (range: CoverageRange | null, termCount: number) => void
   setListFilters: (filters: GenesListFilters) => void
   patchListFilters: (patch: Partial<GenesListFilters>) => void
-  dispatchAnnotationsSelection: (action: SelectionAction) => void
-  clearAnnotationsSelection: () => void
-  setAnnotationsSelectionAnchor: (
-    anchor: Partial<GenesState["annotationsSelectionAnchor"]>,
-  ) => void
   setKeep: (keep: KeepPolicy) => void
   setGroup: (group: GroupMode) => void
   setSort: (sort: AnnotationsSort | null, sortDir?: AnnotationsSortDir) => void
@@ -175,8 +157,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
   queryNames: [],
   excluded: new Set(),
   listFilters: { ...EMPTY_LIST_FILTERS },
-  annotationsSelection: EMPTY_SELECTION,
-  annotationsSelectionAnchor: { row: null, col: null },
   sources: defaultSources(),
   coverage: null,
   keep: DEFAULT_KEEP,
@@ -200,8 +180,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
       queryNames: names,
       drawer: null,
       listFilters: { ...EMPTY_LIST_FILTERS },
-      annotationsSelection: EMPTY_SELECTION,
-      annotationsSelectionAnchor: { row: null, col: null },
     }),
   setExcluded: (excluded) =>
     set({ excluded, drawer: null }),
@@ -236,23 +214,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
       drawer: null,
     })
   },
-
-  dispatchAnnotationsSelection: (action) => {
-    const next = reduceSelection(get().annotationsSelection, action)
-    set({ annotationsSelection: next })
-  },
-  clearAnnotationsSelection: () =>
-    set({
-      annotationsSelection: EMPTY_SELECTION,
-      annotationsSelectionAnchor: { row: null, col: null },
-    }),
-  setAnnotationsSelectionAnchor: (anchor) =>
-    set({
-      annotationsSelectionAnchor: {
-        ...get().annotationsSelectionAnchor,
-        ...anchor,
-      },
-    }),
 
   setKeep: (keep) => set({ keep }),
   setGroup: (group) => set({ group }),
@@ -338,8 +299,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
       sort: DEFAULT_SORT,
       sortDir: DEFAULT_SORT_DIR,
       search: "",
-      annotationsSelection: EMPTY_SELECTION,
-      annotationsSelectionAnchor: { row: null, col: null },
       drawer: null,
       // Does not clear viewRank / unit / queryNames / pins
     }),
@@ -349,8 +308,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
       queryText: "",
       excluded: new Set(),
       listFilters: { ...EMPTY_LIST_FILTERS },
-      annotationsSelection: EMPTY_SELECTION,
-      annotationsSelectionAnchor: { row: null, col: null },
       coverage: null,
       keep: DEFAULT_KEEP,
       group: DEFAULT_GROUP,

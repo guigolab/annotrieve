@@ -20,9 +20,6 @@ function GenesPageContent() {
   const explorer = useGenesExplorer()
   const geneSet = useGeneSetInput()
   const pinCount = useCompareStore((s) => s.pins.length)
-  const [annSelectionNameMatch, setAnnSelectionNameMatch] = useState<
-    "any" | "all"
-  >("any")
   const [editorOpenSignal, setEditorOpenSignal] = useState(0)
 
   const setCoverage = explorer.setCoverage
@@ -169,7 +166,6 @@ function GenesPageContent() {
                   taxonIndex={explorer.taxonIndex}
                   listFilters={explorer.listFilters}
                   onPatchListFilters={explorer.patchListFilters}
-                  onSetListFilters={explorer.setListFilters}
                   pipeline={explorer.annotationsPipeline}
                   overviewTotal={explorer.overviewAnnotationTotal}
                   activeTerms={explorer.adapterTerms}
@@ -188,13 +184,6 @@ function GenesPageContent() {
                   onSortChange={explorer.setSort}
                   search={explorer.search}
                   onSearchChange={explorer.setSearch}
-                  selection={explorer.annotationsSelection}
-                  selectionNameMatch={annSelectionNameMatch}
-                  onSelectionNameMatchChange={setAnnSelectionNameMatch}
-                  onDispatchSelection={explorer.dispatchAnnotationsSelection}
-                  onClearSelection={explorer.clearAnnotationsSelection}
-                  selectionAnchor={explorer.annotationsSelectionAnchor}
-                  onSetSelectionAnchor={explorer.setAnnotationsSelectionAnchor}
                   onReset={explorer.resetViewFilters}
                   drawer={explorer.drawer}
                   onOpenDrawer={explorer.openDrawer}

@@ -8,7 +8,6 @@ import { GenesAnnotationDrawer } from "@/components/genes/genes-annotation-drawe
 import { GenesAnnotationsStatusCard } from "@/components/genes/genes-annotations-status-card"
 import { GenesAnnotationsTable } from "@/components/genes/genes-annotations-table"
 import { GenesAnnotationsToolbar } from "@/components/genes/genes-annotations-toolbar"
-import { GenesFloatingSelectionBar } from "@/components/genes/genes-floating-selection-bar"
 import {
   GenesGenePeekPopover,
   type GenePeekState,
@@ -17,18 +16,13 @@ import { GenesPinsTray } from "@/components/genes/genes-pins-tray"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import type { GenesHitsAdapter, ResolvedTerm } from "@/lib/genes/adapter"
-import {
-  MAX_PINS,
-  useCompareStore,
-} from "@/lib/genes/compare-store"
+import { useCompareStore } from "@/lib/genes/compare-store"
 import {
   pinCountByAnnotation as pinCountByAnnotationFn,
   pinKey,
   pinnedKeys as pinnedKeysFn,
-  resolveAndPinMany,
   resolveAndTogglePin,
   resolveGenesByName,
-  type PinTarget,
 } from "@/lib/genes/pin-gene"
 import {
   cycleAnnotationsSort,
@@ -42,16 +36,9 @@ import type { CoverageRange } from "@/lib/genes/coverage"
 import { hitsToTsv, isDefaultCoverageRange } from "@/lib/genes/coverage"
 import {
   ALL_SOURCE_CODES,
-  filterFromSelection,
   type GenesFilter,
 } from "@/lib/genes/filters"
-import {
-  EMPTY_LIST_FILTERS,
-  subjectGeneName,
-  type GenesListFilters,
-  type NameMatchMode,
-} from "@/lib/genes/list-filters"
-import type { DistributionSelection } from "@/lib/genes/selection"
+import type { GenesListFilters } from "@/lib/genes/list-filters"
 import type { GenesDrawer } from "@/lib/genes/store"
 import { GENES_TSV_DOWNLOAD_CAP } from "@/lib/genes/ui"
 import { cn } from "@/lib/utils"
@@ -64,7 +51,6 @@ interface GenesAnnotationsViewProps {
   taxonIndex: Map<string, import("@/lib/api/taxons").FlatTreeNode>
   listFilters: GenesListFilters
   onPatchListFilters: (patch: Partial<GenesListFilters>) => void
-  onSetListFilters: (f: GenesListFilters) => void
   pipeline: AnnotationsPipelineResult | null
   overviewTotal: number
   activeTerms: ResolvedTerm[]
@@ -83,18 +69,6 @@ interface GenesAnnotationsViewProps {
   onSortChange: (sort: AnnotationsSort | null, dir?: AnnotationsSortDir) => void
   search: string
   onSearchChange: (q: string) => void
-  selection: DistributionSelection
-  selectionNameMatch: NameMatchMode
-  onSelectionNameMatchChange: (m: NameMatchMode) => void
-  onDispatchSelection: (
-    action: import("@/lib/genes/selection").SelectionAction,
-  ) => void
-  onClearSelection: () => void
-  selectionAnchor: { row: string | null; col: string | null }
-  onSetSelectionAnchor: (a: {
-    row?: string | null
-    col?: string | null
-  }) => void
   onReset: () => void
   drawer: GenesDrawer | null
   onOpenDrawer: (opts: {
@@ -112,11 +86,10 @@ interface GenesAnnotationsViewProps {
 
 export function GenesAnnotationsView({
   adapter,
-  filter,
+  filter: _filter,
   hasExcludedNames,
   listFilters,
   onPatchListFilters,
-  onSetListFilters,
   pipeline,
   overviewTotal,
   activeTerms,
@@ -135,13 +108,6 @@ export function GenesAnnotationsView({
   onSortChange,
   search,
   onSearchChange,
-  selection,
-  selectionNameMatch,
-  onSelectionNameMatchChange,
-  onDispatchSelection,
-  onClearSelection,
-  selectionAnchor,
-  onSetSelectionAnchor,
   onReset,
   drawer,
   onOpenDrawer,
@@ -159,18 +125,11 @@ export function GenesAnnotationsView({
   const [pendingPinKeys, setPendingPinKeys] = useState<Set<string>>(
     () => new Set(),
   )
-  const [pinningSelection, setPinningSelection] = useState(false)
   const pins = useCompareStore((s) => s.pins)
   const pinMode = useCompareStore((s) => s.pinMode)
-  const setPins = useCompareStore((s) => s.setPins)
   const rows = pipeline?.rows ?? []
   const visibleTotal = pipeline?.visibleTotal ?? 0
   const visibleSpecies = pipeline?.visibleSpecies ?? 0
-
-  const subjectGene = useMemo(
-    () => subjectGeneName(listFilters, activeNames),
-    [listFilters, activeNames],
-  )
 
   const pinnedKeySet = useMemo(() => pinnedKeysFn(pins), [pins])
   const pinCounts = useMemo(() => pinCountByAnnotationFn(pins), [pins])
@@ -187,17 +146,11 @@ export function GenesAnnotationsView({
     [rows],
   )
 
-  const geneNames = useMemo(
-    () => activeTerms.map((t) => t.name),
-    [activeTerms],
-  )
-
   const showReset = useMemo(() => {
     if (hasExcludedNames) return true
     if (listFilters.includeTaxids.length) return true
     if (listFilters.includeNames.length) return true
     if (listFilters.includeCells.length) return true
-    if (listFilters.includeAnnotationIds.length) return true
     if (sources.size < ALL_SOURCE_CODES.length) return true
     if (coverage != null && !isDefaultCoverageRange(coverage, termCount))
       return true
@@ -237,35 +190,7 @@ export function GenesAnnotationsView({
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [
-    selection.rows,
-    selection.cols,
-    pins.length,
-    pipeline,
-    showReset,
-  ])
-
-  const selectionCounts = useMemo(() => {
-    if (
-      !adapter ||
-      (!selection.rows.length && !selection.cols.length)
-    ) {
-      return { annotations: 0, species: 0 }
-    }
-    if (selection.rows.length && !selection.cols.length) {
-      const idSet = new Set(selection.rows)
-      const items = (pipeline?.annotations ?? []).filter((a) =>
-        idSet.has(a.row.annotationId),
-      )
-      const species = new Set(items.map((a) => a.speciesId))
-      return { annotations: items.length, species: species.size }
-    }
-    const pred = filterFromSelection(filter, selection, selectionNameMatch)
-    return {
-      annotations: adapter.annotations(pred, { limit: 1, offset: 0 }).total,
-      species: adapter.speciesCount(pred),
-    }
-  }, [adapter, filter, selection, selectionNameMatch, pipeline])
+  }, [pins.length, pipeline, showReset])
 
   const restoreFocusToRow = useCallback((annotationId: string | null) => {
     const id = annotationId ?? lastOpenerRef.current
@@ -369,143 +294,6 @@ export function GenesAnnotationsView({
     [],
   )
 
-  const onPinSelection = useCallback(async () => {
-    if (
-      pinningSelection ||
-      (!selection.rows.length && !selection.cols.length)
-    ) {
-      return
-    }
-    const annotations = pipeline?.annotations ?? []
-    const targets: PinTarget[] = []
-
-    if (selection.rows.length) {
-      const idSet = new Set(selection.rows)
-      for (const item of annotations) {
-        if (!idSet.has(item.row.annotationId)) continue
-        const geneNames = item.row.matchedTerms
-          .map((ti) => activeTerms[ti]?.name)
-          .filter((n): n is string => Boolean(n))
-        if (!geneNames.length) continue
-        targets.push({
-          annotationId: item.row.annotationId,
-          species: item.speciesLabel,
-          source: item.row.source,
-          geneNames,
-        })
-      }
-    }
-    if (selection.cols.length) {
-      const nameSet = new Set(selection.cols.map((n) => n.toLowerCase()))
-      const selectedNames = activeTerms
-        .filter((t) => nameSet.has(t.name.toLowerCase()))
-        .map((t) => t.name)
-      if (!selectedNames.length && !selection.rows.length) {
-        toast.message("No matching genes to pin")
-        return
-      }
-      for (const item of annotations) {
-        if (
-          selection.rows.length &&
-          !selection.rows.includes(item.row.annotationId)
-        ) {
-          continue
-        }
-        const matchedNames = item.row.matchedTerms
-          .map((ti) => activeTerms[ti]?.name)
-          .filter(
-            (n): n is string =>
-              Boolean(n) && nameSet.has(n!.toLowerCase()),
-          )
-        if (!matchedNames.length) continue
-        targets.push({
-          annotationId: item.row.annotationId,
-          species: item.speciesLabel,
-          source: item.row.source,
-          geneNames: matchedNames,
-        })
-      }
-    }
-
-    if (!targets.length) {
-      toast.message("Nothing to pin in the current selection")
-      return
-    }
-
-    const room = Math.max(0, MAX_PINS - pins.length)
-    if (room === 0) {
-      toast.error(`Pin limit reached (${MAX_PINS})`)
-      return
-    }
-
-    // Cap gene slots across targets so we do not exceed MAX_PINS.
-    let remaining = room
-    const capped: PinTarget[] = []
-    for (const t of targets) {
-      if (remaining <= 0) break
-      const names = t.geneNames.slice(0, remaining)
-      if (!names.length) continue
-      capped.push({ ...t, geneNames: names })
-      remaining -= names.length
-    }
-
-    const snapshot = [...pins]
-    const annotationCount = new Set(capped.map((t) => t.annotationId)).size
-    setPinningSelection(true)
-    try {
-      const result = await resolveAndPinMany(capped)
-      if (result.pinned === 0) {
-        const sample = result.missing
-          .slice(0, 3)
-          .map((m) => m.split(":").slice(1).join(":") || m)
-        const missingNote = result.missing.length
-          ? ` (${sample.join(", ")}${result.missing.length > 3 ? "…" : ""})`
-          : ""
-        toast.message(
-          result.missing.length
-            ? `Nothing pinned · ${result.missing.length} not found${missingNote}`
-            : "Nothing pinned (already pinned or not found)",
-        )
-        return
-      }
-      const truncated = result.truncated || capped.length < targets.length
-      const parts = [
-        `Pinned ${result.pinned} gene${result.pinned === 1 ? "" : "s"} in ${annotationCount} annotation${annotationCount === 1 ? "" : "s"}`,
-      ]
-      if (truncated) parts.push(`(capped at ${MAX_PINS})`)
-      if (result.missing.length) {
-        const sample = result.missing
-          .slice(0, 3)
-          .map((m) => m.split(":").slice(1).join(":") || m)
-        parts.push(
-          `· ${result.missing.length} not found${sample.length ? ` (${sample.join(", ")}${result.missing.length > 3 ? "…" : ""})` : ""}`,
-        )
-      }
-      toast(parts.join(" "), {
-        action: {
-          label: "View Compare",
-          onClick: onGoToCompare,
-        },
-        cancel: {
-          label: "Undo",
-          onClick: () => setPins(snapshot),
-        },
-      })
-      onClearSelection()
-    } finally {
-      setPinningSelection(false)
-    }
-  }, [
-    selection,
-    pinningSelection,
-    pipeline,
-    activeTerms,
-    pins,
-    onGoToCompare,
-    setPins,
-    onClearSelection,
-  ])
-
   const onSetPeekGene = useCallback((localId: number | null) => {
     setGenePeek((prev) => (prev ? { ...prev, localId } : null))
   }, [])
@@ -530,80 +318,6 @@ export function GenesAnnotationsView({
     },
     [drawer, annotationIdsInOrder, rows, onOpenDrawer],
   )
-
-  const onToggleRow = useCallback(
-    (id: string, opts: { toggle: boolean; shift: boolean }) => {
-      onDispatchSelection({
-        type: "click-row",
-        id,
-        mod: opts.toggle ? "toggle" : "replace",
-        visibleRows: annotationIdsInOrder,
-        shiftAnchor: opts.shift ? selectionAnchor.row : null,
-      })
-      if (!opts.shift) onSetSelectionAnchor({ row: id })
-    },
-    [
-      onDispatchSelection,
-      annotationIdsInOrder,
-      selectionAnchor.row,
-      onSetSelectionAnchor,
-    ],
-  )
-
-  const onToggleCol = useCallback(
-    (name: string, opts: { toggle: boolean; shift: boolean }) => {
-      onDispatchSelection({
-        type: "click-col",
-        name,
-        mod: opts.toggle ? "toggle" : "replace",
-        visibleCols: geneNames,
-        shiftAnchor: opts.shift ? selectionAnchor.col : null,
-      })
-      if (!opts.shift) onSetSelectionAnchor({ col: name })
-    },
-    [onDispatchSelection, geneNames, selectionAnchor.col, onSetSelectionAnchor],
-  )
-
-  const onToggleSelectAllFixed = useCallback(() => {
-    onDispatchSelection({
-      type: "toggle-all-rows",
-      ids: annotationIdsInOrder,
-    })
-  }, [annotationIdsInOrder, onDispatchSelection])
-
-  const onShowOnly = useCallback(() => {
-    if (!selection.rows.length && !selection.cols.length) {
-      return
-    }
-    if (selection.rows.length && !selection.cols.length) {
-      onSetListFilters({
-        ...EMPTY_LIST_FILTERS,
-        nameMatch: selectionNameMatch,
-        includeAnnotationIds: [...selection.rows],
-      })
-    } else {
-      onSetListFilters({
-        ...listFilters,
-        includeTaxids: selection.rows.length
-          ? [...selection.rows]
-          : listFilters.includeTaxids,
-        includeNames: selection.cols.length
-          ? [...selection.cols]
-          : listFilters.includeNames,
-        nameMatch: selectionNameMatch,
-        includeAnnotationIds: selection.rows.length
-          ? [...selection.rows]
-          : [],
-      })
-    }
-    onClearSelection()
-  }, [
-    selection,
-    selectionNameMatch,
-    onSetListFilters,
-    listFilters,
-    onClearSelection,
-  ])
 
   const onDownload = useCallback(() => {
     if (!adapter || !pipeline) return
@@ -700,9 +414,7 @@ export function GenesAnnotationsView({
             rows={rows}
             geneColumns={activeTerms}
             termCount={termCount}
-            selection={selection}
             openAnnotationId={drawer?.annotationId ?? null}
-            subjectGene={subjectGene}
             pinMode={pinMode}
             pinnedKeys={pinnedKeySet}
             pinCountByAnnotation={pinCounts}
@@ -711,13 +423,9 @@ export function GenesAnnotationsView({
             sortDir={sortDir}
             onSortColumnClick={onSortColumnClick}
             onPinGeneCell={onPinGeneCell}
-            onToggleRow={onToggleRow}
-            onToggleCol={onToggleCol}
-            onToggleSelectAll={onToggleSelectAllFixed}
             onOpenRow={openRow}
             onOpenGeneCell={onOpenGeneCell}
             onNavigateDrawer={onNavigateDrawer}
-            onClearSelection={onClearSelection}
             peekKey={
               genePeek
                 ? `${genePeek.annotationId}\0${genePeek.geneName.toLowerCase()}`
@@ -732,19 +440,6 @@ export function GenesAnnotationsView({
           ref={footerStackRef}
           className="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex flex-col items-center gap-2 px-3 sm:px-4"
         >
-          <GenesFloatingSelectionBar
-            selection={selection}
-            annotationCount={selectionCounts.annotations}
-            speciesCount={selectionCounts.species}
-            nameMatch={selectionNameMatch}
-            onNameMatchChange={onSelectionNameMatchChange}
-            onShowOnly={onShowOnly}
-            onClear={onClearSelection}
-            onPin={onPinSelection}
-            pinning={pinningSelection}
-            rowsAreAnnotations
-            className="relative inset-x-auto bottom-auto px-0"
-          />
           {showStatus ? (
             <div className="grid w-full grid-cols-[1fr_auto_1fr] items-stretch gap-2">
               <div aria-hidden />
@@ -767,9 +462,6 @@ export function GenesAnnotationsView({
                 onClearTaxids={() => onPatchListFilters({ includeTaxids: [] })}
                 onClearNames={() => onPatchListFilters({ includeNames: [] })}
                 onClearCells={() => onPatchListFilters({ includeCells: [] })}
-                onClearAnnotationIds={() =>
-                  onPatchListFilters({ includeAnnotationIds: [] })
-                }
                 onRemoveTaxid={(id) =>
                   onPatchListFilters({
                     includeTaxids: listFilters.includeTaxids.filter(
@@ -789,12 +481,6 @@ export function GenesAnnotationsView({
                     includeCells: listFilters.includeCells.filter(
                       (_, i) => i !== index,
                     ),
-                  })
-                }
-                onRemoveAnnotationId={(id) =>
-                  onPatchListFilters({
-                    includeAnnotationIds:
-                      listFilters.includeAnnotationIds.filter((a) => a !== id),
                   })
                 }
                 showReset={showReset}

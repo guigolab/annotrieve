@@ -146,3 +146,25 @@ export interface GeneXrefsResponse {
   offset: number
   results: GeneXrefRow[]
 }
+
+/** POST /sequences (bulk transcript FASTA export). */
+export type SequenceAction = "cds" | "transcript" | "protein"
+
+export interface SequencesItem {
+  annotation_id: string
+  local_id: number
+  transcript_id: string
+}
+
+export interface SequencesBody {
+  action: SequenceAction
+  items: SequencesItem[]
+  buffer_bp?: number
+  include_exon_coords?: boolean
+}
+
+export interface SequencesDownload {
+  blob: Blob
+  sequenceCount: number
+  filename: string
+}

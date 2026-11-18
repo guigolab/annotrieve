@@ -2,7 +2,6 @@ import assert from "node:assert/strict"
 import { describe, it, beforeEach } from "node:test"
 
 import { EMPTY_LIST_FILTERS } from "./list-filters"
-import { EMPTY_SELECTION } from "./selection"
 import { activeNames, useGenesStore } from "./store"
 import { DEFAULT_COUNT_UNIT } from "./view"
 
@@ -19,8 +18,6 @@ describe("useGenesStore selection", () => {
   beforeEach(() => {
     useGenesStore.setState({
       listFilters: { ...EMPTY_LIST_FILTERS },
-      annotationsSelection: EMPTY_SELECTION,
-      annotationsSelectionAnchor: { row: null, col: null },
       unit: DEFAULT_COUNT_UNIT,
       drawer: null,
       coverage: null,

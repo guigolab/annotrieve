@@ -65,25 +65,12 @@ export function useGenesExplorer() {
   const sort = useGenesStore((s) => s.sort)
   const sortDir = useGenesStore((s) => s.sortDir)
   const search = useGenesStore((s) => s.search)
-  const annotationsSelection = useGenesStore((s) => s.annotationsSelection)
-  const annotationsSelectionAnchor = useGenesStore(
-    (s) => s.annotationsSelectionAnchor,
-  )
   const urlReady = useGenesStore((s) => s.urlReady)
 
   const setCoverage = useGenesStore((s) => s.setCoverage)
   const toggleSource = useGenesStore((s) => s.toggleSource)
   const setListFilters = useGenesStore((s) => s.setListFilters)
   const patchListFilters = useGenesStore((s) => s.patchListFilters)
-  const dispatchAnnotationsSelection = useGenesStore(
-    (s) => s.dispatchAnnotationsSelection,
-  )
-  const clearAnnotationsSelection = useGenesStore(
-    (s) => s.clearAnnotationsSelection,
-  )
-  const setAnnotationsSelectionAnchor = useGenesStore(
-    (s) => s.setAnnotationsSelectionAnchor,
-  )
   const setKeep = useGenesStore((s) => s.setKeep)
   const setGroup = useGenesStore((s) => s.setGroup)
   const setSort = useGenesStore((s) => s.setSort)
@@ -242,7 +229,6 @@ export function useGenesExplorer() {
         includeNames: listFilters.includeNames,
         nameMatch: listFilters.nameMatch,
         includeCells: listFilters.includeCells,
-        includeAnnotationIds: listFilters.includeAnnotationIds,
         termCount,
       }),
     [sources, covMin, covMax, covSegments, excluded, listFilters, termCount],
@@ -425,8 +411,6 @@ export function useGenesExplorer() {
     refetch: () => void hitsQuery.refetch(),
 
     listFilters,
-    annotationsSelection,
-    annotationsSelectionAnchor,
     annotationsPipeline,
     sources,
     coverage,
@@ -458,9 +442,6 @@ export function useGenesExplorer() {
     toggleSource,
     setListFilters,
     patchListFilters,
-    dispatchAnnotationsSelection,
-    clearAnnotationsSelection,
-    setAnnotationsSelectionAnchor,
     setKeep,
     setGroup,
     setSort,

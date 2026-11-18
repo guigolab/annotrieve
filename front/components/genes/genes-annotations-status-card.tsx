@@ -44,11 +44,9 @@ interface GenesAnnotationsStatusCardProps {
   onClearTaxids: () => void
   onClearNames: () => void
   onClearCells: () => void
-  onClearAnnotationIds: () => void
   onRemoveTaxid: (id: string) => void
   onRemoveName: (name: string) => void
   onRemoveCell: (index: number) => void
-  onRemoveAnnotationId: (id: string) => void
   showReset: boolean
   onReset: () => void
   className?: string
@@ -71,11 +69,9 @@ export function GenesAnnotationsStatusCard({
   onClearTaxids,
   onClearNames,
   onClearCells,
-  onClearAnnotationIds,
   onRemoveTaxid,
   onRemoveName,
   onRemoveCell,
-  onRemoveAnnotationId,
   showReset,
   onReset,
   className,
@@ -152,11 +148,9 @@ export function GenesAnnotationsStatusCard({
             onClearTaxids={onClearTaxids}
             onClearNames={onClearNames}
             onClearCells={onClearCells}
-            onClearAnnotationIds={onClearAnnotationIds}
             onRemoveTaxid={onRemoveTaxid}
             onRemoveName={onRemoveName}
             onRemoveCell={onRemoveCell}
-            onRemoveAnnotationId={onRemoveAnnotationId}
             menuSide="top"
             className="px-0"
           />

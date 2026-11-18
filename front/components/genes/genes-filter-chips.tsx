@@ -20,17 +20,15 @@ interface GenesFilterChipsProps {
   onClearTaxids: () => void
   onClearNames: () => void
   onClearCells: () => void
-  onClearAnnotationIds?: () => void
   onRemoveTaxid?: (id: string) => void
   onRemoveName?: (name: string) => void
   onRemoveCell?: (index: number) => void
-  onRemoveAnnotationId?: (id: string) => void
   /** Dropdown opens upward when "top" (footer cards). */
   menuSide?: "top" | "bottom"
   className?: string
 }
 
-type ChipKey = "taxids" | "names" | "cells" | "anns"
+type ChipKey = "taxids" | "names" | "cells"
 
 export function GenesFilterChips({
   listFilters,
@@ -38,11 +36,9 @@ export function GenesFilterChips({
   onClearTaxids,
   onClearNames,
   onClearCells,
-  onClearAnnotationIds,
   onRemoveTaxid,
   onRemoveName,
   onRemoveCell,
-  onRemoveAnnotationId,
   menuSide = "bottom",
   className,
 }: GenesFilterChipsProps) {
@@ -108,14 +104,6 @@ export function GenesFilterChips({
       key: "cells",
       label: `Only cells: ${listFilters.includeCells.length}`,
       onClear: onClearCells,
-    })
-  }
-
-  if (listFilters.includeAnnotationIds.length && onClearAnnotationIds) {
-    chips.push({
-      key: "anns",
-      label: `Only annotations: ${listFilters.includeAnnotationIds.length}`,
-      onClear: onClearAnnotationIds,
     })
   }
 
@@ -205,26 +193,6 @@ export function GenesFilterChips({
                             className="text-muted-foreground hover:text-foreground"
                             onClick={() => onRemoveCell(i)}
                             aria-label="Remove cell"
-                          >
-                            ×
-                          </button>
-                        ) : null}
-                      </div>
-                    ))
-                  : null}
-                {chip.key === "anns"
-                  ? listFilters.includeAnnotationIds.map((id) => (
-                      <div
-                        key={id}
-                        className="flex items-center justify-between gap-2 rounded px-2 py-1 font-mono text-xs"
-                      >
-                        <span className="truncate">{id}</span>
-                        {onRemoveAnnotationId ? (
-                          <button
-                            type="button"
-                            className="text-muted-foreground hover:text-foreground"
-                            onClick={() => onRemoveAnnotationId(id)}
-                            aria-label={`Remove ${id}`}
                           >
                             ×
                           </button>

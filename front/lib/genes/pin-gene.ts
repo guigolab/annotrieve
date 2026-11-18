@@ -188,64 +188,63 @@ export type ResolveAndPinManyResult = {
   truncated: boolean
 }
 
-async function mapPool<T, R>(
-  items: T[],
-  concurrency: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results: R[] = new Array(items.length)
-  let next = 0
-  const workers = Array.from(
-    { length: Math.min(concurrency, items.length) },
-    async () => {
-      while (next < items.length) {
-        const i = next++
-        results[i] = await fn(items[i]!)
-      }
-    },
-  )
-  await Promise.all(workers)
-  return results
-}
-
 /**
- * Resolve and pin many annotation×gene targets. One request per annotation.
+ * Resolve and pin annotation×gene targets (one request per annotation).
+ * Walks `targets` in order and keeps going after resolve failures until
+ * `maxToAdd` successful pin inputs are collected (or the list is exhausted).
  */
 export async function resolveAndPinMany(
   targets: PinTarget[],
+  maxToAdd: number = targets.length,
 ): Promise<ResolveAndPinManyResult> {
   const missing: string[] = []
   let ambiguous = 0
   const inputs: PinGeneInput[] = []
+  const want = Math.max(0, maxToAdd)
+  if (!want || !targets.length) {
+    return { pinned: 0, missing, ambiguous, truncated: false }
+  }
 
-  await mapPool(targets, 4, async (target) => {
-    if (!target.geneNames.length) return
-    try {
-      const resolved = await resolveGenesForNames(
-        target.annotationId,
-        target.geneNames,
-      )
-      ambiguous += resolved.ambiguousNames.length
-      for (const name of resolved.missingNames) {
-        missing.push(`${target.annotationId}:${name}`)
+  let next = 0
+  const workers = Array.from(
+    { length: Math.min(4, targets.length) },
+    async () => {
+      while (inputs.length < want) {
+        const i = next++
+        if (i >= targets.length) return
+        const target = targets[i]!
+        if (!target.geneNames.length) continue
+        try {
+          const resolved = await resolveGenesForNames(
+            target.annotationId,
+            target.geneNames,
+          )
+          if (inputs.length >= want) return
+          ambiguous += resolved.ambiguousNames.length
+          for (const name of resolved.missingNames) {
+            missing.push(`${target.annotationId}:${name}`)
+          }
+          for (const [name, gene] of resolved.byName) {
+            if (inputs.length >= want) return
+            const input = pinInputFromGene(
+              target.annotationId,
+              target.species,
+              target.source,
+              gene,
+              name,
+            )
+            if (input) inputs.push(input)
+            else missing.push(`${target.annotationId}:${name}`)
+          }
+        } catch {
+          for (const name of uniqueLower(target.geneNames)) {
+            missing.push(`${target.annotationId}:${name}`)
+          }
+        }
       }
-      for (const [name, gene] of resolved.byName) {
-        const input = pinInputFromGene(
-          target.annotationId,
-          target.species,
-          target.source,
-          gene,
-          name,
-        )
-        if (input) inputs.push(input)
-        else missing.push(`${target.annotationId}:${name}`)
-      }
-    } catch {
-      for (const name of uniqueLower(target.geneNames)) {
-        missing.push(`${target.annotationId}:${name}`)
-      }
-    }
-  })
+    },
+  )
+  await Promise.all(workers)
 
   const { added, truncated } = useCompareStore.getState().pinMany(inputs)
   return { pinned: added, missing, ambiguous, truncated }

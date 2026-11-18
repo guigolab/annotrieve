@@ -1,7 +1,6 @@
 import type { CoverageRange, CoverageSegment } from "@/lib/genes/coverage"
 import { defaultCoverageRange, isDefaultCoverageRange } from "@/lib/genes/coverage"
 import type { NameMatchMode } from "@/lib/genes/list-filters"
-import type { DistributionSelection } from "@/lib/genes/selection"
 
 /** Shared filter object for adapter calls and (future) backend endpoints. */
 export interface GenesFilter {
@@ -31,8 +30,6 @@ export interface GenesFilter {
   nameMatch: NameMatchMode
   /** Include cells: annotation under clade AND has gene (OR within). */
   includeCells: { taxid: string; gene: string }[]
-  /** Include-only annotation ids (OR within). Empty = no id filter. */
-  includeAnnotationIds: string[]
 }
 
 export const ALL_SOURCE_CODES = [1, 2, 3] as const
@@ -68,9 +65,6 @@ export function makeFilter(partial: Partial<GenesFilter> & {
     includeNames,
     nameMatch: partial.nameMatch ?? "any",
     includeCells: partial.includeCells ? [...partial.includeCells] : [],
-    includeAnnotationIds: partial.includeAnnotationIds
-      ? [...partial.includeAnnotationIds]
-      : [],
   }
 }
 
@@ -111,7 +105,6 @@ export function filterKey(filter: GenesFilter): string {
     .map((c) => `${c.taxid}:${c.gene.toLowerCase()}`)
     .sort()
     .join(",")
-  const anns = [...(filter.includeAnnotationIds ?? [])].sort().join(",")
   return [
     sources,
     filter.minMatched,
@@ -122,26 +115,5 @@ export function filterKey(filter: GenesFilter): string {
     names,
     filter.nameMatch,
     cells,
-    anns,
   ].join("|")
-}
-
-/**
- * Build a GenesFilter from a row/col selection for count previews / Show only.
- */
-export function filterFromSelection(
-  base: GenesFilter,
-  selection: DistributionSelection,
-  nameMatch: NameMatchMode,
-): GenesFilter {
-  return makeFilter({
-    ...base,
-    includeTaxids: [...selection.rows],
-    includeNames: [...selection.cols],
-    includeCells: [],
-    includeAnnotationIds: [],
-    nameMatch,
-    taxid: null,
-    name: null,
-  })
 }

@@ -10,6 +10,8 @@ import type {
   HitsResponse,
   NamespacesResponse,
   NamesResponse,
+  SequencesBody,
+  SequencesDownload,
   SortOrder,
   XrefsErrorDetail,
 } from "@/lib/api/xrefs-types"
@@ -251,4 +253,49 @@ export function listGeneXrefs(
     },
     init,
   )
+}
+
+function filenameFromContentDisposition(header: string | null): string | null {
+  if (!header) return null
+  const utf = /filename\*=UTF-8''([^;]+)/i.exec(header)
+  if (utf?.[1]) {
+    try {
+      return decodeURIComponent(utf[1].trim().replace(/^"|"$/g, ""))
+    } catch {
+      return utf[1].trim().replace(/^"|"$/g, "")
+    }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(header)
+  return plain?.[1]?.trim() || null
+}
+
+/** Bulk transcript FASTA export (`POST /sequences`). */
+export async function postSequences(
+  body: SequencesBody,
+  init?: RequestInit,
+): Promise<SequencesDownload> {
+  const path = "/sequences"
+  const url = joinUrl(getXrefsApiBase(), path)
+  const res = await fetch(url, {
+    ...init,
+    method: "POST",
+    headers: {
+      Accept: "text/x-fasta, application/json",
+      "Content-Type": "application/json",
+      ...(init?.headers || {}),
+    },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw await parseError(res, path)
+
+  const blob = await res.blob()
+  const sequenceCount = Number(res.headers.get("X-Sequence-Count") || body.items.length)
+  const filename =
+    filenameFromContentDisposition(res.headers.get("Content-Disposition")) ||
+    `annotrieve-${body.action}-${body.items.length}.fa`
+  return {
+    blob,
+    sequenceCount: Number.isFinite(sequenceCount) ? sequenceCount : body.items.length,
+    filename,
+  }
 }

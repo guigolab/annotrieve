@@ -257,11 +257,6 @@ export function createClientHitsAdapter(
     const includeTaxids = effectiveIncludeTaxids(filter)
     const includeNames = effectiveIncludeNames(filter)
     const includeCells = filter.includeCells ?? []
-    const includeAnnotationIds = filter.includeAnnotationIds ?? []
-    const annIdSet =
-      includeAnnotationIds.length > 0
-        ? new Set(includeAnnotationIds)
-        : null
     const needsTree =
       (applyTaxon && includeTaxids.length > 0) ||
       (applyCells && includeCells.length > 0)
@@ -271,7 +266,6 @@ export function createClientHitsAdapter(
     const indexes: number[] = []
     for (let i = 0; i < indexed.length; i++) {
       const entry = indexed[i]!
-      if (annIdSet && !annIdSet.has(entry.row.annotationId)) continue
       if (applySources && !filter.sources.has(entry.row.source)) continue
       if (
         applyName &&
@@ -338,7 +332,6 @@ export function createClientHitsAdapter(
         includeTaxids: [],
         includeNames: [],
         includeCells: [],
-        includeAnnotationIds: [],
       },
       {
         applyCoverage: false,
@@ -378,7 +371,6 @@ export function createClientHitsAdapter(
       includeNames: [],
       nameMatch: "any",
       includeCells: [],
-      includeAnnotationIds: [],
     }
   }
 
@@ -522,7 +514,6 @@ export function createClientHitsAdapter(
         includeTaxids: [],
         includeNames: [],
         includeCells: [],
-        includeAnnotationIds: [],
       },
       {
         applyCoverage: false,
@@ -630,7 +621,6 @@ export function createClientHitsAdapter(
         includeNames: filter.includeNames ?? [],
         nameMatch: filter.nameMatch ?? "any",
         includeCells: filter.includeCells ?? [],
-        includeAnnotationIds: filter.includeAnnotationIds ?? [],
       },
       {
         applyCoverage: false,

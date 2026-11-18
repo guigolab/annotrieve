@@ -43,6 +43,8 @@ interface GenesCompareTracksProps {
   pins: TranscriptPin[]
   onSetTranscript: (pinId: string, transcriptId: string | null) => void
   onRemovePin: (pinId: string) => void
+  /** Emits displayed transcript ids (null while GFF is loading/failed). */
+  onResolvedTranscripts?: (map: Record<string, string | null>) => void
   zoom?: number
   featureMode?: CompareFeatureMode
   className?: string
@@ -230,6 +232,7 @@ export function GenesCompareTracks({
   pins,
   onSetTranscript,
   onRemovePin,
+  onResolvedTranscripts,
   zoom = 1,
   featureMode = "all",
   className,
@@ -300,6 +303,22 @@ export function GenesCompareTracks({
       return { pin, query: q, transcripts, selected }
     })
   }, [pins, gffQueries])
+
+  // useQueries returns a new array each render — emit only when ids change.
+  const resolvedTranscriptMap = useMemo(() => {
+    const map: Record<string, string | null> = {}
+    for (const row of resolved) {
+      map[row.pin.id] = row.selected?.id ?? null
+    }
+    return map
+  }, [
+    // Serialize so identity of `resolved` / `gffQueries` does not churn the map.
+    resolved.map((row) => `${row.pin.id}=${row.selected?.id ?? ""}`).join("\0"),
+  ])
+
+  useEffect(() => {
+    onResolvedTranscripts?.(resolvedTranscriptMap)
+  }, [resolvedTranscriptMap, onResolvedTranscripts])
 
   const axisMax = useMemo(() => {
     let max = 1

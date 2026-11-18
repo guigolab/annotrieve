@@ -16,8 +16,6 @@ export interface GenesListFilters {
   includeNames: string[]
   nameMatch: NameMatchMode
   includeCells: ListFilterCell[]
-  /** Memory-only annotation-id include (table Show only). */
-  includeAnnotationIds: string[]
 }
 
 export const EMPTY_LIST_FILTERS: GenesListFilters = {
@@ -25,15 +23,13 @@ export const EMPTY_LIST_FILTERS: GenesListFilters = {
   includeNames: [],
   nameMatch: "any",
   includeCells: [],
-  includeAnnotationIds: [],
 }
 
 export function listFiltersIsEmpty(f: GenesListFilters): boolean {
   return (
     f.includeTaxids.length === 0 &&
     f.includeNames.length === 0 &&
-    f.includeCells.length === 0 &&
-    f.includeAnnotationIds.length === 0
+    f.includeCells.length === 0
   )
 }
 

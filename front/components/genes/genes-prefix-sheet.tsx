@@ -319,7 +319,7 @@ export function GenesPrefixSheet({
           <div className="shrink-0 border-t px-4 py-2.5">
             <Button
               type="button"
-              variant="secondary"
+              variant="outline"
               className="h-9 w-full justify-between rounded-md"
               disabled={committed.has(`${prefix}*`) || (!committed.has(`${prefix}*`) && atCap)}
               onClick={() => onApplyTerm(prefix)}

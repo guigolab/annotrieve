@@ -302,6 +302,10 @@ export function listAnnotationGenes(
             .filter(Boolean),
         ) || undefined
       : undefined
+  // A prefix term (`seleno*`) is only understood by /loci; the per-annotation route takes exact names.
+  if (names?.split(",").some((n) => n.includes("*"))) {
+    return listAnnotationGenesByLoci(annotationId, names.split(","), params, init)
+  }
   return xrefsGet<AnnotationGenesResponse>(
     `/annotations/${encodeURIComponent(annotationId)}/genes`,
     {
@@ -312,6 +316,56 @@ export function listAnnotationGenes(
     },
     init,
   )
+}
+
+/**
+ * Genes of one annotation for names that include prefix terms, through `/loci`.
+ * Rows are shaped like the per-annotation route's, with `matches[].input` set to the term that
+ * hit (`seleno*`), so callers can group by what the user typed.
+ */
+async function listAnnotationGenesByLoci(
+  annotationId: string,
+  names: string[],
+  params?: { limit?: number; offset?: number },
+  init?: RequestInit,
+): Promise<AnnotationGenesResponse> {
+  const limit = params?.limit ?? 50
+  const offset = params?.offset ?? 0
+  const res = await xrefsGet<LociResponse>(
+    "/loci",
+    {
+      names: canonicalNameCsv(names),
+      annotation_ids: annotationId,
+      format: "json",
+      limit: limit + offset,
+    },
+    init,
+  )
+  const rows = (res.rows ?? []).slice(offset, offset + limit)
+  return {
+    total: res.n_loci_upper_bound,
+    limit,
+    offset,
+    results: rows.map((r) => ({
+      local_id: r.local_id,
+      source_gene_id: r.gene_id,
+      feature_type: r.feature_type ?? "gene",
+      seqid: r.seqid,
+      start: r.start,
+      end: r.end,
+      strand: r.strand,
+      biotype: r.biotype,
+      primary_name: r.primary_name,
+      matches: r.terms.map((ti, i) => ({
+        input: res.terms[ti]?.input ?? "",
+        name: r.matched_names[i] ?? r.matched_names[0] ?? r.symbol,
+        ns: r.matched_via,
+      })),
+      annotation_id: r.annotation_id,
+      organism_name: r.organism_name ?? undefined,
+      assembly_accession: r.assembly_accession ?? undefined,
+    })),
+  }
 }
 
 export function getAnnotationGene(

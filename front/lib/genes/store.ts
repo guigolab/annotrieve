@@ -24,7 +24,7 @@ import {
 import { MAX_NAMES_GET } from "@/lib/genes/prefix"
 import type { SelectedTaxon } from "@/lib/genes/taxa"
 import { taxidsOf } from "@/lib/genes/taxa"
-import { uniqueNames } from "@/lib/genes/tokenize"
+import { uniqueTerms } from "@/lib/genes/tokenize"
 import {
   DEFAULT_COUNT_UNIT,
   DEFAULT_VIEW,
@@ -323,7 +323,7 @@ export const useGenesStore = create<GenesState>((set, get) => ({
   hydrateFromUrl: (partial) => {
     const cappedNames =
       partial.queryNames !== undefined
-        ? uniqueNames(partial.queryNames, MAX_NAMES_GET)
+        ? uniqueTerms(partial.queryNames, MAX_NAMES_GET)
         : undefined
     const nextDrawer =
       partial.annotationId !== undefined

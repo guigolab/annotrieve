@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { afterEach, describe, it } from "node:test"
 
-import { lociExportUrl, searchHits, searchLoci, searchNames } from "./xrefs"
+import { listAnnotationGenes, lociExportUrl, searchHits, searchLoci, searchNames } from "./xrefs"
 import {
   getFetchCalls,
   mockJsonResponse,
@@ -63,5 +63,37 @@ describe("xrefs API contract", () => {
     assert.equal(link.get("format"), "tsv")
     assert.equal(link.get("alias"), "off")
     assert.equal(link.get("cursor"), null)
+  })
+
+  it("resolves genes for a prefix term through /loci, keyed by the term typed", async () => {
+    withFetchHandler(() =>
+      mockJsonResponse({
+        terms: [{ input: "seleno*", name: "seleno" }],
+        n_loci_upper_bound: 2,
+        rows: [
+          {
+            annotation_id: "ann1", local_id: 7, gene_id: "g7", symbol: "seleno1", primary_name: null,
+            terms: [0], matched_names: ["seleno1"], matched_via: "symbol", organism_name: "Homo sapiens",
+            assembly_accession: "GCF_1", seqid: "chr1", start: 10, end: 20, strand: "+",
+            feature_type: "gene", biotype: null,
+          },
+        ],
+      }),
+    )
+    const out = await listAnnotationGenes("ann1", { names: ["seleno*"], limit: 10 })
+    const call = getFetchCalls()[0]!
+    assert.match(call.url, /\/loci\?/)
+    const q = query(call.url)
+    assert.equal(q.get("names"), "seleno*")
+    assert.equal(q.get("annotation_ids"), "ann1")
+    assert.equal(out.results[0]!.local_id, 7)
+    assert.equal(out.results[0]!.seqid, "chr1")
+    assert.deepEqual(out.results[0]!.matches, [{ input: "seleno*", name: "seleno1", ns: "symbol" }])
+  })
+
+  it("keeps the per-annotation route for exact names", async () => {
+    withFetchHandler(() => mockJsonResponse({ total: 0, limit: 10, offset: 0, results: [] }))
+    await listAnnotationGenes("ann1", { names: ["tp53"] })
+    assert.match(getFetchCalls()[0]!.url, /\/annotations\/ann1\/genes/)
   })
 })

@@ -144,7 +144,7 @@ export function GenesExportMenu({
           <Button
             type="button"
             size="sm"
-            variant="secondary"
+            variant="outline"
             className="h-8"
             disabled={!pipeline || !adapter || total === 0}
             onClick={() => {
@@ -167,7 +167,7 @@ export function GenesExportMenu({
             <Button
               type="button"
               size="sm"
-              variant="secondary"
+              variant="outline"
               className="h-8"
               disabled={!activeTerms.length}
               onClick={() => setShowLoci(true)}
@@ -189,7 +189,7 @@ export function GenesExportMenu({
                   key={f}
                   type="button"
                   size="sm"
-                  variant="secondary"
+                  variant="outline"
                   className="h-8 uppercase"
                   disabled={heatmap.busy || heatmap.disabled}
                   onClick={() => {

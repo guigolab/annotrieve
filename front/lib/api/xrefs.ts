@@ -272,12 +272,12 @@ export function searchLoci(params: LociSearchParams, init?: RequestInit) {
 }
 
 /**
- * Plain link to a streamed loci export (`tsv` | `bed` | `ndjson`) for an `<a href>` download.
+ * Plain link to a streamed loci export (`tsv` | `ndjson`) for an `<a href>` download.
  * The query goes in the URL, so keep it to GET-sized name lists.
  */
 export function lociExportUrl(
   params: Omit<LociSearchParams, "cursor" | "dry_run">,
-  format: "tsv" | "bed" | "ndjson",
+  format: "tsv" | "ndjson",
 ): string {
   return `${joinUrl(getXrefsApiBase(), "/loci")}${buildQuery(lociQuery(params, format))}`
 }
@@ -518,7 +518,7 @@ export interface LociDownload {
  */
 export async function downloadLoci(
   params: Omit<LociSearchParams, "cursor" | "dry_run">,
-  format: "tsv" | "bed" | "ndjson",
+  format: "tsv" | "ndjson",
   init?: RequestInit,
 ): Promise<LociDownload> {
   const path = "/loci"

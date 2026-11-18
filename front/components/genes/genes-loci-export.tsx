@@ -15,7 +15,6 @@ import {
 import type { LociExportPlan } from "@/lib/genes/loci-export"
 import { triggerBlobDownload } from "@/lib/genes/sequences-download"
 
-type Format = "tsv" | "bed"
 
 interface GenesLociExportProps {
   plan: LociExportPlan
@@ -29,7 +28,6 @@ interface GenesLociExportProps {
  * annotations currently shown).
  */
 export function GenesLociExport({ plan, onDone }: GenesLociExportProps) {
-  const [format, setFormat] = useState<Format>("tsv")
   const [includeAlias, setIncludeAlias] = useState(true)
   const [busy, setBusy] = useState(false)
 
@@ -53,7 +51,7 @@ export function GenesLociExport({ plan, onDone }: GenesLociExportProps) {
     if (plan.method === "get") {
       // Streamed by the browser: no size limit in memory.
       const a = document.createElement("a")
-      a.href = lociExportUrl(params, format)
+      a.href = lociExportUrl(params, "tsv")
       a.rel = "noopener"
       document.body.appendChild(a)
       a.click()
@@ -63,7 +61,7 @@ export function GenesLociExport({ plan, onDone }: GenesLociExportProps) {
     }
     setBusy(true)
     try {
-      const { blob, filename } = await downloadLoci(params, format)
+      const { blob, filename } = await downloadLoci(params, "tsv")
       triggerBlobDownload(blob, filename)
       onDone?.()
     } catch (err) {
@@ -105,24 +103,6 @@ export function GenesLociExport({ plan, onDone }: GenesLociExportProps) {
               : "Every annotation in scope."}
         </p>
 
-        <div className="flex items-center gap-2 text-xs">
-          <span className="text-muted-foreground">Format</span>
-          {(["tsv", "bed"] as const).map((f) => (
-            <button
-              key={f}
-              type="button"
-              onClick={() => setFormat(f)}
-              className={
-                f === format
-                  ? "rounded-full border border-primary bg-primary/10 px-2.5 py-0.5 font-medium"
-                  : "rounded-full border px-2.5 py-0.5 text-muted-foreground hover:bg-muted/50"
-              }
-            >
-              {f.toUpperCase()}
-            </button>
-          ))}
-        </div>
-
         <label className="flex cursor-pointer items-start gap-2 text-xs">
           <input
             type="checkbox"
@@ -150,7 +130,7 @@ export function GenesLociExport({ plan, onDone }: GenesLociExportProps) {
           ) : (
             <Download className="h-3.5 w-3.5" />
           )}
-          Download {format.toUpperCase()}
+          Download TSV
         </Button>
     </div>
   )

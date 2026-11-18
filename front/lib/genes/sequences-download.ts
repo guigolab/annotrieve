@@ -2,7 +2,7 @@ import type { TranscriptPin } from "@/lib/genes/compare-store"
 import type {
   SequenceAction,
   SequencesBody,
-  SequencesItem,
+  SequencesLocus,
 } from "@/lib/api/xrefs-types"
 
 export const MAX_SEQUENCES_BUFFER_BP = 10_000
@@ -41,13 +41,12 @@ export function buildSequencesBody(
   params: SequencesDownloadParams,
 ): SequencesBody | null {
   if (!pins.length) return null
-  const items: SequencesItem[] = []
+  const loci: SequencesLocus[] = []
   for (const pin of pins) {
     const transcriptId = resolvedTranscripts[pin.id]
     if (!transcriptId) return null
-    items.push({
-      annotation_id: pin.annotationId,
-      local_id: pin.localId,
+    loci.push({
+      locus_ref: `${pin.annotationId}:${pin.localId}`,
       transcript_id: transcriptId,
     })
   }
@@ -56,7 +55,8 @@ export function buildSequencesBody(
     action === "transcript" ? clampBufferBp(params.bufferBp) : 0
   return {
     action,
-    items,
+    loci,
+    on_error: "skip",
     buffer_bp,
     include_exon_coords: Boolean(params.includeExonCoords),
   }

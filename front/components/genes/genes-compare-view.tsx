@@ -110,12 +110,24 @@ export function GenesCompareView({
       }
       setDownloading(true)
       try {
-        const result = await postSequences(body)
+        const toastId = "sequences-export"
+        const result = await postSequences(body, {
+          onProgress: (job) => {
+            if (job.total) {
+              toast.loading(
+                `Extracting sequences… ${job.done ?? 0}/${job.total} genes`,
+                { id: toastId },
+              )
+            }
+          },
+        })
+        toast.dismiss(toastId)
         triggerBlobDownload(result.blob, result.filename)
+        const skipped = result.skippedCount
         toast.success(
           `Downloaded ${result.sequenceCount} sequence${
             result.sequenceCount === 1 ? "" : "s"
-          }`,
+          }${skipped ? ` (${skipped} gene${skipped === 1 ? "" : "s"} skipped)` : ""}`,
         )
       } catch (err) {
         const message =
@@ -124,6 +136,7 @@ export function GenesCompareView({
             : err instanceof Error
               ? err.message
               : "Sequence download failed"
+        toast.dismiss("sequences-export")
         toast.error(message)
       } finally {
         setDownloading(false)

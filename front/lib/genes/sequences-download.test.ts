@@ -69,7 +69,7 @@ describe("buildSequencesBody", () => {
     assert.equal(buildSequencesBody([], {}, { action: "cds" }), null)
   })
 
-  it("builds items from pins + resolved map", () => {
+  it("builds loci from pins + resolved map", () => {
     const pins = [pin(1), pin(2)]
     const body = buildSequencesBody(
       pins,
@@ -78,10 +78,11 @@ describe("buildSequencesBody", () => {
     )
     assert.deepEqual(body, {
       action: "protein",
-      items: [
-        { annotation_id: "ann-1", local_id: 1, transcript_id: "tx-a" },
-        { annotation_id: "ann-2", local_id: 2, transcript_id: "tx-b" },
+      loci: [
+        { locus_ref: "ann-1:1", transcript_id: "tx-a" },
+        { locus_ref: "ann-2:2", transcript_id: "tx-b" },
       ],
+      on_error: "skip",
       buffer_bp: 0,
       include_exon_coords: true,
     })

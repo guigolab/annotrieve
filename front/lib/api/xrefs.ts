@@ -2,14 +2,17 @@ import { getXrefsApiBase, joinUrl } from "@/lib/config/env"
 import { buildQuery, type Query } from "@/lib/api/base"
 import type {
   AccessionSort,
+  AliasMode,
   AccessionsResponse,
   AnnotationGeneRow,
   AnnotationGenesResponse,
   GeneXrefsResponse,
   HitsMatch,
   HitsResponse,
+  LociResponse,
   NamespacesResponse,
   NamesResponse,
+  SequenceJob,
   SequencesBody,
   SequencesDownload,
   SortOrder,
@@ -25,12 +28,24 @@ export { MAX_NAMES_GET, MAX_NAMES_POST }
 export class XrefsApiError extends Error {
   status: number
   detail: XrefsErrorDetail | null
+  /** Seconds from `Retry-After` (429 / 503), when the server sent it. */
+  retryAfter: number | null
 
-  constructor(message: string, status: number, detail: XrefsErrorDetail | null = null) {
+  constructor(
+    message: string,
+    status: number,
+    detail: XrefsErrorDetail | null = null,
+    retryAfter: number | null = null,
+  ) {
     super(message)
     this.name = "XrefsApiError"
     this.status = status
     this.detail = detail
+    this.retryAfter = retryAfter
+  }
+
+  get code(): string | null {
+    return this.detail?.code ?? null
   }
 }
 
@@ -46,8 +61,15 @@ async function parseError(res: Response, path: string): Promise<XrefsApiError> {
   } catch {
     // ignore
   }
+  // FastAPI validation errors carry a list in `detail`; keep a readable message.
   const message = detail?.message ?? `${res.status} ${path}`
-  return new XrefsApiError(message, res.status, detail)
+  const retry = Number(res.headers.get("Retry-After"))
+  return new XrefsApiError(
+    message,
+    res.status,
+    detail,
+    Number.isFinite(retry) && retry > 0 ? retry : null,
+  )
 }
 
 async function xrefsGet<T>(path: string, params?: Query, init?: RequestInit): Promise<T> {
@@ -133,9 +155,22 @@ export function listAccessions(
 }
 
 export interface HitsSearchParams {
+  /** Exact names, or prefix terms ending in `*` (3+ characters, expanded by the server). */
   names: string[]
   include_taxids?: number[] | null
   exclude_taxids?: number[] | null
+  /** Ensembl, GenBank and/or RefSeq; omit for all. */
+  sources?: string[] | null
+  /** Keep annotations that match at least this many terms. */
+  min_matched?: number | null
+  alias?: AliasMode
+}
+
+/** Canonical, deduplicated source list for cache keys; undefined when empty. */
+export function canonicalSourcesCsv(sources: string[] | null | undefined): string | undefined {
+  if (!sources?.length) return undefined
+  const seen = [...new Set(sources.map((x) => x.trim()).filter(Boolean))].sort()
+  return seen.length ? seen.join(",") : undefined
 }
 
 function nameHitsBody(params: HitsSearchParams) {
@@ -147,6 +182,9 @@ function nameHitsBody(params: HitsSearchParams) {
     exclude_taxids: params.exclude_taxids?.length
       ? [...params.exclude_taxids].sort((a, b) => a - b)
       : undefined,
+    sources: params.sources?.length ? [...params.sources] : undefined,
+    min_matched: params.min_matched ?? undefined,
+    alias: params.alias,
   }
 }
 
@@ -168,6 +206,9 @@ export function searchHits(params: HitsSearchParams, init?: RequestInit) {
       names: csv,
       include_taxids: canonicalTaxidCsv(params.include_taxids),
       exclude_taxids: canonicalTaxidCsv(params.exclude_taxids),
+      sources: canonicalSourcesCsv(params.sources),
+      min_matched: params.min_matched ?? undefined,
+      alias: params.alias,
     },
     init,
   )
@@ -177,6 +218,9 @@ export interface NamesSearchParams {
   prefix: string
   include_taxids?: number[] | null
   exclude_taxids?: number[] | null
+  /** Count only annotations from these sources. */
+  sources?: string[] | null
+  alias?: AliasMode
 }
 
 /** Prefix discovery (`GET /names`). */
@@ -187,9 +231,55 @@ export function searchNames(params: NamesSearchParams, init?: RequestInit) {
       prefix: params.prefix.trim().toLowerCase(),
       include_taxids: canonicalTaxidCsv(params.include_taxids),
       exclude_taxids: canonicalTaxidCsv(params.exclude_taxids),
+      sources: canonicalSourcesCsv(params.sources),
+      alias: params.alias,
     },
     init,
   )
+}
+
+export interface LociSearchParams {
+  names: string[]
+  include_taxids?: number[] | null
+  exclude_taxids?: number[] | null
+  annotation_ids?: string[] | null
+  alias?: AliasMode
+  flank_bp?: number
+  limit?: number
+  cursor?: string | null
+  /** Counts only (`n_annotations`, `n_loci_upper_bound`), no rows. */
+  dry_run?: boolean
+}
+
+function lociQuery(params: LociSearchParams, format: string): Query {
+  return {
+    names: canonicalNameCsv(params.names),
+    include_taxids: canonicalTaxidCsv(params.include_taxids),
+    exclude_taxids: canonicalTaxidCsv(params.exclude_taxids),
+    annotation_ids: params.annotation_ids?.length ? [...params.annotation_ids].sort().join(",") : undefined,
+    alias: params.alias,
+    flank_bp: params.flank_bp || undefined,
+    format,
+    limit: params.limit,
+    cursor: params.cursor ?? undefined,
+    dry_run: params.dry_run ? "true" : undefined,
+  }
+}
+
+/** Gene coordinates (`GET /loci`, JSON page). Use `dry_run` to size an export first. */
+export function searchLoci(params: LociSearchParams, init?: RequestInit) {
+  return xrefsGet<LociResponse>("/loci", lociQuery(params, "json"), init)
+}
+
+/**
+ * Plain link to a streamed loci export (`tsv` | `bed` | `ndjson`) for an `<a href>` download.
+ * The query goes in the URL, so keep it to GET-sized name lists.
+ */
+export function lociExportUrl(
+  params: Omit<LociSearchParams, "cursor" | "dry_run">,
+  format: "tsv" | "bed" | "ndjson",
+): string {
+  return `${joinUrl(getXrefsApiBase(), "/loci")}${buildQuery(lociQuery(params, format))}`
 }
 
 export function listAnnotationGenes(
@@ -269,15 +359,62 @@ function filenameFromContentDisposition(header: string | null): string | null {
   return plain?.[1]?.trim() || null
 }
 
-/** Bulk transcript FASTA export (`POST /sequences`). */
+export interface PostSequencesOptions {
+  /** Called while a large request runs as a server job (more than ~50 genes). */
+  onProgress?: (job: SequenceJob) => void
+  signal?: AbortSignal
+  /** Poll interval in ms (default 1500). */
+  pollMs?: number
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new DOMException("Aborted", "AbortError"))
+    const t = setTimeout(resolve, ms)
+    signal?.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(t)
+        reject(new DOMException("Aborted", "AbortError"))
+      },
+      { once: true },
+    )
+  })
+}
+
+async function fastaDownload(
+  res: Response,
+  fallbackName: string,
+): Promise<SequencesDownload> {
+  const blob = await res.blob()
+  const count = Number(res.headers.get("X-Sequence-Count"))
+  const skipped = Number(res.headers.get("X-Skipped-Count"))
+  return {
+    blob,
+    sequenceCount: Number.isFinite(count) ? count : 0,
+    skippedCount: Number.isFinite(skipped) ? skipped : 0,
+    filename:
+      filenameFromContentDisposition(res.headers.get("Content-Disposition")) || fallbackName,
+    resultId: res.headers.get("X-Result-Id"),
+    manifestUrl: res.headers.get("X-Manifest-Url"),
+  }
+}
+
+/**
+ * FASTA export (`POST /sequences`). Up to ~50 genes the server answers with the FASTA
+ * (`200`); larger requests become a job (`202`) that is polled until done. Equal requests
+ * share a cached result, so repeating one is cheap.
+ */
 export async function postSequences(
   body: SequencesBody,
+  options: PostSequencesOptions = {},
   init?: RequestInit,
 ): Promise<SequencesDownload> {
+  const { signal, onProgress, pollMs = 1500 } = options
   const path = "/sequences"
-  const url = joinUrl(getXrefsApiBase(), path)
-  const res = await fetch(url, {
+  const res = await fetch(joinUrl(getXrefsApiBase(), path), {
     ...init,
+    signal,
     method: "POST",
     headers: {
       Accept: "text/x-fasta, application/json",
@@ -288,14 +425,30 @@ export async function postSequences(
   })
   if (!res.ok) throw await parseError(res, path)
 
-  const blob = await res.blob()
-  const sequenceCount = Number(res.headers.get("X-Sequence-Count") || body.items.length)
-  const filename =
-    filenameFromContentDisposition(res.headers.get("Content-Disposition")) ||
-    `annotrieve-${body.action}-${body.items.length}.fa`
-  return {
-    blob,
-    sequenceCount: Number.isFinite(sequenceCount) ? sequenceCount : body.items.length,
-    filename,
+  const fallback = `annotrieve-${body.action}-${body.loci.length}.fa`
+  if (res.status !== 202) return fastaDownload(res, fallback)
+
+  // Job: poll by id through our own base URL (the server's absolute links may differ behind a proxy).
+  let job = (await res.json()) as SequenceJob
+  const id = job.result_id
+  onProgress?.(job)
+  while (job.state === "queued" || job.state === "running") {
+    await sleep(pollMs, signal)
+    const statusPath = `/sequence-jobs/${encodeURIComponent(id)}`
+    job = await xrefsGet<SequenceJob>(statusPath, undefined, { signal })
+    onProgress?.(job)
   }
+  if (job.state === "failed") {
+    const detail = job.error
+      ? ({ code: job.error.code ?? "job_failed", message: job.error.message ?? "Export failed" } as XrefsErrorDetail)
+      : ({ code: "job_failed", message: "Export failed" } as XrefsErrorDetail)
+    throw new XrefsApiError(detail.message, 500, detail)
+  }
+  const resultPath = `/sequences/results/${encodeURIComponent(id)}`
+  const out = await fetch(joinUrl(getXrefsApiBase(), resultPath), {
+    signal,
+    headers: { Accept: "text/x-fasta" },
+  })
+  if (!out.ok) throw await parseError(out, resultPath)
+  return fastaDownload(out, fallback)
 }

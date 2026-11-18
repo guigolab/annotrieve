@@ -13,7 +13,7 @@ interface GenesViewTabsProps {
   className?: string
 }
 
-const TABS: { id: GenesView; label: string }[] = [
+const ALL_TABS: { id: GenesView; label: string }[] = [
   { id: "distribution", label: "Distribution" },
   { id: "annotations", label: "Annotations" },
   { id: "compare", label: "Compare" },
@@ -27,6 +27,10 @@ export function GenesViewTabs({
   className,
 }: GenesViewTabsProps) {
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
+  // Compare appears once something is pinned (or when it is already open).
+  const TABS = ALL_TABS.filter(
+    (t) => t.id !== "compare" || pinCount > 0 || view === "compare",
+  )
 
   const focusTab = useCallback((index: number) => {
     const el = tabRefs.current[index]
@@ -37,7 +41,8 @@ export function GenesViewTabs({
     (e: KeyboardEvent, index: number) => {
       let next = index
       if (e.key === "ArrowRight") next = (index + 1) % TABS.length
-      else if (e.key === "ArrowLeft") next = (index - 1 + TABS.length) % TABS.length
+      else if (e.key === "ArrowLeft")
+        next = (index - 1 + TABS.length) % TABS.length
       else if (e.key === "Home") next = 0
       else if (e.key === "End") next = TABS.length - 1
       else return

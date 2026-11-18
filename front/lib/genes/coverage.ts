@@ -1,5 +1,6 @@
 import type { HitTerm } from "@/lib/api/xrefs-types"
 import type { DecodedHitRow } from "@/lib/genes/hits"
+import { termId, termLabel } from "@/lib/genes/term-id"
 
 export const ANNOTATION_PAGE_SIZE = 50
 
@@ -205,7 +206,7 @@ export function hitsToTsv(
     const matchedNames = [
       ...new Set(
         row.matchedTerms
-          .map((ti) => terms[ti]?.name)
+          .map((ti) => (terms[ti] ? termLabel(terms[ti]!) : undefined))
           .filter((name): name is string => Boolean(name)),
       ),
     ]

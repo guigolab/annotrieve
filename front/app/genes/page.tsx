@@ -211,6 +211,7 @@ function GenesPageContent() {
         open={geneSet.prefixSheet.open}
         onClose={geneSet.cancelPrefix}
         onApply={geneSet.applyPrefix}
+        onApplyTerm={geneSet.applyPrefixTerm}
         names={geneSet.prefixSheet.names}
         committedNames={geneSet.queryNames}
         includeTaxids={explorer.includeTaxids}

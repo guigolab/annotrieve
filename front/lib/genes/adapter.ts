@@ -26,6 +26,7 @@ import {
 } from "@/lib/genes/tree"
 import type { FlatTreeNode } from "@/lib/api/taxons"
 import type { CountUnit } from "@/lib/genes/view"
+import { isPrefixHitTerm, termId, termLabel } from "@/lib/genes/term-id"
 
 export interface ResolvedTerm {
   /** Display name (accession). */
@@ -38,6 +39,10 @@ export interface ResolvedTerm {
   viaAlias: boolean
   /** Annotation count under current (non-coverage) scope. */
   count: number
+  /** Prefix term (`seleno*`): matches if any of `names` does. */
+  isPrefix?: boolean
+  /** What a prefix term expanded to (server-side). */
+  names?: string[]
 }
 
 export interface CoverageResult {
@@ -114,7 +119,7 @@ export function createClientHitsAdapter(
   const terms = hits.terms ?? []
   const rows = decodeHitsRows(hits.rows ?? [])
 
-  const nameByTerm = terms.map((t) => t.name.toLowerCase())
+  const nameByTerm = terms.map((t) => termId(t))
   const termByName = new Map<string, number>()
   for (let i = 0; i < terms.length; i++) {
     const id = nameByTerm[i]!
@@ -231,7 +236,7 @@ export function createClientHitsAdapter(
       for (const idx of entry.terms) {
         const term = terms[idx]
         if (!term) continue
-        if (term.name.toLowerCase() === key) return true
+        if (termId(term) === key) return true
         if (term.input?.toLowerCase().trim() === key) return true
       }
       return false
@@ -414,11 +419,14 @@ export function createClientHitsAdapter(
     const resolved: ResolvedTerm[] = active.map((ti) => {
       const term = terms[ti]!
       return {
-        name: term.name,
+        name: termLabel(term),
         id: nameByTerm[ti]!,
         termIndex: ti,
         viaAlias: term.namespaces.includes("alias"),
         count: counts.get(ti) ?? 0,
+        ...(isPrefixHitTerm(term)
+          ? { isPrefix: true, names: term.names ?? [] }
+          : {}),
       }
     })
     resolved.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))

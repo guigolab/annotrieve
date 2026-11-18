@@ -21,6 +21,31 @@ export function partitionTokens(tokens: string[]): {
   return { exact, prefixes }
 }
 
+/** `seleno*`: a single trailing `*` after at least 3 characters (the server's rule). */
+export function isPrefixTerm(token: string): boolean {
+  return /^[^*\s,;]{3,}\*$/.test(token.trim())
+}
+
+/**
+ * Deduplicate exact names and valid prefix terms (case-insensitive) up to the gene-set cap.
+ * A prefix term counts as one entry; the server expands it.
+ */
+export function uniqueTerms(names: string[], limit = MAX_NAMES_GET): string[] {
+  const next: string[] = []
+  const seen = new Set<string>()
+  for (const raw of names) {
+    const name = raw.trim()
+    if (!name) continue
+    if (name.includes("*") && !isPrefixTerm(name)) continue
+    const id = name.toLowerCase()
+    if (seen.has(id)) continue
+    seen.add(id)
+    next.push(name)
+    if (next.length >= limit) break
+  }
+  return next
+}
+
 /** Deduplicate names (case-insensitive) up to the UI gene-set cap (MAX_NAMES_GET). */
 export function uniqueNames(names: string[], limit = MAX_NAMES_GET): string[] {
   const next: string[] = []
@@ -43,7 +68,7 @@ export function mergeGeneNames(
   incoming: string[],
   limit = MAX_NAMES_GET,
 ): string[] {
-  return uniqueNames([...existing, ...incoming], limit)
+  return uniqueTerms([...existing, ...incoming], limit)
 }
 
 /**

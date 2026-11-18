@@ -25,10 +25,9 @@ import {
 } from "@/lib/genes/gene-set"
 import { MAX_NAMES_GET } from "@/lib/genes/prefix"
 import {
-  exactNamesBeforePrefixSheet,
-  partitionTokens,
+  isPrefixTerm,
   tokenizeGeneQuery,
-  uniqueNames,
+  uniqueTerms,
 } from "@/lib/genes/tokenize"
 import { useMediaQuery } from "@/lib/hooks/use-media-query"
 import { cn } from "@/lib/utils"
@@ -81,18 +80,15 @@ function EditorBody({
 
   const applyText = () => {
     const tokens = tokenizeGeneQuery(draft)
-    const beforePrefix = exactNamesBeforePrefixSheet(draft)
-    if (beforePrefix) {
-      // Prefixes in the textarea must go through the sheet — hand off.
-      onPreparePrefixDraft(draft)
+    // A valid prefix term (seleno*) is a set entry like any name; only a malformed
+    // wildcard (se*, sel*no) goes through the prefix sheet to be fixed.
+    const malformed = tokens.filter((t) => t.includes("*") && !isPrefixTerm(t))
+    if (malformed.length) {
+      onPreparePrefixDraft(malformed.join(", "))
       onOpenPrefix()
       return
     }
-    const exact = uniqueNames(
-      partitionTokens(tokens).exact,
-      MAX_NAMES_GET,
-    )
-    onApplyText(exact)
+    onApplyText(uniqueTerms(tokens, MAX_NAMES_GET))
   }
 
   return (
@@ -152,8 +148,25 @@ function EditorBody({
                 row.zeroHits && "text-amber-700 dark:text-amber-400",
               )}
             >
-              <span className="min-w-0 flex-1 truncate font-mono" title={row.name}>
+              <span
+                className="min-w-0 flex-1 truncate font-mono"
+                title={
+                  row.isPrefix && row.expandedNames.length
+                    ? `${row.name} → ${row.expandedNames.join(", ")}`
+                    : row.name
+                }
+              >
                 {row.name}
+                {row.isPrefix ? (
+                  <Badge
+                    variant="secondary"
+                    className="ml-1.5 align-middle text-xs font-normal"
+                  >
+                    {row.expandedNames.length
+                      ? `prefix · ${row.expandedNames.length.toLocaleString()} names`
+                      : "prefix"}
+                  </Badge>
+                ) : null}
                 {row.viaAlias ? (
                   <Badge
                     variant="outline"

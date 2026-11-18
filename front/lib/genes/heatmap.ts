@@ -4,6 +4,7 @@ import type { DecodedHitRow } from "@/lib/genes/hits"
 import { speciesForTaxid } from "@/lib/genes/species"
 import type { HitTreeNode } from "@/lib/genes/tree"
 import type { CountUnit } from "@/lib/genes/view"
+import { termId, termLabel } from "@/lib/genes/term-id"
 
 export type HeatmapColumnOrder = "prevalence" | "typed"
 
@@ -113,7 +114,7 @@ export function tipSpeciesVectors(
     for (const ti of row.matchedTerms) {
       const term = terms[ti]
       if (!term) continue
-      const idx = colIndex.get(term.name.toLowerCase())
+      const idx = colIndex.get(termId(term))
       if (idx == null || seen.has(idx)) continue
       seen.add(idx)
       byName[idx] = 1
@@ -166,7 +167,7 @@ export function orderHeatmapColumns(
     for (const ti of row.matchedTerms) {
       const term = terms[ti]
       if (!term) continue
-      const id = term.name.toLowerCase()
+      const id = termId(term)
       if (seen.has(id)) continue
       seen.add(id)
       counts.set(id, (counts.get(id) ?? 0) + 1)
@@ -205,7 +206,7 @@ export function tipNameVectors(
     for (const ti of row.matchedTerms) {
       const term = terms[ti]
       if (!term) continue
-      const idx = colIndex.get(term.name.toLowerCase())
+      const idx = colIndex.get(termId(term))
       if (idx == null || seen.has(idx)) continue
       seen.add(idx)
       entry.byName[idx] += 1

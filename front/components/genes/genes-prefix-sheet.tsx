@@ -24,6 +24,8 @@ interface GenesPrefixSheetProps {
   open: boolean
   onClose: () => void
   onApply: (names: string[]) => void
+  /** Keep the prefix itself as one term (`seleno*`), expanded by the server. */
+  onApplyTerm: (prefix: string) => void
   /** Pending names checked in this sheet session. */
   names: string[]
   /** Already-committed gene set (for cap + "in set" hints). */
@@ -41,6 +43,7 @@ export function GenesPrefixSheet({
   open,
   onClose,
   onApply,
+  onApplyTerm,
   names,
   committedNames = [],
   includeTaxids,
@@ -311,6 +314,33 @@ export function GenesPrefixSheet({
             )
           })}
         </div>
+
+        {prefix && rows.length > 0 && !errorMessage ? (
+          <div className="shrink-0 border-t px-4 py-2.5">
+            <Button
+              type="button"
+              variant="secondary"
+              className="h-9 w-full justify-between rounded-md"
+              disabled={committed.has(`${prefix}*`) || (!committed.has(`${prefix}*`) && atCap)}
+              onClick={() => onApplyTerm(prefix)}
+            >
+              <span>
+                Keep as one term{" "}
+                <span className="font-mono font-semibold">{prefix}*</span>
+              </span>
+              <span className="text-xs tabular-nums text-muted-foreground">
+                {committed.has(`${prefix}*`)
+                  ? "in set"
+                  : `${rows.length.toLocaleString()} names`}
+              </span>
+            </Button>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Counts as one gene in the set and always matches every name that
+              starts with it. Use the checkboxes above to add names one by one
+              instead.
+            </p>
+          </div>
+        ) : null}
 
         <footer className="shrink-0 border-t px-4 py-3 flex gap-2">
           <Button

@@ -1,4 +1,5 @@
 import type { CoverageRange } from "@/lib/genes/coverage"
+import { isPrefixTerm } from "@/lib/genes/tokenize"
 import {
   clampCoverageRange,
   defaultCoverageRange,
@@ -97,7 +98,7 @@ export function parseGenesSearchParams(
     ? namesRaw
         .split(",")
         .map((n) => n.trim())
-        .filter((n) => Boolean(n) && !n.includes("*"))
+        .filter((n) => Boolean(n) && (!n.includes("*") || isPrefixTerm(n)))
     : []
   const excludeRaw = searchParams.get("exclude") ?? ""
   const exclude = excludeRaw

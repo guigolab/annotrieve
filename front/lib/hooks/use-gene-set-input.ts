@@ -17,6 +17,8 @@ import {
   pruneExcludedToNames,
   tokenizeGeneQuery,
   uniqueNames,
+  isPrefixTerm,
+  uniqueTerms,
 } from "@/lib/genes/tokenize"
 import { MAX_NAMES_GET } from "@/lib/genes/prefix"
 import { useGenesStore } from "@/lib/genes/store"
@@ -57,12 +59,12 @@ export function useGeneSetInput() {
         leaveQueryText?: string
       } = {},
     ) => {
-      const incoming = uniqueNames(names, MAX_NAMES_GET)
+      const incoming = uniqueTerms(names, MAX_NAMES_GET)
       if (!incoming.length && !opts.replace) return false
 
       const existing = useGenesStore.getState().queryNames
       const next = opts.replace
-        ? uniqueNames(incoming, MAX_NAMES_GET)
+        ? uniqueTerms(incoming, MAX_NAMES_GET)
         : mergeGeneNames(existing, incoming, MAX_NAMES_GET)
       if (!next.length && !opts.replace) return false
 
@@ -159,6 +161,24 @@ export function useGeneSetInput() {
       }
     },
     [sheet.removed, commitNames, setQueryText],
+  )
+
+  /**
+   * Keep the prefix as ONE term (`seleno*`): the server expands it on every search, so
+   * the set stays short and follows the index. Counts as one entry toward the cap.
+   */
+  const applyPrefixTerm = useCallback(
+    (prefix: string) => {
+      const term = `${prefix.replace(/\*+$/, "").trim().toLowerCase()}*`
+      dispatch({ type: "close" })
+      if (!isPrefixTerm(term)) return
+      const before = useGenesStore.getState().queryNames.length
+      commitNames([term])
+      const after = useGenesStore.getState().queryNames.length
+      if (after > before) toast.success(`Added prefix ${term} to the gene set`)
+      else toast.message(`${term} is already in the set`)
+    },
+    [commitNames],
   )
 
   const addSheetNames = useCallback((names: string[]) => {
@@ -281,6 +301,7 @@ export function useGeneSetInput() {
     openPrefix,
     cancelPrefix,
     applyPrefix,
+    applyPrefixTerm,
     applyExample,
     removeName,
     removeNames,

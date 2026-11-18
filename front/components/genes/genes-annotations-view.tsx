@@ -41,6 +41,8 @@ import {
 import type { GenesListFilters } from "@/lib/genes/list-filters"
 import type { GenesDrawer } from "@/lib/genes/store"
 import { GENES_TSV_DOWNLOAD_CAP } from "@/lib/genes/ui"
+import { GenesLociExport } from "@/components/genes/genes-loci-export"
+import { planLociExport } from "@/lib/genes/loci-export"
 import { cn } from "@/lib/utils"
 
 interface GenesAnnotationsViewProps {
@@ -55,6 +57,8 @@ interface GenesAnnotationsViewProps {
   overviewTotal: number
   activeTerms: ResolvedTerm[]
   activeNames: string[]
+  includeTaxids: number[]
+  excludeTaxids: number[]
   sources: Set<number>
   sourceCounts: Map<number, number>
   onToggleSource: (code: number) => void
@@ -94,6 +98,8 @@ export function GenesAnnotationsView({
   overviewTotal,
   activeTerms,
   activeNames,
+  includeTaxids,
+  excludeTaxids,
   sources,
   sourceCounts,
   onToggleSource,
@@ -337,6 +343,18 @@ export function GenesAnnotationsView({
     URL.revokeObjectURL(url)
   }, [adapter, pipeline])
 
+  const lociPlan = useMemo(
+    () =>
+      planLociExport({
+        names: activeTerms.map((t) => t.id),
+        includeTaxids,
+        excludeTaxids,
+        visibleIds: (pipeline?.annotations ?? []).map((a) => a.row.annotationId),
+        scopeTotal: overviewTotal,
+      }),
+    [activeTerms, includeTaxids, excludeTaxids, pipeline, overviewTotal],
+  )
+
   const assemblyName = useMemo(() => {
     if (!drawer || !adapter) return null
     return (
@@ -377,6 +395,9 @@ export function GenesAnnotationsView({
           showReset={showReset}
           onReset={onReset}
           onDownload={onDownload}
+          exportActions={
+            <GenesLociExport plan={lociPlan} disabled={!adapter || loading} />
+          }
           downloadDisabled={!adapter || loading}
         />
 

@@ -170,6 +170,8 @@ function GenesPageContent() {
                   overviewTotal={explorer.overviewAnnotationTotal}
                   activeTerms={explorer.adapterTerms}
                   activeNames={explorer.active}
+                  includeTaxids={explorer.includeTaxids}
+                  excludeTaxids={explorer.excludeTaxids}
                   sources={explorer.sources}
                   sourceCounts={explorer.sourceCounts}
                   onToggleSource={explorer.toggleSource}

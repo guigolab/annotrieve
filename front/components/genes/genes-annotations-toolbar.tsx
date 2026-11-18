@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Download, Pin, Search, SlidersHorizontal, X } from "lucide-react"
 
 import { GenesCoverageHistogram } from "@/components/genes/genes-coverage-popover"
@@ -46,6 +46,8 @@ interface GenesAnnotationsToolbarProps {
   showReset: boolean
   onReset: () => void
   onDownload: () => void
+  /** Extra export actions rendered before Download TSV (for example the loci export). */
+  exportActions?: ReactNode
   downloadDisabled?: boolean
   className?: string
 }
@@ -66,6 +68,7 @@ export function GenesAnnotationsToolbar({
   showReset,
   onReset,
   onDownload,
+  exportActions,
   downloadDisabled,
   className,
 }: GenesAnnotationsToolbarProps) {
@@ -279,7 +282,8 @@ export function GenesAnnotationsToolbar({
         </PopoverContent>
       </Popover>
 
-      <div className="ml-auto">
+      <div className="ml-auto flex items-center gap-2">
+        {exportActions}
         <Button
           type="button"
           variant="outline"

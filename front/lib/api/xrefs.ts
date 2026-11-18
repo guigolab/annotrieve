@@ -452,3 +452,45 @@ export async function postSequences(
   if (!out.ok) throw await parseError(out, resultPath)
   return fastaDownload(out, fallback)
 }
+
+export interface LociDownload {
+  blob: Blob
+  filename: string
+}
+
+/**
+ * Loci export read into memory (`POST /loci`), for requests that carry `annotation_ids` and so
+ * do not fit in a URL. Without ids prefer {@link lociExportUrl}, which streams.
+ */
+export async function downloadLoci(
+  params: Omit<LociSearchParams, "cursor" | "dry_run">,
+  format: "tsv" | "bed" | "ndjson",
+  init?: RequestInit,
+): Promise<LociDownload> {
+  const path = "/loci"
+  const res = await fetch(joinUrl(getXrefsApiBase(), path), {
+    ...init,
+    method: "POST",
+    headers: {
+      Accept: "text/plain, application/json",
+      "Content-Type": "application/json",
+      ...(init?.headers || {}),
+    },
+    body: JSON.stringify({
+      names: [...new Set(params.names.map((n) => n.trim().toLowerCase()).filter(Boolean))].sort(),
+      include_taxids: params.include_taxids?.length ? params.include_taxids : undefined,
+      exclude_taxids: params.exclude_taxids?.length ? params.exclude_taxids : undefined,
+      annotation_ids: params.annotation_ids?.length ? params.annotation_ids : undefined,
+      alias: params.alias,
+      flank_bp: params.flank_bp || undefined,
+      format,
+    }),
+  })
+  if (!res.ok) throw await parseError(res, path)
+  return {
+    blob: await res.blob(),
+    filename:
+      filenameFromContentDisposition(res.headers.get("Content-Disposition")) ||
+      `annotrieve-loci.${format}`,
+  }
+}

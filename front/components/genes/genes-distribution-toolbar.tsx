@@ -31,6 +31,78 @@ interface GenesDistributionToolbarProps {
   className?: string
 }
 
+interface GenesViewMenuProps {
+  viewRank: string | null
+  rankOptions: GenesRankOption[]
+  hideAutoRank?: boolean
+  rankSelectDisabled?: boolean
+  rankSelectDisabledReason?: string | null
+  onViewRankChange: (rank: string | null) => void
+  unit: CountUnit
+  onUnitChange: (unit: CountUnit) => void
+}
+
+/** "View" button and popover: group by rank, count annotations or species. */
+export function GenesViewMenu({
+  viewRank,
+  rankOptions,
+  hideAutoRank,
+  rankSelectDisabled,
+  rankSelectDisabledReason,
+  onViewRankChange,
+  unit,
+  onUnitChange,
+}: GenesViewMenuProps) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-9 gap-1.5 text-xs"
+          aria-label="View options"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          View
+          <span className="text-muted-foreground">
+            {unit === "species" ? "Species" : "Annotations"}
+            {viewRank ? ` · ${viewRank}` : ""}
+          </span>
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-72 space-y-3 p-3">
+        <div className="space-y-1.5">
+          <p className="text-xs font-medium text-muted-foreground">Group by</p>
+          <GenesRankSelect
+            viewRank={viewRank}
+            options={rankOptions}
+            hideAuto={hideAutoRank}
+            disabled={rankSelectDisabled}
+            disabledReason={rankSelectDisabledReason}
+            onViewRankChange={onViewRankChange}
+            className="w-full"
+            triggerClassName="h-9 rounded-md border-border bg-background px-2 text-xs font-normal shadow-none"
+          />
+        </div>
+        <div className="space-y-1.5">
+          <p className="text-xs font-medium text-muted-foreground">Count</p>
+          <GenesSegmentedControl
+            label="Count unit"
+            value={unit}
+            stretch
+            onChange={onUnitChange}
+            options={[
+              { id: "annotations", label: "Annotations" },
+              { id: "species", label: "Species" },
+            ]}
+          />
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
 export function GenesDistributionToolbar({
   viewRank,
   rankOptions,
@@ -46,54 +118,16 @@ export function GenesDistributionToolbar({
 }: GenesDistributionToolbarProps) {
   return (
     <GenesViewToolbar className={cn(className)}>
-      <Popover>
-        <PopoverTrigger asChild>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-9 gap-1.5 text-xs"
-            aria-label="View options"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            View
-            <span className="text-muted-foreground">
-              {unit === "species" ? "Species" : "Annotations"}
-              {viewRank ? ` · ${viewRank}` : ""}
-            </span>
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align="start" className="w-72 space-y-3 p-3">
-          <div className="space-y-1.5">
-            <p className="text-xs font-medium text-muted-foreground">
-              Group by
-            </p>
-            <GenesRankSelect
-              viewRank={viewRank}
-              options={rankOptions}
-              hideAuto={hideAutoRank}
-              disabled={rankSelectDisabled}
-              disabledReason={rankSelectDisabledReason}
-              onViewRankChange={onViewRankChange}
-              className="w-full"
-              triggerClassName="h-9 rounded-md border-border bg-background px-2 text-xs font-normal shadow-none"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <p className="text-xs font-medium text-muted-foreground">Count</p>
-            <GenesSegmentedControl
-              label="Count unit"
-              value={unit}
-              stretch
-              onChange={onUnitChange}
-              options={[
-                { id: "annotations", label: "Annotations" },
-                { id: "species", label: "Species" },
-              ]}
-            />
-          </div>
-        </PopoverContent>
-      </Popover>
+      <GenesViewMenu
+        viewRank={viewRank}
+        rankOptions={rankOptions}
+        hideAutoRank={hideAutoRank}
+        rankSelectDisabled={rankSelectDisabled}
+        rankSelectDisabledReason={rankSelectDisabledReason}
+        onViewRankChange={onViewRankChange}
+        unit={unit}
+        onUnitChange={onUnitChange}
+      />
 
       {zeroHitCount > 0 ? (
         <span className="text-xs text-muted-foreground sm:text-sm">

@@ -46,6 +46,8 @@ interface GenesQueryBarProps {
   editorOpenSignal?: number
   /** Right-aligned content, for example the result count and the Export menu. */
   trailing?: ReactNode
+  /** `hero` is the larger bar of the start screen; `docked` (default) sits in the page header. */
+  variant?: "hero" | "docked"
   className?: string
 }
 
@@ -76,6 +78,7 @@ export function GenesQueryBar({
   excludeTaxids,
   editorOpenSignal = 0,
   trailing,
+  variant = "docked",
   className,
 }: GenesQueryBarProps) {
   const [editorOpen, setEditorOpen] = useState(false)
@@ -98,6 +101,7 @@ export function GenesQueryBar({
       ),
     [queryNames, hitTerms, activeTerms],
   )
+  const hero = variant === "hero"
   const resolved = hitTerms.length > 0
   const shown = queryNames.slice(0, MAX_CHIPS)
   const hidden = queryNames.length - shown.length
@@ -108,11 +112,18 @@ export function GenesQueryBar({
   const previewStem = previewToken?.replace(/\*+$/, "").trim().toLowerCase() ?? ""
 
   return (
-    <div className={cn("flex flex-wrap items-center gap-2", className)}>
+    <div
+      className={cn(
+        "flex flex-wrap items-center gap-2",
+        hero && "justify-center",
+        className,
+      )}
+    >
       <div className="relative min-w-0 flex-1 basis-[16rem]">
         <div
           className={cn(
-            "flex min-h-9 flex-wrap items-center gap-1 rounded-md border bg-background px-2 py-1",
+            "flex flex-wrap items-center gap-1 rounded-md border bg-background px-2 py-1",
+            hero ? "min-h-12 gap-1.5 px-3 py-2 text-base" : "min-h-9",
             "focus-within:ring-2 focus-within:ring-ring/50",
           )}
           onClick={() => inputRef.current?.focus()}
@@ -195,14 +206,20 @@ export function GenesQueryBar({
               const text = e.clipboardData.getData("text")
               if (text && onPasteCommit(text)) e.preventDefault()
             }}
+            autoFocus={hero}
             placeholder={
               queryNames.length
                 ? "Add genes…"
-                : "Add genes (BRCA1, TP53 or prefix*)…"
+                : hero
+                  ? "TP53, BRCA1 or seleno*"
+                  : "Add genes (BRCA1, TP53 or prefix*)…"
             }
             aria-label="Add gene names"
             disabled={atLimit && draftEmpty}
-            className="min-w-[8rem] flex-1 bg-transparent py-0.5 text-sm outline-none placeholder:text-muted-foreground"
+            className={cn(
+              "min-w-[8rem] flex-1 bg-transparent py-0.5 outline-none placeholder:text-muted-foreground",
+              hero ? "text-base" : "text-sm",
+            )}
           />
           {queryNames.length > 0 ? (
             <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
@@ -249,7 +266,7 @@ export function GenesQueryBar({
             type="button"
             variant="ghost"
             size="icon"
-            className="h-9 w-9 shrink-0"
+            className={cn("shrink-0", hero ? "h-12 w-12" : "h-9 w-9")}
             aria-label="Edit gene set as text"
             title="Edit gene set as text"
           >

@@ -1,6 +1,13 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
 import { FileText } from "lucide-react"
 import { toast } from "sonner"
 
@@ -34,10 +41,7 @@ import {
 import type { AnnotationsPipelineResult } from "@/lib/genes/annotations-pipeline"
 import type { CoverageRange } from "@/lib/genes/coverage"
 import { hitsToTsv, isDefaultCoverageRange } from "@/lib/genes/coverage"
-import {
-  ALL_SOURCE_CODES,
-  type GenesFilter,
-} from "@/lib/genes/filters"
+import { ALL_SOURCE_CODES, type GenesFilter } from "@/lib/genes/filters"
 import type { GenesListFilters } from "@/lib/genes/list-filters"
 import type { GenesDrawer } from "@/lib/genes/store"
 import { GENES_TSV_DOWNLOAD_CAP } from "@/lib/genes/ui"
@@ -81,7 +85,19 @@ interface GenesAnnotationsViewProps {
   onCloseDrawer: () => void
   onGoToCompare: () => void
   loading?: boolean
+  /**
+   * Replace the built-in toolbar and the floating status/pins footer: the host pane draws its own
+   * header (and chips) from the view state passed here.
+   */
+  renderToolbar?: (state: GenesAnnotationsViewState) => ReactNode
   className?: string
+}
+
+/** View state a host header needs and only the list owns. */
+export interface GenesAnnotationsViewState {
+  showReset: boolean
+  visibleTotal: number
+  visibleSpecies: number
 }
 
 export function GenesAnnotationsView({
@@ -116,6 +132,7 @@ export function GenesAnnotationsView({
   onGoToCompare,
   taxonIndex,
   loading,
+  renderToolbar,
   className,
 }: GenesAnnotationsViewProps) {
   const lastOpenerRef = useRef<string | null>(null)
@@ -328,14 +345,11 @@ export function GenesAnnotationsView({
   }, [drawer, adapter])
 
   const drawerOpen = Boolean(drawer)
-  const showStatus = Boolean(pipeline) || !loading
+  const showStatus = !renderToolbar && (Boolean(pipeline) || !loading)
 
   return (
     <div
-      className={cn(
-        "relative flex min-h-0 flex-1 overflow-hidden",
-        className,
-      )}
+      className={cn("relative flex min-h-0 flex-1 overflow-hidden", className)}
     >
       <div
         className={cn(
@@ -343,27 +357,34 @@ export function GenesAnnotationsView({
           drawerOpen && "hidden lg:flex",
         )}
       >
-        <GenesAnnotationsToolbar
-          search={search}
-          onSearchChange={onSearchChange}
-          keep={keep}
-          onKeepChange={onKeepChange}
-          sources={sources}
-          sourceCounts={sourceCounts}
-          onToggleSource={onToggleSource}
-          termCount={termCount}
-          coverage={coverage}
-          onCoverageChange={onCoverageChange}
-          matchedCounts={matchedCounts}
-          visibleTotal={visibleTotal}
-          showReset={showReset}
-          onReset={onReset}
-        />
+        {renderToolbar ? (
+          renderToolbar({ showReset, visibleTotal, visibleSpecies })
+        ) : (
+          <GenesAnnotationsToolbar
+            search={search}
+            onSearchChange={onSearchChange}
+            keep={keep}
+            onKeepChange={onKeepChange}
+            sources={sources}
+            sourceCounts={sourceCounts}
+            onToggleSource={onToggleSource}
+            termCount={termCount}
+            coverage={coverage}
+            onCoverageChange={onCoverageChange}
+            matchedCounts={matchedCounts}
+            visibleTotal={visibleTotal}
+            showReset={showReset}
+            onReset={onReset}
+          />
+        )}
 
         {loading && !pipeline ? (
           <div className="space-y-2 p-4">
             {Array.from({ length: 8 }, (_, i) => (
-              <div key={i} className="h-10 animate-pulse rounded-md bg-muted/50" />
+              <div
+                key={i}
+                className="h-10 animate-pulse rounded-md bg-muted/50"
+              />
             ))}
           </div>
         ) : !rows.length ? (
@@ -436,9 +457,7 @@ export function GenesAnnotationsView({
                 onCoverageChange={onCoverageChange}
                 termCount={termCount}
                 listFilters={listFilters}
-                taxonLabel={(id) =>
-                  taxonIndex.get(id)?.scientific_name ?? id
-                }
+                taxonLabel={(id) => taxonIndex.get(id)?.scientific_name ?? id}
                 onClearTaxids={() => onPatchListFilters({ includeTaxids: [] })}
                 onClearNames={() => onPatchListFilters({ includeNames: [] })}
                 onClearCells={() => onPatchListFilters({ includeCells: [] })}

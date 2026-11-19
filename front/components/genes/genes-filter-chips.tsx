@@ -25,10 +25,12 @@ interface GenesFilterChipsProps {
   onRemoveCell?: (index: number) => void
   /** Dropdown opens upward when "top" (footer cards). */
   menuSide?: "top" | "bottom"
+  /** Chips to leave out (the host already shows them, e.g. the selected taxon). */
+  omit?: ChipKey[]
   className?: string
 }
 
-type ChipKey = "taxids" | "names" | "cells"
+export type ChipKey = "taxids" | "names" | "cells"
 
 export function GenesFilterChips({
   listFilters,
@@ -40,6 +42,7 @@ export function GenesFilterChips({
   onRemoveName,
   onRemoveCell,
   menuSide = "bottom",
+  omit,
   className,
 }: GenesFilterChipsProps) {
   const [open, setOpen] = useState<ChipKey | null>(null)
@@ -73,7 +76,7 @@ export function GenesFilterChips({
     onClear: () => void
   }[] = []
 
-  if (listFilters.includeTaxids.length) {
+  if (listFilters.includeTaxids.length && !omit?.includes("taxids")) {
     const labels = listFilters.includeTaxids.map(taxonLabel)
     const text =
       labels.length <= 3
@@ -86,7 +89,7 @@ export function GenesFilterChips({
     })
   }
 
-  if (listFilters.includeNames.length) {
+  if (listFilters.includeNames.length && !omit?.includes("names")) {
     const names = listFilters.includeNames
     const text =
       names.length <= 3
@@ -99,13 +102,15 @@ export function GenesFilterChips({
     })
   }
 
-  if (listFilters.includeCells.length) {
+  if (listFilters.includeCells.length && !omit?.includes("cells")) {
     chips.push({
       key: "cells",
       label: `Only cells: ${listFilters.includeCells.length}`,
       onClear: onClearCells,
     })
   }
+
+  if (!chips.length) return null
 
   return (
     <div

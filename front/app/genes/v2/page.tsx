@@ -8,8 +8,12 @@ import { GenesPrefixSheet } from "@/components/genes/genes-prefix-sheet"
 import { GenesQueryBar } from "@/components/genes/genes-query-bar"
 import { GenesV2Download } from "@/components/genes-v2/genes-v2-download"
 import { GenesV2Results } from "@/components/genes-v2/genes-v2-results"
-import { GenesV2Start } from "@/components/genes-v2/genes-v2-start"
+import {
+  GenesV2Hero,
+  GenesV2Examples,
+} from "@/components/genes-v2/genes-v2-hero"
 import { useGeneSetInput } from "@/lib/hooks/use-gene-set-input"
+import { cn } from "@/lib/utils"
 import { useGenesExplorer } from "@/lib/hooks/use-genes-explorer"
 
 /**
@@ -35,38 +39,41 @@ function GenesV2Content() {
     (range: Parameters<typeof setCoverage>[0]) => setCoverage(range, termCount),
     [setCoverage, termCount],
   )
-  const onReviewZeroHits = useCallback(() => setEditorOpenSignal((n) => n + 1), [])
+  const onReviewZeroHits = useCallback(
+    () => setEditorOpenSignal((n) => n + 1),
+    [],
+  )
   const onGoToCompare = useCallback(() => setView("compare"), [setView])
   const onBackToResults = useCallback(() => setView("distribution"), [setView])
 
-  if (!explorer.showResults) {
-    return (
-      <div className="h-[calc(100vh-4rem)] overflow-y-auto">
-        <GenesV2Start
-          queryText={geneSet.queryText}
-          onQueryTextChange={geneSet.setQueryText}
-          onSubmit={geneSet.commitDraft}
-          onPaste={geneSet.commitPaste}
-          onExample={geneSet.applyExample}
-        />
-        <PrefixSheet geneSet={geneSet} explorer={explorer} />
-      </div>
-    )
-  }
-
+  const hero = !explorer.showResults
   const comparing = explorer.view === "compare"
 
   return (
     <div className="relative flex h-[calc(100vh-4rem)] flex-col">
       {explorer.isFetching ? (
-        <div className="absolute left-0 right-0 top-0 z-20 h-0.5 overflow-hidden" aria-hidden>
+        <div
+          className="absolute left-0 right-0 top-0 z-20 h-0.5 overflow-hidden"
+          aria-hidden
+        >
           <div className="h-full w-1/3 animate-pulse rounded-full bg-primary/70" />
         </div>
       ) : null}
 
-      <header className="z-10 shrink-0 border-b border-border/60 bg-background/95 backdrop-blur-sm">
-        <div className="px-3 py-2.5 sm:px-4 lg:px-6 sm:py-3">
+      {/* One header for both states. On the first screen it is centred and large; after a
+          search the same search bar docks to the top. The children keep their positions, so the
+          input keeps focus across the change. */}
+      <header
+        className={cn(
+          hero
+            ? "flex flex-1 flex-col items-center justify-center gap-6 px-4 pb-16"
+            : "z-10 shrink-0 border-b border-border/60 bg-background/95 px-3 py-2.5 backdrop-blur-sm sm:px-4 lg:px-6",
+        )}
+      >
+        {hero ? <GenesV2Hero /> : null}
+        <div className={cn("w-full", hero && "max-w-2xl")}>
           <GenesQueryBar
+            variant={hero ? "hero" : "docked"}
             queryText={geneSet.queryText}
             onQueryTextChange={geneSet.setQueryText}
             onCommitDraft={geneSet.commitDraft}
@@ -89,37 +96,48 @@ function GenesV2Content() {
             excludeTaxids={explorer.excludeTaxids}
             editorOpenSignal={editorOpenSignal}
             trailing={
-              <GenesV2Download
-                adapter={explorer.adapter}
-                getPipeline={explorer.getAnnotationsPipeline}
-                activeTerms={explorer.adapterTerms}
-                includeTaxids={explorer.includeTaxids}
-                excludeTaxids={explorer.excludeTaxids}
-                scopeTotal={explorer.overviewAnnotationTotal}
-              />
+              hero ? null : (
+                <GenesV2Download
+                  adapter={explorer.adapter}
+                  getPipeline={explorer.getAnnotationsPipeline}
+                  activeTerms={explorer.adapterTerms}
+                  includeTaxids={explorer.includeTaxids}
+                  excludeTaxids={explorer.excludeTaxids}
+                  scopeTotal={explorer.overviewAnnotationTotal}
+                />
+              )
             }
           />
         </div>
+        {hero ? <GenesV2Examples onExample={geneSet.applyExample} /> : null}
       </header>
 
-      {explorer.errorMessage ? (
-        <GenesErrorAlert message={explorer.errorMessage} onRetry={explorer.refetch} />
+      {hero ? null : explorer.errorMessage ? (
+        <GenesErrorAlert
+          message={explorer.errorMessage}
+          onRetry={explorer.refetch}
+        />
       ) : null}
 
-      <main className="flex min-h-0 flex-1 flex-col px-3 py-3 sm:px-4 lg:px-6 sm:py-4">
-        {comparing ? (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card">
-            <GenesCompareView className="h-full min-h-0" onGoToAnnotations={onBackToResults} />
-          </div>
-        ) : (
-          <GenesV2Results
-            explorer={explorer}
-            onReviewZeroHits={onReviewZeroHits}
-            onGoToCompare={onGoToCompare}
-            onCoverageChange={onCoverageChange}
-          />
-        )}
-      </main>
+      {hero ? null : (
+        <main className="flex min-h-0 flex-1 flex-col px-3 py-3 sm:px-4 lg:px-6 sm:py-4">
+          {comparing ? (
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card">
+              <GenesCompareView
+                className="h-full min-h-0"
+                onGoToAnnotations={onBackToResults}
+              />
+            </div>
+          ) : (
+            <GenesV2Results
+              explorer={explorer}
+              onReviewZeroHits={onReviewZeroHits}
+              onGoToCompare={onGoToCompare}
+              onCoverageChange={onCoverageChange}
+            />
+          )}
+        </main>
+      )}
 
       <PrefixSheet geneSet={geneSet} explorer={explorer} />
     </div>

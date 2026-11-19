@@ -14,11 +14,12 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
-import { estimateSequences, postSequences, XrefsApiError } from "@/lib/api/xrefs"
-import type {
-  SequenceAction,
-  SequenceJob,
-} from "@/lib/api/xrefs-types"
+import {
+  estimateSequences,
+  postSequences,
+  XrefsApiError,
+} from "@/lib/api/xrefs"
+import type { SequenceAction, SequenceJob } from "@/lib/api/xrefs-types"
 import type { GenesHitsAdapter, ResolvedTerm } from "@/lib/genes/adapter"
 import {
   annotationsTsv,
@@ -75,14 +76,19 @@ export function GenesV2Download({
   const heatmap = useExportRegistry((s) => s.exports["heatmap"])
 
   // Recomputed only while the sheet is open.
-  const pipeline = useMemo(() => (open ? getPipeline() : null), [open, getPipeline])
+  const pipeline = useMemo(
+    () => (open ? getPipeline() : null),
+    [open, getPipeline],
+  )
   const plan = useMemo(
     () =>
       planLociExport({
         names: activeTerms.map((t) => t.id),
         includeTaxids,
         excludeTaxids,
-        visibleIds: (pipeline?.annotations ?? []).map((a) => a.row.annotationId),
+        visibleIds: (pipeline?.annotations ?? []).map(
+          (a) => a.row.annotationId,
+        ),
         scopeTotal,
       }),
     [activeTerms, includeTaxids, excludeTaxids, pipeline, scopeTotal],
@@ -123,14 +129,16 @@ export function GenesV2Download({
     setBusy(true)
     setJob(null)
     try {
-      const out = await postSequences(
-        body,
-        { signal: ctrl.signal, onProgress: setJob },
-      )
+      const out = await postSequences(body, {
+        signal: ctrl.signal,
+        onProgress: setJob,
+      })
       triggerBlobDownload(out.blob, out.filename)
       toast.success(
         `${out.sequenceCount.toLocaleString()} sequences${
-          out.skippedCount ? ` · ${out.skippedCount.toLocaleString()} skipped (see manifest)` : ""
+          out.skippedCount
+            ? ` · ${out.skippedCount.toLocaleString()} skipped (see manifest)`
+            : ""
         }`,
       )
     } catch (err) {
@@ -156,7 +164,9 @@ export function GenesV2Download({
   }, [activeTerms, includeTaxids, excludeTaxids, est?.data_version])
 
   const progress =
-    job && job.total ? Math.min(100, Math.round(((job.done ?? 0) / job.total) * 100)) : null
+    job && job.total
+      ? Math.min(100, Math.round(((job.done ?? 0) / job.total) * 100))
+      : null
 
   return (
     <>
@@ -171,7 +181,10 @@ export function GenesV2Download({
       </Button>
 
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="right" className="overflow-y-auto p-5 sm:max-w-[480px]">
+        <SheetContent
+          side="right"
+          className="overflow-y-auto p-5 sm:max-w-[480px]"
+        >
           <SheetHeader>
             <SheetTitle>Download</SheetTitle>
             <SheetDescription>
@@ -213,7 +226,10 @@ export function GenesV2Download({
               ))}
             </div>
 
-            <div className="min-h-[2.5rem] text-xs text-muted-foreground" aria-live="polite">
+            <div
+              className="min-h-[2.5rem] text-xs text-muted-foreground"
+              aria-live="polite"
+            >
               {estimate.isLoading ? (
                 "Estimating…"
               ) : estimate.isError ? (
@@ -221,8 +237,8 @@ export function GenesV2Download({
               ) : est ? (
                 est.over_limit ? (
                   <span className="text-destructive">
-                    More than {est.max_genes.toLocaleString()} genes. Narrow the genes or the
-                    clade first.
+                    More than {est.max_genes.toLocaleString()} genes. Narrow the
+                    genes or the clade first.
                   </span>
                 ) : est.n_genes === 0 ? (
                   "No gene to export."
@@ -276,7 +292,10 @@ export function GenesV2Download({
             </Button>
           </section>
 
-          <section className="mt-6 space-y-2 border-t pt-4" aria-labelledby="v2-tables">
+          <section
+            className="mt-6 space-y-2 border-t pt-4"
+            aria-labelledby="v2-tables"
+          >
             <h3 id="v2-tables" className="text-sm font-medium">
               Tables
             </h3>
@@ -289,13 +308,16 @@ export function GenesV2Download({
                 className="h-8"
                 disabled={!pipeline || !adapter || !annotationCount}
                 onClick={() => {
-                  if (pipeline && adapter) downloadAnnotationsTsv(pipeline, adapter)
+                  if (pipeline && adapter)
+                    downloadAnnotationsTsv(pipeline, adapter)
                 }}
               >
                 Annotations TSV
               </Button>
               {tsvInfo?.truncated ? (
-                <span className="text-[11px] text-muted-foreground">first rows only</span>
+                <span className="text-[11px] text-muted-foreground">
+                  first rows only
+                </span>
               ) : null}
               {heatmap
                 ? heatmap.formats.map((f) => (
@@ -315,7 +337,10 @@ export function GenesV2Download({
             </div>
           </section>
 
-          <section className="mt-6 space-y-2 border-t pt-4" aria-labelledby="v2-cite">
+          <section
+            className="mt-6 space-y-2 border-t pt-4"
+            aria-labelledby="v2-cite"
+          >
             <h3 id="v2-cite" className="text-sm font-medium">
               Cite or reproduce
             </h3>

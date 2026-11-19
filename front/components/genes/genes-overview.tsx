@@ -48,6 +48,8 @@ interface GenesOverviewSectionProps {
   onViewRankChange: (rank: string | null) => void
   selectedId?: string | null
   onSelectRow?: (id: string) => void
+  /** Render the built-in View toolbar (default). A host pane can supply its own header. */
+  toolbar?: boolean
   className?: string
 }
 
@@ -70,6 +72,7 @@ export function GenesOverviewSection({
   onViewRankChange,
   selectedId,
   onSelectRow,
+  toolbar = true,
   className,
 }: GenesOverviewSectionProps) {
   const [visibleLimit, setVisibleLimit] = useState(GENES_TREE_PAGE_SIZE)
@@ -203,7 +206,7 @@ export function GenesOverviewSection({
         className,
       )}
     >
-      {!loading && !empty ? (
+      {toolbar && !loading && !empty ? (
         <GenesDistributionToolbar
           viewRank={viewRank}
           rankOptions={rankOptions}

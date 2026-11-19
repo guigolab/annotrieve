@@ -1,0 +1,297 @@
+"use client"
+
+import { useEffect, useMemo, useState, type RefObject } from "react"
+import { Pin, Search, SlidersHorizontal, X } from "lucide-react"
+
+import { GenesCoverageHistogram } from "@/components/genes/genes-coverage-popover"
+import { GenesSegmentedControl } from "@/components/genes/genes-segmented-control"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+import { type KeepPolicy } from "@/lib/genes/annotations-controls"
+import { useCompareStore, type PinMode } from "@/lib/genes/compare-store"
+import {
+  isDefaultCoverageRange,
+  type CoverageRange,
+} from "@/lib/genes/coverage"
+import { ALL_SOURCE_CODES } from "@/lib/genes/filters"
+import { SOURCE_DEFS, TOGGLE_CHIP_CLASS } from "@/lib/genes/ui"
+import { cn } from "@/lib/utils"
+
+const KEEP_HELP: Record<KeepPolicy, string> = {
+  all: "Show every matching annotation.",
+  best: "One annotation per organism with the most matched genes.",
+  latest: "One annotation per organism with the newest release.",
+}
+
+/** `/` focuses the organism search and `p` toggles Inspect / Pin (outside text fields). */
+export function useGenesListShortcuts(searchRef: RefObject<HTMLInputElement>) {
+  const pinMode = useCompareStore((s) => s.pinMode)
+  const setPinMode = useCompareStore((s) => s.setPinMode)
+
+  useEffect(() => {
+    const isTypingTarget = (t: HTMLElement | null) =>
+      Boolean(
+        t &&
+        (t.tagName === "INPUT" ||
+          t.tagName === "TEXTAREA" ||
+          t.isContentEditable),
+      )
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (isTypingTarget(e.target as HTMLElement | null)) return
+      if (e.key === "/") {
+        e.preventDefault()
+        searchRef.current?.focus()
+        return
+      }
+      if (e.key === "p" || e.key === "P") {
+        e.preventDefault()
+        const next: PinMode = pinMode === "inspect" ? "pin" : "inspect"
+        setPinMode(next)
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [pinMode, setPinMode, searchRef])
+}
+
+interface GenesOrganismSearchProps {
+  value: string
+  onChange: (q: string) => void
+  inputRef?: RefObject<HTMLInputElement>
+  className?: string
+}
+
+/** Debounced organism search field. */
+export function GenesOrganismSearch({
+  value,
+  onChange,
+  inputRef,
+  className,
+}: GenesOrganismSearchProps) {
+  const [draft, setDraft] = useState(value)
+
+  useEffect(() => {
+    setDraft(value)
+  }, [value])
+
+  useEffect(() => {
+    if (draft === value) return
+    const t = window.setTimeout(() => onChange(draft), 150)
+    return () => window.clearTimeout(t)
+  }, [draft, value, onChange])
+
+  return (
+    <div className={cn("relative w-56 max-w-full shrink-0", className)}>
+      <Search
+        className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+        aria-hidden
+      />
+      <Input
+        ref={inputRef}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        placeholder="Search organisms…"
+        aria-label="Search organisms"
+        className="h-9 pl-9 pr-8 text-sm"
+      />
+      {draft ? (
+        <button
+          type="button"
+          className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+          onClick={() => {
+            setDraft("")
+            onChange("")
+          }}
+          aria-label="Clear search"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+/** Inspect / Pin switch: what a click on a gene cell does. */
+export function GenesPinModeToggle({ className }: { className?: string }) {
+  const pinMode = useCompareStore((s) => s.pinMode)
+  const setPinMode = useCompareStore((s) => s.setPinMode)
+  return (
+    <GenesSegmentedControl
+      label="Cell click action"
+      value={pinMode}
+      onChange={setPinMode}
+      className={className}
+      options={[
+        { id: "inspect", label: "Inspect" },
+        {
+          id: "pin",
+          label: (
+            <span className="inline-flex items-center gap-1">
+              <Pin className="h-3 w-3" aria-hidden />
+              Pin
+            </span>
+          ),
+        },
+      ]}
+    />
+  )
+}
+
+interface GenesFiltersMenuProps {
+  keep: KeepPolicy
+  onKeepChange: (k: KeepPolicy) => void
+  sources: Set<number>
+  sourceCounts: Map<number, number>
+  onToggleSource: (code: number) => void
+  termCount: number
+  coverage: CoverageRange | null
+  onCoverageChange: (range: CoverageRange | null) => void
+  matchedCounts: number[]
+  showReset: boolean
+  onReset: () => void
+}
+
+/** Filters button with its popover (keep policy, source, coverage). */
+export function GenesFiltersMenu({
+  keep,
+  onKeepChange,
+  sources,
+  sourceCounts,
+  onToggleSource,
+  termCount,
+  coverage,
+  onCoverageChange,
+  matchedCounts,
+  showReset,
+  onReset,
+}: GenesFiltersMenuProps) {
+  const [open, setOpen] = useState(false)
+
+  const activeFilterCount = useMemo(() => {
+    let n = 0
+    if (sources.size < ALL_SOURCE_CODES.length) n += 1
+    if (coverage != null && !isDefaultCoverageRange(coverage, termCount)) n += 1
+    if (keep !== "all") n += 1
+    return n
+  }, [sources, coverage, termCount, keep])
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-9 gap-1.5 text-xs"
+          aria-label="Filters"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          Filters
+          {activeFilterCount > 0 ? (
+            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary/10 px-1.5 text-xs font-semibold tabular-nums text-primary">
+              {activeFilterCount}
+            </span>
+          ) : null}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        className="w-[min(28rem,calc(100vw-2rem))] space-y-0 overflow-hidden p-0"
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
+          <p className="text-xs font-medium">Filters</p>
+          {showReset ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              onClick={() => {
+                onReset()
+                setOpen(false)
+              }}
+            >
+              Reset
+            </Button>
+          ) : null}
+        </div>
+
+        <div className="space-y-1.5 border-b border-border/60 px-3 py-3">
+          <p className="text-xs font-medium text-muted-foreground">Keep</p>
+          <GenesSegmentedControl
+            label="Keep policy"
+            value={keep}
+            stretch
+            size="sm"
+            onChange={onKeepChange}
+            options={[
+              { id: "all", label: "All" },
+              { id: "best", label: "Best match" },
+              { id: "latest", label: "Latest" },
+            ]}
+          />
+          <p className="text-[11px] text-muted-foreground">{KEEP_HELP[keep]}</p>
+        </div>
+
+        <div className="space-y-1.5 border-b border-border/60 px-3 py-3">
+          <p className="text-xs font-medium text-muted-foreground">Source</p>
+          <div
+            role="group"
+            aria-label="Source"
+            className="flex flex-wrap gap-1.5"
+          >
+            {SOURCE_DEFS.map((source) => {
+              const checked = sources.has(source.code)
+              const count = sourceCounts.get(source.code) ?? 0
+              return (
+                <button
+                  key={source.code}
+                  type="button"
+                  aria-pressed={checked}
+                  onClick={() => onToggleSource(source.code)}
+                  className={cn(
+                    TOGGLE_CHIP_CLASS,
+                    checked
+                      ? "border-border bg-background text-foreground"
+                      : "border-transparent bg-muted/50 text-muted-foreground opacity-60",
+                  )}
+                >
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: source.color }}
+                    aria-hidden
+                  />
+                  {source.label}
+                  <span className="tabular-nums text-muted-foreground">
+                    {count.toLocaleString()}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {termCount >= 2 ? (
+          <div className="space-y-1.5 px-3 py-3">
+            <p className="text-xs font-medium text-muted-foreground">
+              Coverage
+            </p>
+            <GenesCoverageHistogram
+              matchedCounts={matchedCounts}
+              termCount={termCount}
+              range={coverage}
+              onChange={onCoverageChange}
+            />
+          </div>
+        ) : null}
+      </PopoverContent>
+    </Popover>
+  )
+}

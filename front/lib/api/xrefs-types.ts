@@ -234,6 +234,40 @@ export interface SequencesBody {
   include_exon_coords?: boolean
 }
 
+/** The `/loci` query fields, as a source of genes for `/sequences` and `/sequence-estimates`. */
+export interface SequencesQuery {
+  names: string[]
+  include_taxids?: number[] | null
+  exclude_taxids?: number[] | null
+  alias?: "off" | "suggest" | "include"
+  /** Restrict to these annotations (the table rows the user kept). */
+  annotation_ids?: string[] | null
+}
+
+/** Every gene matching a query, instead of an explicit list of loci. */
+export interface SequencesQueryBody {
+  action: SequenceAction
+  query: SequencesQuery
+  on_error?: "skip" | "fail"
+  buffer_bp?: number
+  include_exon_coords?: boolean
+}
+
+/** `POST /sequence-estimates`: a cheap preview that reads only the index. */
+export interface SequenceEstimate {
+  data_version: string
+  result_id: string
+  n_genes: number | null
+  n_genes_at_least: number
+  complete: boolean
+  est_bp_upper_bound: number
+  max_genes: number
+  over_limit: boolean
+  mode: "sync" | "job"
+  sync_max_genes: number
+  cached: boolean
+}
+
 export interface SequencesDownload {
   blob: Blob
   sequenceCount: number

@@ -95,6 +95,9 @@ interface GenesHeatmapTableProps {
   /** Absolute horizontal bars when a single gene column is active. */
   singleGeneBars?: boolean
   onToggleExpand: (id: string) => void
+  /** Clicking a taxon name selects it (the v2 page shows that clade's annotations). */
+  selectedId?: string | null
+  onSelectRow?: (id: string) => void
   remaining: number
   onLoadMore: () => void
   className?: string
@@ -253,6 +256,8 @@ interface TaxonCellProps {
   open: boolean
   scrolledX: boolean
   onToggleExpand: (id: string) => void
+  selected?: boolean
+  onSelect?: (id: string) => void
 }
 
 const TaxonCell = memo(function TaxonCell({
@@ -266,6 +271,8 @@ const TaxonCell = memo(function TaxonCell({
   open,
   scrolledX,
   onToggleExpand,
+  selected = false,
+  onSelect,
 }: TaxonCellProps) {
   const tipPrimary = rank
     ? `${label} · ${rank} · taxid ${nodeId}`
@@ -280,6 +287,7 @@ const TaxonCell = memo(function TaxonCell({
       className={cn(
         "border-r border-border bg-card text-left font-normal",
         "group-hover/row:bg-muted/50",
+        selected && "bg-primary/10 group-hover/row:bg-primary/10",
         scrolledX && "shadow-[4px_0_8px_-4px_rgba(0,0,0,0.08)]",
       )}
       style={{
@@ -310,7 +318,26 @@ const TaxonCell = memo(function TaxonCell({
         ) : (
           <span className="w-6 shrink-0" aria-hidden />
         )}
-        <div className="min-w-0 flex-1 text-left" tabIndex={0}>
+        <div
+          className={cn(
+            "min-w-0 flex-1 text-left",
+            onSelect && "cursor-pointer",
+          )}
+          tabIndex={0}
+          role={onSelect ? "button" : undefined}
+          aria-pressed={onSelect ? selected : undefined}
+          onClick={onSelect ? () => onSelect(nodeId) : undefined}
+          onKeyDown={
+            onSelect
+              ? (e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault()
+                    onSelect(nodeId)
+                  }
+                }
+              : undefined
+          }
+        >
           <span className="block truncate text-sm font-medium leading-tight">
             {label}
           </span>
@@ -679,6 +706,8 @@ export function GenesHeatmapTable({
   unit,
   singleGeneBars = false,
   onToggleExpand,
+  selectedId = null,
+  onSelectRow,
   remaining,
   onLoadMore,
   className,
@@ -909,6 +938,8 @@ export function GenesHeatmapTable({
                         open={open}
                         scrolledX={scrolledX}
                         onToggleExpand={onToggleExpand}
+                        selected={selectedId === node.id}
+                        onSelect={onSelectRow}
                       />
                     </div>
                   )

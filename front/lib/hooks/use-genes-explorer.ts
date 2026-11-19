@@ -46,7 +46,13 @@ function hitsRetry(failureCount: number, error: unknown): boolean {
   return true
 }
 
-export function useGenesExplorer() {
+export interface GenesExplorerOptions {
+  /** Compute the annotations table whatever the view (the v2 page shows it beside the overview). */
+  alwaysAnnotations?: boolean
+}
+
+export function useGenesExplorer(options: GenesExplorerOptions = {}) {
+  const alwaysAnnotations = options.alwaysAnnotations ?? false
   const queryNames = useGenesStore((s) => s.queryNames)
   const excluded = useGenesStore((s) => s.excluded)
   const listFilters = useGenesStore((s) => s.listFilters)
@@ -280,7 +286,7 @@ export function useGenesExplorer() {
   }, [viewRank, rankAllowance, rankOptions, setViewRank])
 
   const annotationsPipeline = useMemo(() => {
-    if (!adapter || view !== "annotations") return null
+    if (!adapter || (view !== "annotations" && !alwaysAnnotations)) return null
     return runAnnotationsPipeline({
       adapter,
       filter,
@@ -291,7 +297,17 @@ export function useGenesExplorer() {
       sortDir,
       search,
     })
-  }, [adapter, filter, taxonIndex, keep, sort, sortDir, search, view])
+  }, [
+    adapter,
+    filter,
+    taxonIndex,
+    keep,
+    sort,
+    sortDir,
+    search,
+    view,
+    alwaysAnnotations,
+  ])
 
   /** The annotations table for the current filters, computed on demand (exports from any view). */
   const getAnnotationsPipeline = useCallback(() => {

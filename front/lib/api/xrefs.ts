@@ -14,6 +14,8 @@ import type {
   NamesResponse,
   SequenceJob,
   SequencesBody,
+  SequencesQueryBody,
+  SequenceEstimate,
   SequencesDownload,
   SortOrder,
   XrefsErrorDetail,
@@ -460,7 +462,7 @@ async function fastaDownload(
  * share a cached result, so repeating one is cheap.
  */
 export async function postSequences(
-  body: SequencesBody,
+  body: SequencesBody | SequencesQueryBody,
   options: PostSequencesOptions = {},
   init?: RequestInit,
 ): Promise<SequencesDownload> {
@@ -479,7 +481,10 @@ export async function postSequences(
   })
   if (!res.ok) throw await parseError(res, path)
 
-  const fallback = `annotrieve-${body.action}-${body.loci.length}.fa`
+  const fallback =
+    "loci" in body
+      ? `annotrieve-${body.action}-${body.loci.length}.fa`
+      : `annotrieve-${body.action}.fa`
   if (res.status !== 202) return fastaDownload(res, fallback)
 
   // Job: poll by id through our own base URL (the server's absolute links may differ behind a proxy).
@@ -505,6 +510,14 @@ export async function postSequences(
   })
   if (!out.ok) throw await parseError(out, resultPath)
   return fastaDownload(out, fallback)
+}
+
+/** Preview a `/sequences` request: gene count, whether it runs as a job, and a cache hint. */
+export function estimateSequences(
+  body: SequencesBody | SequencesQueryBody,
+  init?: RequestInit,
+): Promise<SequenceEstimate> {
+  return xrefsPost<SequenceEstimate>("/sequence-estimates", body, init)
 }
 
 export interface LociDownload {

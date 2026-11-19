@@ -46,6 +46,8 @@ interface GenesOverviewSectionProps {
   rankSelectDisabled?: boolean
   rankSelectDisabledReason?: string | null
   onViewRankChange: (rank: string | null) => void
+  selectedId?: string | null
+  onSelectRow?: (id: string) => void
   className?: string
 }
 
@@ -66,6 +68,8 @@ export function GenesOverviewSection({
   rankSelectDisabled,
   rankSelectDisabledReason,
   onViewRankChange,
+  selectedId,
+  onSelectRow,
   className,
 }: GenesOverviewSectionProps) {
   const [visibleLimit, setVisibleLimit] = useState(GENES_TREE_PAGE_SIZE)
@@ -246,6 +250,8 @@ export function GenesOverviewSection({
           unit={unit}
           singleGeneBars={columns.length === 1}
           onToggleExpand={onToggleExpand}
+          selectedId={selectedId}
+          onSelectRow={onSelectRow}
           remaining={remaining}
           onLoadMore={onLoadMore}
           className="min-h-0 flex-1 border-0"

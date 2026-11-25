@@ -1,19 +1,25 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useCallback, useSyncExternalStore } from "react"
 
-/** Subscribe to a CSS media query. Defaults to `false` until mounted. */
+/**
+ * Subscribe to a CSS media query. `false` on the server and during hydration, then the
+ * real value (no extra effect-driven render pass).
+ */
 export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(false)
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      if (typeof window === "undefined" || !window.matchMedia) return () => {}
+      const mql = window.matchMedia(query)
+      mql.addEventListener("change", onChange)
+      return () => mql.removeEventListener("change", onChange)
+    },
+    [query],
+  )
+  const getSnapshot = () =>
+    typeof window !== "undefined" && Boolean(window.matchMedia)
+      ? window.matchMedia(query).matches
+      : false
 
-  useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return
-    const mql = window.matchMedia(query)
-    const onChange = () => setMatches(mql.matches)
-    onChange()
-    mql.addEventListener("change", onChange)
-    return () => mql.removeEventListener("change", onChange)
-  }, [query])
-
-  return matches
+  return useSyncExternalStore(subscribe, getSnapshot, () => false)
 }

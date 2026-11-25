@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Loader2, X } from "lucide-react"
 
@@ -8,17 +8,26 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+} from "@/components/ui/sheet"
+import {
   canonicalTaxidCsv,
   searchNames,
-  XrefsApiError,
+  xrefsErrorMessage,
 } from "@/lib/api/xrefs"
-import type { NameCategory } from "@/lib/api/xrefs-types"
+import type { NameCategory, NameSuggestion } from "@/lib/api/xrefs-types"
 import {
   MAX_NAMES_GET,
   NAME_CATEGORY_ORDER,
   normalizePrefix,
 } from "@/lib/genes/prefix"
 import { cn } from "@/lib/utils"
+
+/** Stable empty list so `useMemo` deps on `rows` do not churn before data arrives. */
+const NO_NAME_ROWS: NameSuggestion[] = []
 
 interface GenesPrefixSheetProps {
   open: boolean
@@ -53,6 +62,7 @@ export function GenesPrefixSheet({
   onExcludeShown,
   initialPrefix = "",
 }: GenesPrefixSheetProps) {
+  const inputRef = useRef<HTMLInputElement>(null)
   const [draft, setDraft] = useState("")
   const [debounced, setDebounced] = useState("")
   const [bucket, setBucket] = useState<NameCategory | "all">("all")
@@ -63,7 +73,7 @@ export function GenesPrefixSheet({
     if (!open) return
     const seed = initialPrefix.replace(/\*$/, "").trim()
     setDraft(seed)
-    setDebounced(seed)
+    setDebounced(seed) // a seeded prefix searches at once, without the typing delay
     setBucket("all")
   }, [open, initialPrefix])
 
@@ -71,18 +81,6 @@ export function GenesPrefixSheet({
     const id = setTimeout(() => setDebounced(draft.trim()), 400)
     return () => clearTimeout(id)
   }, [draft])
-
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault()
-        onClose()
-      }
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [open, onClose])
 
   const normalized = debounced ? normalizePrefix(debounced) : null
   const prefix = normalized && "prefix" in normalized ? normalized.prefix : null
@@ -108,7 +106,9 @@ export function GenesPrefixSheet({
       ),
   })
 
-  const rows = query.data?.results ?? []
+  // While a new prefix is typing/fetching, do not offer actions on the previous prefix's rows.
+  const settled = draft.trim() === debounced && !query.isFetching
+  const rows = query.data?.results ?? NO_NAME_ROWS
   const bucketCounts = useMemo(() => {
     const counts = new Map<NameCategory, number>()
     for (const row of rows) {
@@ -136,32 +136,28 @@ export function GenesPrefixSheet({
   const room = Math.max(0, MAX_NAMES_GET - used.size)
 
   const errorMessage =
-    (debounced ? localError : null) ??
-    (query.error instanceof XrefsApiError
-      ? query.error.detail?.message ?? query.error.message
-      : query.error
-        ? String((query.error as Error).message ?? query.error)
-        : null)
-
-  if (!open) return null
+    (debounced ? localError : null) ?? xrefsErrorMessage(query.error)
 
   return (
-    <div className="fixed inset-0 z-50 flex">
-      <button
-        type="button"
-        className="absolute inset-0 bg-black/40"
-        aria-label="Cancel prefix sheet"
-        onClick={onClose}
-      />
-      <aside className="relative flex h-full w-full max-w-md flex-col border-r bg-background shadow-xl">
+    <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
+      <SheetContent
+        side="left"
+        hideClose
+        className="max-w-md gap-0 p-0 sm:max-w-md"
+        onOpenAutoFocus={(e) => {
+          // Focus the prefix field (the sheet is a form, not a reading surface).
+          e.preventDefault()
+          inputRef.current?.focus()
+        }}
+      >
         <header className="flex items-start gap-2 border-b px-4 py-3 shrink-0">
           <div className="min-w-0 flex-1 space-y-0.5">
-            <h2 className="text-sm font-semibold tracking-tight">
+            <SheetTitle className="text-sm font-semibold tracking-tight">
               Add by prefix
-            </h2>
-            <p className="text-xs text-muted-foreground">
+            </SheetTitle>
+            <SheetDescription className="text-xs text-muted-foreground">
               Expand a prefix into gene names, then add them to your set.
-            </p>
+            </SheetDescription>
           </div>
           <Button
             type="button"
@@ -177,11 +173,13 @@ export function GenesPrefixSheet({
 
         <div className="px-4 py-3 shrink-0 space-y-1.5">
           <Input
+            ref={inputRef}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             placeholder="Prefix, e.g. seleno"
             className="h-9 rounded-md bg-background"
-            autoFocus
+            id="genes-prefix-input"
+            aria-label="Gene name prefix"
           />
           <p className="text-xs text-muted-foreground">
             At least 3 characters.{" "}
@@ -206,7 +204,7 @@ export function GenesPrefixSheet({
           </p>
         </div>
 
-        {draft.trim() && rows.length > 0 && (
+        {draft.trim() && rows.length > 0 && settled && (
           <div className="px-4 pb-3 flex flex-wrap gap-1.5 shrink-0">
             {NAME_CATEGORY_ORDER.map((item) => {
               const count =
@@ -216,6 +214,7 @@ export function GenesPrefixSheet({
                 <button
                   key={item.id}
                   type="button"
+                  aria-pressed={activeBucket === item.id}
                   onClick={() => setBucket(item.id)}
                   className={cn(
                     "rounded-full border px-2.5 py-1 text-xs font-medium tabular-nums",
@@ -303,7 +302,7 @@ export function GenesPrefixSheet({
                   {row.name}
                 </span>
                 {alreadyInSet ? (
-                  <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                  <span className="text-xs uppercase tracking-wide text-muted-foreground">
                     in set
                   </span>
                 ) : null}
@@ -315,7 +314,7 @@ export function GenesPrefixSheet({
           })}
         </div>
 
-        {prefix && rows.length > 0 && !errorMessage ? (
+        {prefix && rows.length > 0 && !errorMessage && settled ? (
           <div className="shrink-0 border-t px-4 py-2.5">
             <Button
               type="button"
@@ -362,7 +361,7 @@ export function GenesPrefixSheet({
               : "Add to gene set"}
           </Button>
         </footer>
-      </aside>
-    </div>
+      </SheetContent>
+    </Sheet>
   )
 }

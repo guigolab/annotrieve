@@ -21,27 +21,21 @@ import {
   EMPTY_LIST_FILTERS,
   type GenesListFilters,
 } from "@/lib/genes/list-filters"
+import type { ReleaseYears } from "@/lib/genes/release"
 import { MAX_NAMES_GET } from "@/lib/genes/prefix"
 import type { SelectedTaxon } from "@/lib/genes/taxa"
 import { taxidsOf } from "@/lib/genes/taxa"
 import { uniqueTerms } from "@/lib/genes/tokenize"
 import {
   DEFAULT_COUNT_UNIT,
+  DEFAULT_CELL_MODE,
   DEFAULT_VIEW,
+  type CellMode,
   type CountUnit,
   type GenesView,
 } from "@/lib/genes/view"
 
 export type PopoverId = "coverage" | null
-
-/** Open annotation drawer (null = closed). URL syncs `ann` / `gene`. */
-export interface GenesDrawer {
-  annotationId: string
-  localId: number | null
-  /** Species label for headers (may be null after URL hydrate). */
-  species: string | null
-  source: number | null
-}
 
 export interface GenesState {
   /** Raw query text in the search input. */
@@ -57,6 +51,8 @@ export interface GenesState {
   listFilters: GenesListFilters
   sources: Set<number>
   coverage: CoverageRange | null
+  /** Selected release years of the Annotations list (URL `ry`). */
+  release: ReleaseYears | null
   keep: KeepPolicy
   group: GroupMode
   /** Null = no column sort (annotationId order). */
@@ -65,7 +61,6 @@ export interface GenesState {
   /** Species / assembly search (URL `q`). */
   search: string
   expanded: Set<string>
-  drawer: GenesDrawer | null
   openPopover: PopoverId
   /** Include-scope taxa (labels + taxids). */
   includeTaxa: SelectedTaxon[]
@@ -78,6 +73,8 @@ export interface GenesState {
   viewRank: string | null
   /** Active lens: distribution | annotations | compare. */
   view: GenesView
+  /** What the Taxonomy cells show. */
+  cells: CellMode
   /** Heatmap count unit. */
   unit: CountUnit
   /** Hydrated from URL once. */
@@ -91,28 +88,20 @@ export interface GenesState {
   setCoverage: (range: CoverageRange | null, termCount: number) => void
   setListFilters: (filters: GenesListFilters) => void
   patchListFilters: (patch: Partial<GenesListFilters>) => void
+  setRelease: (range: ReleaseYears | null) => void
   setKeep: (keep: KeepPolicy) => void
   setGroup: (group: GroupMode) => void
   setSort: (sort: AnnotationsSort | null, sortDir?: AnnotationsSortDir) => void
   setSearch: (search: string) => void
   toggleExpanded: (id: string) => void
   setExpanded: (ids: Set<string>) => void
-  openDrawer: (opts: {
-    annotationId: string
-    species: string | null
-    source: number | null
-    /** When set, open with that gene already expanded. */
-    localId?: number | null
-  }) => void
-  /** Expand/collapse gene inline in the drawer (same id toggles closed). */
-  setDrawerGene: (localId: number | null) => void
-  closeDrawer: () => void
   setPopover: (id: PopoverId) => void
   setTaxa: (include: SelectedTaxon[], exclude: SelectedTaxon[]) => void
   /** Refresh labels once the flattened taxon tree is available. */
   relabelTaxa: (labelFor: (taxid: number) => string | undefined) => void
   setViewRank: (rank: string | null) => void
   setView: (view: GenesView) => void
+  setCells: (cells: CellMode) => void
   setUnit: (unit: CountUnit) => void
   /**
    * Annotations list Reset: clears list filters, sources, coverage, keep,
@@ -127,13 +116,13 @@ export interface GenesState {
     listFilters: GenesListFilters
     sources: Set<number>
     coverage: CoverageRange | null
-    annotationId: string | null
-    localId: number | null
+    release: ReleaseYears | null
     includeTaxa: SelectedTaxon[]
     excludeTaxa: SelectedTaxon[]
     viewRank: string | null
     view: GenesView
     unit: CountUnit
+    cells: CellMode
     keep: KeepPolicy
     group: GroupMode
     sort: AnnotationsSort | null
@@ -159,62 +148,60 @@ export const useGenesStore = create<GenesState>((set, get) => ({
   listFilters: { ...EMPTY_LIST_FILTERS },
   sources: defaultSources(),
   coverage: null,
+  release: null,
   keep: DEFAULT_KEEP,
   group: DEFAULT_GROUP,
   sort: DEFAULT_SORT,
   sortDir: DEFAULT_SORT_DIR,
   search: "",
   expanded: new Set(),
-  drawer: null,
   openPopover: null,
   includeTaxa: [],
   excludeTaxa: [],
   viewRank: null,
   view: DEFAULT_VIEW,
   unit: DEFAULT_COUNT_UNIT,
+  cells: DEFAULT_CELL_MODE,
   urlReady: false,
 
   setQueryText: (text) => set({ queryText: text }),
   setQueryNames: (names) =>
     set({
       queryNames: names,
-      drawer: null,
       listFilters: { ...EMPTY_LIST_FILTERS },
     }),
   setExcluded: (excluded) =>
-    set({ excluded, drawer: null }),
+    set({ excluded }),
 
   toggleSource: (code) => {
     const next = new Set(get().sources)
     if (next.has(code)) next.delete(code)
     else next.add(code)
-    set({ sources: next, drawer: null })
+    set({ sources: next })
   },
   setSources: (sources) => set({ sources }),
 
   setCoverage: (range, termCount) => {
     if (!range || isDefaultCoverageRange(range, termCount)) {
-      set({ coverage: null, drawer: null })
+      set({ coverage: null })
       return
     }
     set({
       coverage: clampCoverageRange(range, termCount),
-      drawer: null,
     })
   },
   setListFilters: (filters) =>
     set({
       listFilters: filters,
-      drawer: null,
     }),
   patchListFilters: (patch) => {
     const listFilters = { ...get().listFilters, ...patch }
     set({
       listFilters,
-      drawer: null,
     })
   },
 
+  setRelease: (release) => set({ release }),
   setKeep: (keep) => set({ keep }),
   setGroup: (group) => set({ group }),
   setSort: (sort, sortDir) =>
@@ -236,32 +223,11 @@ export const useGenesStore = create<GenesState>((set, get) => ({
   },
   setExpanded: (ids) => set({ expanded: ids }),
 
-  openDrawer: ({ annotationId, species, source, localId }) =>
-    set({
-      drawer: {
-        annotationId,
-        localId: localId ?? null,
-        species,
-        source,
-      },
-    }),
-  setDrawerGene: (localId) => {
-    const drawer = get().drawer
-    if (!drawer) return
-    if (localId != null && drawer.localId === localId) {
-      set({ drawer: { ...drawer, localId: null } })
-      return
-    }
-    set({ drawer: { ...drawer, localId } })
-  },
-  closeDrawer: () => set({ drawer: null }),
-
   setPopover: (id) => set({ openPopover: id }),
   setTaxa: (include, exclude) =>
     set({
       includeTaxa: include,
       excludeTaxa: exclude,
-      drawer: null,
       listFilters: {
         ...get().listFilters,
         includeTaxids: [],
@@ -283,15 +249,16 @@ export const useGenesStore = create<GenesState>((set, get) => ({
   setViewRank: (rank) =>
     set({
       viewRank: rank,
-      drawer: null,
       expanded: new Set(),
     }),
   setView: (view) => set({ view }),
+  setCells: (cells) => set({ cells }),
   setUnit: (unit) => set({ unit }),
   resetViewFilters: () =>
     set({
       sources: defaultSources(),
       coverage: null,
+      release: null,
       listFilters: { ...EMPTY_LIST_FILTERS },
       excluded: new Set(),
       keep: DEFAULT_KEEP,
@@ -299,7 +266,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
       sort: DEFAULT_SORT,
       sortDir: DEFAULT_SORT_DIR,
       search: "",
-      drawer: null,
       // Does not clear viewRank / unit / queryNames / pins
     }),
   clearGeneSet: () =>
@@ -309,15 +275,16 @@ export const useGenesStore = create<GenesState>((set, get) => ({
       excluded: new Set(),
       listFilters: { ...EMPTY_LIST_FILTERS },
       coverage: null,
+      release: null,
       keep: DEFAULT_KEEP,
       group: DEFAULT_GROUP,
       sort: DEFAULT_SORT,
       sortDir: DEFAULT_SORT_DIR,
       search: "",
-      drawer: null,
       expanded: new Set(),
       view: DEFAULT_VIEW,
       unit: DEFAULT_COUNT_UNIT,
+      cells: DEFAULT_CELL_MODE,
     }),
 
   hydrateFromUrl: (partial) => {
@@ -325,18 +292,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
       partial.queryNames !== undefined
         ? uniqueTerms(partial.queryNames, MAX_NAMES_GET)
         : undefined
-    const nextDrawer =
-      partial.annotationId !== undefined
-        ? partial.annotationId
-          ? {
-              annotationId: partial.annotationId,
-              localId: partial.localId ?? null,
-              species: null as string | null,
-              source: null as number | null,
-            }
-          : null
-        : undefined
-
     set({
       ...(cappedNames !== undefined
         ? { queryNames: cappedNames, queryText: "" }
@@ -347,6 +302,7 @@ export const useGenesStore = create<GenesState>((set, get) => ({
         : {}),
       ...(partial.sources != null ? { sources: partial.sources } : {}),
       ...(partial.coverage !== undefined ? { coverage: partial.coverage } : {}),
+      ...(partial.release !== undefined ? { release: partial.release } : {}),
       ...(partial.includeTaxa !== undefined
         ? { includeTaxa: partial.includeTaxa }
         : {}),
@@ -356,12 +312,12 @@ export const useGenesStore = create<GenesState>((set, get) => ({
       ...(partial.viewRank !== undefined ? { viewRank: partial.viewRank } : {}),
       ...(partial.view !== undefined ? { view: partial.view } : {}),
       ...(partial.unit !== undefined ? { unit: partial.unit } : {}),
+      ...(partial.cells !== undefined ? { cells: partial.cells } : {}),
       ...(partial.keep !== undefined ? { keep: partial.keep } : {}),
       ...(partial.group !== undefined ? { group: partial.group } : {}),
       ...(partial.sort !== undefined ? { sort: partial.sort } : {}),
       ...(partial.sortDir !== undefined ? { sortDir: partial.sortDir } : {}),
       ...(partial.search !== undefined ? { search: partial.search } : {}),
-      ...(nextDrawer !== undefined ? { drawer: nextDrawer } : {}),
     })
   },
   setUrlReady: (ready) => set({ urlReady: ready }),

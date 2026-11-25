@@ -19,6 +19,7 @@ import {
 import type { CoverageRange } from "@/lib/genes/coverage"
 import type { SelectedTaxon } from "@/lib/genes/taxa"
 import { taxaFromIds } from "@/lib/genes/taxa"
+import type { ReleaseYears } from "@/lib/genes/release"
 import type { GenesListFilters } from "@/lib/genes/list-filters"
 import {
   buildGenesQueryString,
@@ -28,8 +29,10 @@ import {
   type GenesUrlState,
 } from "@/lib/genes/url"
 import {
+  DEFAULT_CELL_MODE,
   DEFAULT_COUNT_UNIT,
   resolveViewFromUrl,
+  type CellMode,
   type CountUnit,
   type GenesView,
 } from "@/lib/genes/view"
@@ -40,13 +43,13 @@ export type GenesHydratePayload = {
   listFilters: GenesListFilters
   sources: Set<number> | null
   coverage: CoverageRange | null
-  annotationId: string | null
-  localId: number | null
+  release: ReleaseYears | null
   includeTaxa: SelectedTaxon[]
   excludeTaxa: SelectedTaxon[]
   viewRank: string | null
   view: GenesView
   unit: CountUnit
+  cells: CellMode
   keep: KeepPolicy
   group: GroupMode
   sort: AnnotationsSort | null
@@ -71,13 +74,13 @@ function payloadFromSearchParams(
     listFilters,
     sources: raw.sources != null ? new Set(raw.sources) : null,
     coverage: null, // resolved later when termCount known
-    annotationId: raw.ann,
-    localId: raw.gene,
+    release: raw.ry,
     includeTaxa: taxaFromIds(raw.includeTaxids),
     excludeTaxa: taxaFromIds(raw.excludeTaxids),
     viewRank: raw.viewRank,
-    view: resolveViewFromUrl({ view: raw.view, ann: raw.ann }),
+    view: resolveViewFromUrl({ view: raw.view }),
     unit: raw.unit ?? DEFAULT_COUNT_UNIT,
+    cells: raw.cells ?? DEFAULT_CELL_MODE,
     keep: raw.keep ?? DEFAULT_KEEP,
     group: raw.group ?? DEFAULT_GROUP,
     sort,
@@ -87,15 +90,9 @@ function payloadFromSearchParams(
   }
 }
 
-function stackAnn(stackKey: string): string {
-  return stackKey.split("|")[0] ?? ""
-}
-
 /**
  * Sync genes URL with store state.
- * Push only when opening the drawer (`ann` appears) or changing `view`.
- * Closing the drawer uses `history.back()` when that open was pushed;
- * otherwise replace. Gene expand/collapse always replaces.
+ * Push only when changing `view`; every other change replaces.
  * External URL changes (Back/Forward) re-hydrate the store.
  */
 export function useGenesUrlSync(
@@ -105,14 +102,14 @@ export function useGenesUrlSync(
     listFilters: GenesListFilters
     sources: Set<number>
     coverage: CoverageRange | null
+    release: ReleaseYears | null
     termCount: number
-    ann: string | null
-    gene: number | null
     includeTaxids: number[]
     excludeTaxids: number[]
     viewRank: string | null
     view: GenesView
     unit: CountUnit
+    cells: CellMode
     keep: KeepPolicy
     group: GroupMode
     sort: AnnotationsSort | null
@@ -126,14 +123,23 @@ export function useGenesUrlSync(
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const hydratedRef = useRef(false)
-  const prevStackRef = useRef<string>("")
   const prevViewRef = useRef<GenesView | null>(null)
   const lastWrittenQsRef = useRef<string | null>(null)
-  /** True when the current history entry was created by opening the drawer. */
-  const drawerPushedRef = useRef(false)
+  /** The page this hook was mounted on; never write or read the URL of another page. */
+  const basePathRef = useRef(pathname)
+
+  // Re-hydrate on every mount (store is a singleton and survives navigation).
+  useEffect(() => {
+    return () => {
+      hydratedRef.current = false
+    }
+  }, [])
 
   // Initial hydrate + Back/Forward (external URL changes).
   useEffect(() => {
+    // Leaving the page: searchParams already belong to the next route.
+    if (pathname !== basePathRef.current) return
+    // Flow params (step, selection…) belong to the page, not the store.
     const current = searchParams.toString()
     if (!hydratedRef.current) {
       hydratedRef.current = true
@@ -145,48 +151,27 @@ export function useGenesUrlSync(
     if (current === lastWrittenQsRef.current) return
     lastWrittenQsRef.current = current
     onHydrate(payloadFromSearchParams(searchParams))
-  }, [searchParams, onHydrate])
+  }, [searchParams, onHydrate, pathname])
 
   // Store → URL.
   useEffect(() => {
     if (!state.ready || !hydratedRef.current) return
+    if (pathname !== basePathRef.current) return
     const qs = buildGenesQueryString(state)
     const current = searchParams.toString()
     if (qs === current) {
       lastWrittenQsRef.current = qs
       prevViewRef.current = state.view
-      prevStackRef.current = `${state.ann ?? ""}|${state.gene ?? ""}`
       return
     }
     const href = qs ? `${pathname}?${qs}` : pathname
-    const stackKey = `${state.ann ?? ""}|${state.gene ?? ""}`
-    const prevStack = prevStackRef.current
-    const prevAnn = stackAnn(prevStack)
-    const nextAnn = state.ann ?? ""
-    const annOpened = Boolean(nextAnn) && !prevAnn
-    const annClosed = Boolean(prevAnn) && !nextAnn
     const viewChanged =
       prevViewRef.current != null && prevViewRef.current !== state.view
 
-    prevStackRef.current = stackKey
     prevViewRef.current = state.view
 
-    // Closing after a pushed open → Back (restore URL without a new entry).
-    if (annClosed && drawerPushedRef.current) {
-      drawerPushedRef.current = false
-      router.back()
-      return
-    }
-
-    if (viewChanged) {
-      drawerPushedRef.current = false
-    }
-    if (annOpened) {
-      drawerPushedRef.current = true
-    }
-
     lastWrittenQsRef.current = qs
-    if (annOpened || viewChanged) {
+    if (viewChanged) {
       router.push(href, { scroll: false })
     } else {
       router.replace(href, { scroll: false })
@@ -197,14 +182,14 @@ export function useGenesUrlSync(
     state.listFilters,
     state.sources,
     state.coverage,
+    state.release,
     state.termCount,
-    state.ann,
-    state.gene,
     state.includeTaxids,
     state.excludeTaxids,
     state.viewRank,
     state.view,
     state.unit,
+    state.cells,
     state.keep,
     state.group,
     state.sort,

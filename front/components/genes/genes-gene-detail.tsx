@@ -1,21 +1,28 @@
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
+import { toast } from "sonner"
 import {
   Check,
   ChevronDown,
   ChevronRight,
   Copy,
+  Download,
+  HelpCircle,
   Loader2,
   Pin,
+  X,
 } from "lucide-react"
 
 import { GenesGeneBrowser } from "@/components/genes/genes-gene-browser"
 import { GenesGeneXrefs } from "@/components/genes/genes-gene-xrefs"
 import { GenesMatchChips } from "@/components/genes/genes-match-chips"
 import { Button } from "@/components/ui/button"
-import { streamAnnotationGff } from "@/lib/api/annotations"
+import {
+  annotationGffSliceUrl,
+  streamAnnotationGff,
+} from "@/lib/api/annotations"
 import type { AnnotationGeneRow } from "@/lib/api/xrefs-types"
 import {
   geneCategoryOf,
@@ -25,11 +32,16 @@ import { parseGff } from "@/lib/genes/gff"
 import { formatBp, formatLocus, formatTick, locusLength } from "@/lib/genes/format"
 import { cn } from "@/lib/utils"
 
+/** Transcripts drawn before "Show all". */
+const TX_PREVIEW = 2
+
 interface GenesGeneDetailProps {
   annotationId: string
   gene: AnnotationGeneRow
   pinned?: boolean
   onTogglePin?: () => void
+  /** Shows a close button in the header (the card is a hover preview). */
+  onClose?: () => void
 }
 
 export function GenesGeneDetail({
@@ -37,9 +49,12 @@ export function GenesGeneDetail({
   gene,
   pinned,
   onTogglePin,
+  onClose,
 }: GenesGeneDetailProps) {
   const [xrefsOpen, setXrefsOpen] = useState(false)
+  const [showAllTx, setShowAllTx] = useState(false)
   const [xrefTotal, setXrefTotal] = useState<number | null>(null)
+  const [downloading, setDownloading] = useState(false)
   const [copied, setCopied] = useState<"locus" | "gene" | null>(null)
 
   const gffQuery = useQuery({
@@ -63,13 +78,18 @@ export function GenesGeneDetail({
     },
   })
 
-  const gffModel = gffQuery.data
-    ? parseGff(
-        gffQuery.data,
-        { start: gene.start, end: gene.end },
-        gene.source_gene_id,
-      )
-    : null
+  const gffText = gffQuery.data
+  const gffModel = useMemo(
+    () =>
+      gffText
+        ? parseGff(
+            gffText,
+            { start: gene.start, end: gene.end },
+            gene.source_gene_id,
+          )
+        : null,
+    [gffText, gene.start, gene.end, gene.source_gene_id],
+  )
 
   const length = locusLength(gene.start, gene.end)
   const locus = formatLocus(gene.seqid, gene.start, gene.end, gene.strand)
@@ -88,6 +108,26 @@ export function GenesGeneDetail({
   const hasLocus = Boolean(gene.seqid)
   const strand =
     gene.strand === "+" || gene.strand === "-" ? gene.strand : "·"
+  // Ensembl descriptions carry a "[Source:HGNC Symbol;Acc:…]" tail that only adds noise here.
+  const description = gene.prose
+    ? gene.prose.replace(/\s*\[Source:.*$/i, "").trim()
+    : ""
+  // A plain exact hit (query = symbol) says nothing new; show chips for aliases or several keys.
+  const showMatches = Boolean(
+    gene.matches &&
+      (gene.matches.length > 1 ||
+        gene.matches.some(
+          (m) =>
+            m.ns === "alias" || m.input.toLowerCase() !== m.name.toLowerCase(),
+        )),
+  )
+  const sliceUrl = gene.seqid
+    ? annotationGffSliceUrl(annotationId, {
+        seqid: gene.seqid,
+        start: gene.start,
+        end: gene.end,
+      })
+    : null
 
   const copy = async (kind: "locus" | "gene", text: string) => {
     try {
@@ -99,133 +139,176 @@ export function GenesGeneDetail({
     }
   }
 
+  const downloadSlice = async () => {
+    if (!sliceUrl || !gene.seqid || downloading) return
+    setDownloading(true)
+    try {
+      const res = await fetch(sliceUrl, { headers: { Accept: "text/plain" } })
+      if (!res.ok) throw new Error(String(res.status))
+      const href = URL.createObjectURL(await res.blob())
+      const a = document.createElement("a")
+      a.href = href
+      a.download = `${geneName}_${gene.seqid}_${gene.start}-${gene.end}.gff3`
+      a.click()
+      URL.revokeObjectURL(href)
+    } catch {
+      toast.error("Could not download the GFF slice")
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+  const iconBtn = "h-7 w-7 shrink-0"
+  const strandMark = strand === "·" ? "?" : strand === "-" ? "−" : strand
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="space-y-2.5 border-b border-border/60 px-3 py-3">
+      <header className="space-y-1 px-3 pb-2 pt-2.5">
         <div className="flex min-w-0 items-center gap-2">
+          <h3 className="min-w-0 truncate text-base font-semibold leading-tight">
+            {geneName}
+          </h3>
           <span
             className={cn(
-              "shrink-0 rounded px-1.5 py-0.5 text-xs font-medium",
+              "shrink-0 rounded px-1.5 py-0.5 text-xs font-medium leading-none",
               catStyle.textClass,
               catStyle.bgClass,
             )}
           >
             {catStyle.label}
           </span>
-          <h3 className="min-w-0 flex-1 truncate text-base font-semibold">
-            {geneName}
-          </h3>
-          {onTogglePin ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className={cn(
-                "h-8 w-8 shrink-0",
-                pinned ? "text-primary" : "text-muted-foreground",
-              )}
-              disabled={!hasLocus && !pinned}
-              aria-label={
-                pinned
-                  ? `Unpin ${geneName}`
-                  : hasLocus
-                    ? `Pin ${geneName} for transcript compare`
-                    : "Cannot pin gene without locus"
-              }
-              aria-pressed={Boolean(pinned)}
-              title={
-                !hasLocus
-                  ? "No genomic locus to pin"
-                  : pinned
-                    ? "Unpin"
-                    : "Pin for transcript compare"
-              }
-              onClick={onTogglePin}
-            >
-              <Pin className={cn("h-3.5 w-3.5", pinned && "fill-current")} />
-            </Button>
-          ) : null}
-        </div>
-
-        {gene.prose ? (
-          <p className="text-sm leading-snug text-foreground/90">{gene.prose}</p>
-        ) : null}
-
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-          {gene.seqid ? (
-            <span className="inline-flex min-w-0 max-w-full items-center gap-0.5">
-              <span className="truncate font-mono tabular-nums" title={locus}>
-                {locus}
-              </span>
+          <span className="ml-auto flex shrink-0 items-center">
+            {onTogglePin ? (
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="h-5 w-5 shrink-0"
-                onClick={() => void copy("locus", locus)}
-                aria-label="Copy locus"
-              >
-                {copied === "locus" ? (
-                  <Check className="h-3 w-3 text-emerald-600" />
-                ) : (
-                  <Copy className="h-3 w-3" />
+                className={cn(
+                  iconBtn,
+                  pinned ? "text-primary" : "text-muted-foreground",
                 )}
+                disabled={!hasLocus && !pinned}
+                aria-label={
+                  pinned
+                    ? `Unpin ${geneName}`
+                    : hasLocus
+                      ? `Pin ${geneName} for transcript compare`
+                      : "Cannot pin gene without locus"
+                }
+                aria-pressed={Boolean(pinned)}
+                title={
+                  !hasLocus
+                    ? "No genomic locus to pin"
+                    : pinned
+                      ? "Unpin"
+                      : "Pin for transcript compare"
+                }
+                onClick={onTogglePin}
+              >
+                <Pin className={cn("h-3.5 w-3.5", pinned && "fill-current")} />
               </Button>
-            </span>
-          ) : null}
-          <span aria-hidden>·</span>
-          <span className="tabular-nums">{formatBp(length)}</span>
-          <span aria-hidden>·</span>
-          <span className="font-mono">{strand}</span>
-          {gene.source_gene_id ? (
-            <>
-              <span aria-hidden>·</span>
-              <span className="inline-flex min-w-0 max-w-[14rem] items-center gap-0.5">
-                <span
-                  className="truncate font-mono"
-                  title={gene.source_gene_id}
-                >
-                  {gene.source_gene_id.replace(/^gene:/i, "")}
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="h-5 w-5 shrink-0"
-                  onClick={() => void copy("gene", gene.source_gene_id!)}
-                  aria-label="Copy gene id"
-                >
-                  {copied === "gene" ? (
-                    <Check className="h-3 w-3 text-emerald-600" />
-                  ) : (
-                    <Copy className="h-3 w-3" />
-                  )}
-                </Button>
-              </span>
-            </>
-          ) : null}
-          {transcriptCount != null ? (
-            <>
-              <span aria-hidden>·</span>
-              <span className="tabular-nums">
-                {transcriptCount.toLocaleString()} transcripts
-              </span>
-            </>
-          ) : null}
+            ) : null}
+            {onClose ? (
+              // A hover card closes when the pointer leaves; the button is for touch.
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className={cn(
+                  iconBtn,
+                  "hidden text-muted-foreground [@media(pointer:coarse)]:inline-flex",
+                )}
+                aria-label="Close gene details"
+                onClick={onClose}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            ) : null}
+          </span>
         </div>
-
-        {gene.matches && gene.matches.length > 0 ? (
-          <GenesMatchChips matches={gene.matches} />
+        {description ? (
+          <p
+            className="truncate text-xs text-muted-foreground"
+            title={gene.prose ?? undefined}
+          >
+            {description}
+          </p>
         ) : null}
-      </div>
-
-      <section className="space-y-2 border-b border-border/60 px-3 py-3">
-        <header className="flex flex-wrap items-baseline gap-2">
-          <h4 className="text-sm font-medium">Transcripts</h4>
-          {spanLabel ? (
-            <span className="ml-auto text-xs tabular-nums text-muted-foreground">
-              {spanLabel}
+        {gene.seqid ? (
+          <div className="flex min-w-0 items-center gap-1.5 text-xs">
+            <span
+              className="min-w-0 truncate font-mono tabular-nums text-foreground"
+              title={`Genomic coordinates (seqid:start-end, 1-based) · ${formatBp(length)}`}
+            >
+              {gene.seqid}:{gene.start.toLocaleString("en-US")}-
+              {gene.end.toLocaleString("en-US")}
             </span>
+            <span className="shrink-0 text-muted-foreground" title="Strand">
+              ({strandMark})
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-5 w-5 shrink-0"
+              onClick={() => void copy("locus", locus)}
+              aria-label="Copy coordinates"
+              title="Copy coordinates"
+            >
+              {copied === "locus" ? (
+                <Check className="h-3 w-3 text-emerald-600" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+            </Button>
+          {sliceUrl ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="ml-auto h-6 shrink-0 gap-1 px-1.5 text-xs"
+              disabled={downloading}
+              onClick={() => void downloadSlice()}
+              title="Download the GFF lines of this gene"
+            >
+              {downloading ? (
+                <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+              ) : (
+                <Download className="h-3 w-3" aria-hidden />
+              )}
+              Download GFF
+            </Button>
+          ) : null}
+          </div>
+        ) : null}
+        {showMatches && gene.matches ? (
+          <GenesMatchChips matches={gene.matches} className="px-0" />
+        ) : null}
+      </header>
+
+      <section className="space-y-1 border-t border-border/60 px-3 py-2">
+        <header className="flex items-center gap-1.5 text-xs">
+          <h4 className="font-medium text-foreground">Transcripts</h4>
+          {transcriptCount != null ? (
+            <span className="tabular-nums text-muted-foreground">
+              · {transcriptCount.toLocaleString()}
+            </span>
+          ) : null}
+          <span
+            className="text-muted-foreground"
+            title="Outlined box: exon · solid: CDS · hatched: UTR · line: intron"
+          >
+            <HelpCircle className="h-3 w-3" aria-label="Legend" />
+          </span>
+          {transcriptCount != null && transcriptCount > TX_PREVIEW ? (
+            <button
+              type="button"
+              className="ml-auto rounded px-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              onClick={() => setShowAllTx((v) => !v)}
+              aria-expanded={showAllTx}
+            >
+              {showAllTx ? "Show fewer" : `Show all ${transcriptCount}`}
+            </button>
           ) : null}
         </header>
 
@@ -235,9 +318,11 @@ export function GenesGeneDetail({
           </p>
         )}
         {gene.seqid && gffQuery.isLoading && (
-          <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            Loading isoforms…
+          // Reserve the height of two tracks so the card does not jump when the model lands.
+          <div className="space-y-1.5" aria-label="Loading isoforms" role="status">
+            {[0, 1].map((i) => (
+              <div key={i} className="h-9 animate-pulse rounded bg-muted/60" />
+            ))}
           </div>
         )}
         {gffQuery.error && (
@@ -246,7 +331,18 @@ export function GenesGeneDetail({
           </p>
         )}
         {gffModel && (
-          <GenesGeneBrowser model={gffModel} geneCategory={category} />
+          <div
+            className={cn(showAllTx && "max-h-48 overflow-y-auto overscroll-contain")}
+          >
+            <GenesGeneBrowser
+              model={gffModel}
+              geneCategory={category}
+              initialVisible={TX_PREVIEW}
+              showAll={showAllTx}
+              compact
+              noHover
+            />
+          </div>
         )}
         {gene.seqid && gffQuery.data && !gffModel && !gffQuery.isLoading && (
           <p className="text-xs text-muted-foreground">
@@ -255,27 +351,29 @@ export function GenesGeneDetail({
         )}
       </section>
 
-      <section className="px-3 py-2">
-        <button
-          type="button"
-          className="flex w-full items-center gap-1.5 py-1.5 text-left text-sm font-medium"
-          onClick={() => setXrefsOpen((v) => !v)}
-          aria-expanded={xrefsOpen}
-        >
-          {xrefsOpen ? (
-            <ChevronDown className="h-4 w-4 text-muted-foreground" />
-          ) : (
-            <ChevronRight className="h-4 w-4 text-muted-foreground" />
-          )}
-          <span>Cross-references</span>
-          {xrefTotal != null && (
-            <span className="text-xs font-normal tabular-nums text-muted-foreground">
-              · {xrefTotal.toLocaleString()}
-            </span>
-          )}
-        </button>
+      <footer className="border-t border-border/60 px-3 py-1.5">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className="flex h-7 w-full items-center gap-1 rounded px-1.5 text-xs font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            onClick={() => setXrefsOpen((v) => !v)}
+            aria-expanded={xrefsOpen}
+          >
+            Cross-references
+            {xrefTotal != null && (
+              <span className="font-normal tabular-nums text-muted-foreground">
+                · {xrefTotal.toLocaleString()}
+              </span>
+            )}
+            {xrefsOpen ? (
+              <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
+            )}
+          </button>
+        </div>
         {xrefsOpen && (
-          <div className="pb-3 pt-1">
+          <div className="max-h-28 overflow-y-auto pb-1.5 pr-1 pt-1">
             <GenesGeneXrefs
               annotationId={annotationId}
               localId={gene.local_id}
@@ -284,7 +382,7 @@ export function GenesGeneDetail({
             />
           </div>
         )}
-      </section>
+      </footer>
     </div>
   )
 }

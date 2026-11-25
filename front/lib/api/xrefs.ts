@@ -12,10 +12,12 @@ import type {
   LociResponse,
   NamespacesResponse,
   NamesResponse,
-  SequenceJob,
-  SequencesBody,
-  SequencesQueryBody,
-  SequenceEstimate,
+  DownloadBody,
+  DownloadEstimate,
+  DownloadQuota,
+  DownloadStatus,
+  DistributionPointsResponse,
+  DistributionsResponse,
   SequencesDownload,
   SortOrder,
   XrefsErrorDetail,
@@ -216,6 +218,49 @@ export function searchHits(params: HitsSearchParams, init?: RequestInit) {
   )
 }
 
+export interface DistributionsParams {
+  names: string[]
+  /** Clades to group by (at most 50); none gives one column with everything. */
+  columns?: { id: string; taxids: number[] }[]
+  include_taxids?: number[] | null
+  exclude_taxids?: number[] | null
+  sources?: string[] | null
+  alias?: AliasMode
+}
+
+/** Gene length per clade (`POST /distributions`): one summary row per (gene, clade). */
+export function searchDistributions(params: DistributionsParams, init?: RequestInit) {
+  return xrefsPost<DistributionsResponse>(
+    "/distributions",
+    {
+      names: params.names,
+      columns: params.columns?.length ? params.columns : undefined,
+      include_taxids: params.include_taxids?.length ? params.include_taxids : undefined,
+      exclude_taxids: params.exclude_taxids?.length ? params.exclude_taxids : undefined,
+      sources: params.sources?.length ? params.sources : undefined,
+      alias: params.alias,
+    },
+    init,
+  )
+}
+
+/** One dot per annotation of one clade for one exact gene (`GET /distributions/{taxid}/points`). */
+export function getDistributionPoints(
+  taxid: number,
+  params: { name: string; alias?: AliasMode; sources?: string[] | null },
+  init?: RequestInit,
+) {
+  return xrefsGet<DistributionPointsResponse>(
+    `/distributions/${taxid}/points`,
+    {
+      name: params.name,
+      alias: params.alias,
+      sources: canonicalSourcesCsv(params.sources),
+    },
+    init,
+  )
+}
+
 export interface NamesSearchParams {
   prefix: string
   include_taxids?: number[] | null
@@ -270,6 +315,26 @@ function lociQuery(params: LociSearchParams, format: string): Query {
 
 /** Gene coordinates (`GET /loci`, JSON page). Use `dry_run` to size an export first. */
 export function searchLoci(params: LociSearchParams, init?: RequestInit) {
+  // Up to thousands of annotation ids do not fit in a URL: the proxy drops the request and
+  // the browser reports "NetworkError". Send those as a POST body instead.
+  if (params.annotation_ids?.length) {
+    return xrefsPost<LociResponse>(
+      "/loci",
+      {
+        names: [...new Set(params.names.map((n) => n.trim().toLowerCase()).filter(Boolean))].sort(),
+        include_taxids: params.include_taxids?.length ? params.include_taxids : undefined,
+        exclude_taxids: params.exclude_taxids?.length ? params.exclude_taxids : undefined,
+        annotation_ids: params.annotation_ids,
+        alias: params.alias,
+        flank_bp: params.flank_bp || undefined,
+        format: "json",
+        limit: params.limit,
+        cursor: params.cursor ?? undefined,
+        dry_run: params.dry_run || undefined,
+      },
+      init,
+    )
+  }
   return xrefsGet<LociResponse>("/loci", lociQuery(params, "json"), init)
 }
 
@@ -415,12 +480,15 @@ function filenameFromContentDisposition(header: string | null): string | null {
   return plain?.[1]?.trim() || null
 }
 
-export interface PostSequencesOptions {
-  /** Called while a large request runs as a server job (more than ~50 genes). */
-  onProgress?: (job: SequenceJob) => void
+export interface RequestDownloadOptions {
+  /** Called with every status the server reports: queue position first, then genes done. */
+  onProgress?: (status: DownloadStatus) => void
+  /** Aborting cancels the download on the server (it leaves the queue or stops). */
   signal?: AbortSignal
-  /** Poll interval in ms (default 1500). */
+  /** Poll interval in ms (default 2000). */
   pollMs?: number
+  /** Called once the job is done and the file starts to be fetched. */
+  onFetching?: () => void
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -438,86 +506,87 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
-async function fastaDownload(
-  res: Response,
-  fallbackName: string,
-): Promise<SequencesDownload> {
-  const blob = await res.blob()
-  const count = Number(res.headers.get("X-Sequence-Count"))
-  const skipped = Number(res.headers.get("X-Skipped-Count"))
-  return {
-    blob,
-    sequenceCount: Number.isFinite(count) ? count : 0,
-    skippedCount: Number.isFinite(skipped) ? skipped : 0,
-    filename:
-      filenameFromContentDisposition(res.headers.get("Content-Disposition")) || fallbackName,
-    resultId: res.headers.get("X-Result-Id"),
-    manifestUrl: res.headers.get("X-Manifest-Url"),
-  }
+/** Size of a download request (`POST /downloads?dry_run=true`): counts only, nothing is queued. */
+export function estimateDownload(body: DownloadBody, init?: RequestInit) {
+  return xrefsPost<DownloadEstimate>("/downloads?dry_run=true", body, init)
+}
+
+/** New downloads this client has used and has left in the last 24 hours. */
+export function getDownloadQuota(init?: RequestInit) {
+  return xrefsGet<DownloadQuota>("/downloads/quota", undefined, init)
+}
+
+/** Status of one download. */
+export function getDownload(id: string, init?: RequestInit) {
+  return xrefsGet<DownloadStatus>(`/downloads/${encodeURIComponent(id)}`, undefined, init)
+}
+
+/** Take a download out of the queue, stop it, or delete its file. Only the asker may. */
+export async function cancelDownload(id: string): Promise<void> {
+  const path = `/downloads/${encodeURIComponent(id)}`
+  const res = await fetch(joinUrl(getXrefsApiBase(), path), { method: "DELETE" })
+  if (!res.ok && res.status !== 404) throw await parseError(res, path)
+}
+
+/** Link to the per-gene outcome table (tsv) of a finished download. */
+export function downloadReportUrl(id: string): string {
+  return joinUrl(getXrefsApiBase(), `/downloads/${encodeURIComponent(id)}/report`)
 }
 
 /**
- * FASTA export (`POST /sequences`). Up to ~50 genes the server answers with the FASTA
- * (`200`); larger requests become a job (`202`) that is polled until done. Equal requests
- * share a cached result, so repeating one is cheap.
+ * FASTA export. `POST /downloads` queues the request (an equal one returns the download that
+ * exists, at no cost in quota); the status is polled until it is `done`, then the gzipped FASTA
+ * (`/downloads/{id}/fasta`) is fetched. One download runs at a time on the server, so a busy
+ * server shows a `queue_position` first. Aborting `signal` cancels the download.
  */
-export async function postSequences(
-  body: SequencesBody | SequencesQueryBody,
-  options: PostSequencesOptions = {},
+export async function requestDownload(
+  body: DownloadBody,
+  options: RequestDownloadOptions = {},
   init?: RequestInit,
 ): Promise<SequencesDownload> {
-  const { signal, onProgress, pollMs = 1500 } = options
-  const path = "/sequences"
-  const res = await fetch(joinUrl(getXrefsApiBase(), path), {
-    ...init,
-    signal,
-    method: "POST",
-    headers: {
-      Accept: "text/x-fasta, application/json",
-      "Content-Type": "application/json",
-      ...(init?.headers || {}),
-    },
-    body: JSON.stringify(body),
-  })
-  if (!res.ok) throw await parseError(res, path)
-
-  const fallback =
-    "loci" in body
-      ? `annotrieve-${body.action}-${body.loci.length}.fa`
-      : `annotrieve-${body.action}.fa`
-  if (res.status !== 202) return fastaDownload(res, fallback)
-
-  // Job: poll by id through our own base URL (the server's absolute links may differ behind a proxy).
-  let job = (await res.json()) as SequenceJob
-  const id = job.result_id
-  onProgress?.(job)
-  while (job.state === "queued" || job.state === "running") {
-    await sleep(pollMs, signal)
-    const statusPath = `/sequence-jobs/${encodeURIComponent(id)}`
-    job = await xrefsGet<SequenceJob>(statusPath, undefined, { signal })
-    onProgress?.(job)
+  const { signal, onProgress, pollMs = 2000, onFetching } = options
+  const base = getXrefsApiBase()
+  let status = await xrefsPost<DownloadStatus>("/downloads", body, { ...init, signal })
+  const id = status.id
+  onProgress?.(status)
+  try {
+    while (status.state === "queued" || status.state === "running") {
+      await sleep(pollMs, signal)
+      status = await xrefsGet<DownloadStatus>(
+        `/downloads/${encodeURIComponent(id)}`,
+        undefined,
+        { signal },
+      )
+      onProgress?.(status)
+    }
+  } catch (err) {
+    if ((err as { name?: string }).name === "AbortError") {
+      cancelDownload(id).catch(() => {})
+    }
+    throw err
   }
-  if (job.state === "failed") {
-    const detail = job.error
-      ? ({ code: job.error.code ?? "job_failed", message: job.error.message ?? "Export failed" } as XrefsErrorDetail)
-      : ({ code: "job_failed", message: "Export failed" } as XrefsErrorDetail)
-    throw new XrefsApiError(detail.message, 500, detail)
+  if (status.state === "failed") {
+    const e = status.error
+    const detail = { code: e?.code ?? "download_failed", message: e?.message ?? "Download failed" }
+    throw new XrefsApiError(detail.message, e?.status ?? 500, detail)
   }
-  const resultPath = `/sequences/results/${encodeURIComponent(id)}`
-  const out = await fetch(joinUrl(getXrefsApiBase(), resultPath), {
-    signal,
-    headers: { Accept: "text/x-fasta" },
-  })
-  if (!out.ok) throw await parseError(out, resultPath)
-  return fastaDownload(out, fallback)
-}
 
-/** Preview a `/sequences` request: gene count, whether it runs as a job, and a cache hint. */
-export function estimateSequences(
-  body: SequencesBody | SequencesQueryBody,
-  init?: RequestInit,
-): Promise<SequenceEstimate> {
-  return xrefsPost<SequenceEstimate>("/sequence-estimates", body, init)
+  onFetching?.()
+  const fastaPath = `/downloads/${encodeURIComponent(id)}/fasta`
+  const out = await fetch(joinUrl(base, fastaPath), { signal })
+  if (!out.ok) throw await parseError(out, fastaPath)
+  const count = Number(out.headers.get("X-Sequence-Count"))
+  const skipped = Number(out.headers.get("X-Skipped-Count"))
+  return {
+    blob: await out.blob(),
+    sequenceCount: Number.isFinite(count) ? count : (status.n_sequences ?? 0),
+    skippedCount: Number.isFinite(skipped) ? skipped : (status.n_skipped ?? 0),
+    filename:
+      filenameFromContentDisposition(out.headers.get("Content-Disposition")) ||
+      `annotrieve-${id.slice(0, 8)}.fa.gz`,
+    downloadId: id,
+    reportUrl: status.links.report ? downloadReportUrl(id) : null,
+  }
 }
 
 export interface LociDownload {
@@ -560,4 +629,12 @@ export async function downloadLoci(
       filenameFromContentDisposition(res.headers.get("Content-Disposition")) ||
       `annotrieve-loci.${format}`,
   }
+}
+
+/** One user-facing message for any error thrown by the xrefs client or react-query. */
+export function xrefsErrorMessage(error: unknown): string | null {
+  if (!error) return null
+  if (error instanceof XrefsApiError) return error.detail?.message ?? error.message
+  if (error instanceof Error) return error.message
+  return String(error)
 }

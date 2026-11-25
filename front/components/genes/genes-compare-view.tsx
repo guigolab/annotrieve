@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { Pin } from "lucide-react"
-import { toast } from "sonner"
 
 import {
   GenesCompareTracks,
@@ -10,13 +9,12 @@ import {
 } from "@/components/genes/genes-compare-tracks"
 import { GenesCompareToolbar } from "@/components/genes/genes-compare-toolbar"
 import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
-import { postSequences, XrefsApiError } from "@/lib/api/xrefs"
+import { GenesStateCard } from "@/components/genes/genes-state-card"
 import { useCompareStore } from "@/lib/genes/compare-store"
+import { useDownloadJob } from "@/lib/genes/download-job"
 import {
   buildSequencesBody,
   sequencesDownloadReady,
-  triggerBlobDownload,
   type SequencesDownloadParams,
 } from "@/lib/genes/sequences-download"
 import { toastUndo } from "@/lib/genes/toast-undo"
@@ -47,12 +45,16 @@ export function GenesCompareView({
   const [resolvedMap, setResolvedMap] = useState<
     Record<string, string | null>
   >({})
-  const [downloading, setDownloading] = useState(false)
+  const job = useDownloadJob((s) => s.job)
+  const startDownload = useDownloadJob((s) => s.start)
+  const cancelDownload = useDownloadJob((s) => s.cancel)
+  const dismissDownload = useDownloadJob((s) => s.dismiss)
 
-  const pinKey = pins.map((p) => p.id).join(",")
+  // Keep the user's zoom while pins are added or removed; reset only when the set empties.
+  const hasPins = pins.length > 0
   useEffect(() => {
-    setZoom(1)
-  }, [pinKey])
+    if (!hasPins) setZoom(1)
+  }, [hasPins])
 
   const onResolvedTranscripts = useCallback(
     (map: Record<string, string | null>) => {
@@ -102,75 +104,33 @@ export function GenesCompareView({
   }, [])
 
   const onDownload = useCallback(
-    async (params: SequencesDownloadParams) => {
+    (params: SequencesDownloadParams) => {
       const body = buildSequencesBody(pins, resolvedMap, params)
-      if (!body) {
-        toast.error("Waiting for transcript models…")
-        return
-      }
-      setDownloading(true)
-      try {
-        const toastId = "sequences-export"
-        const result = await postSequences(body, {
-          onProgress: (job) => {
-            if (job.total) {
-              toast.loading(
-                `Extracting sequences… ${job.done ?? 0}/${job.total} genes`,
-                { id: toastId },
-              )
-            }
-          },
-        })
-        toast.dismiss(toastId)
-        triggerBlobDownload(result.blob, result.filename)
-        const skipped = result.skippedCount
-        toast.success(
-          `Downloaded ${result.sequenceCount} sequence${
-            result.sequenceCount === 1 ? "" : "s"
-          }${skipped ? ` (${skipped} gene${skipped === 1 ? "" : "s"} skipped)` : ""}`,
-        )
-      } catch (err) {
-        const message =
-          err instanceof XrefsApiError
-            ? err.message
-            : err instanceof Error
-              ? err.message
-              : "Sequence download failed"
-        toast.dismiss("sequences-export")
-        toast.error(message)
-      } finally {
-        setDownloading(false)
-      }
+      // The button is disabled until every pin has its transcript, so this is only a guard.
+      if (body) void startDownload(body)
     },
-    [pins, resolvedMap],
+    [pins, resolvedMap, startDownload],
   )
 
   if (!pins.length) {
     return (
-      <div
-        className={cn(
-          "flex min-h-0 flex-1 flex-col items-center justify-center px-6",
-          className,
-        )}
-      >
-        <Card className="w-full max-w-sm border-2 border-dashed p-8 text-center">
-          <Pin className="mx-auto mb-3 h-10 w-10 text-muted-foreground/50" />
-          <p className="text-sm font-medium text-foreground">No genes pinned</p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Switch to Pin mode in Annotations and click a gene cell, or pin
-            from an annotation&apos;s gene drawer, to compare transcripts here.
-          </p>
+      <GenesStateCard
+        className={className}
+        icon={<Pin />}
+        title="No genes pinned"
+        hint="In Annotations, click a gene cell and choose “Pin to compare” to see its transcript structure here."
+        action={
           <Button
             type="button"
             variant="outline"
             size="sm"
-            className="mt-4 h-9"
+            className="h-9"
             onClick={onGoToAnnotations}
           >
-            Add genes
+            Go to Annotations
           </Button>
-        </Card>
-      </div>
+        }
+      />
     )
   }
 
@@ -193,8 +153,10 @@ export function GenesCompareView({
         onClear={onClear}
         onAddGenes={onGoToAnnotations}
         downloadDisabled={!downloadReady}
-        downloading={downloading}
+        job={job}
         onDownload={onDownload}
+        onCancelDownload={cancelDownload}
+        onDismissDownload={dismissDownload}
       />
 
       <GenesCompareTracks

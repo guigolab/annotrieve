@@ -1,14 +1,8 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef } from "react"
-import { keepPreviousData, useQuery } from "@tanstack/react-query"
 
-import {
-  canonicalNameCsv,
-  canonicalTaxidCsv,
-  searchHits,
-  XrefsApiError,
-} from "@/lib/api/xrefs"
+import type { HitTerm } from "@/lib/api/xrefs-types"
 import { createClientHitsAdapter } from "@/lib/genes/adapter"
 import {
   clampCoverageRange,
@@ -35,37 +29,26 @@ import {
   useGenesUrlSync,
   type GenesHydratePayload,
 } from "@/lib/hooks/use-genes-url-sync"
+import { useGenesHits } from "@/lib/hooks/use-genes-hits"
 import { useFlattenedTreeStore } from "@/lib/stores/flattened-tree"
 
-function hitsRetry(failureCount: number, error: unknown): boolean {
-  if (failureCount >= 2) return false
-  if (error instanceof XrefsApiError) {
-    return error.status === 503
-  }
-  // Network / abort-style failures (no HTTP status).
-  return true
-}
+/** Stable empty list so memo deps keyed on the hit terms do not churn before data arrives. */
+const EMPTY_TERMS: HitTerm[] = []
 
-export interface GenesExplorerOptions {
-  /** Compute the annotations table whatever the view (the v2 page shows it beside the overview). */
-  alwaysAnnotations?: boolean
-}
-
-export function useGenesExplorer(options: GenesExplorerOptions = {}) {
-  const alwaysAnnotations = options.alwaysAnnotations ?? false
+export function useGenesExplorer() {
   const queryNames = useGenesStore((s) => s.queryNames)
   const excluded = useGenesStore((s) => s.excluded)
   const listFilters = useGenesStore((s) => s.listFilters)
   const sources = useGenesStore((s) => s.sources)
   const coverage = useGenesStore((s) => s.coverage)
+  const release = useGenesStore((s) => s.release)
   const expanded = useGenesStore((s) => s.expanded)
-  const drawer = useGenesStore((s) => s.drawer)
-  const openPopover = useGenesStore((s) => s.openPopover)
   const includeTaxa = useGenesStore((s) => s.includeTaxa)
   const excludeTaxa = useGenesStore((s) => s.excludeTaxa)
   const viewRank = useGenesStore((s) => s.viewRank)
   const view = useGenesStore((s) => s.view)
   const unit = useGenesStore((s) => s.unit)
+  const cells = useGenesStore((s) => s.cells)
   const keep = useGenesStore((s) => s.keep)
   const group = useGenesStore((s) => s.group)
   const sort = useGenesStore((s) => s.sort)
@@ -75,23 +58,19 @@ export function useGenesExplorer(options: GenesExplorerOptions = {}) {
 
   const setCoverage = useGenesStore((s) => s.setCoverage)
   const toggleSource = useGenesStore((s) => s.toggleSource)
-  const setListFilters = useGenesStore((s) => s.setListFilters)
   const patchListFilters = useGenesStore((s) => s.patchListFilters)
   const setKeep = useGenesStore((s) => s.setKeep)
-  const setGroup = useGenesStore((s) => s.setGroup)
+  const setRelease = useGenesStore((s) => s.setRelease)
   const setSort = useGenesStore((s) => s.setSort)
   const setSearch = useGenesStore((s) => s.setSearch)
   const toggleExpanded = useGenesStore((s) => s.toggleExpanded)
   const setExpanded = useGenesStore((s) => s.setExpanded)
-  const openDrawer = useGenesStore((s) => s.openDrawer)
-  const setDrawerGene = useGenesStore((s) => s.setDrawerGene)
-  const closeDrawer = useGenesStore((s) => s.closeDrawer)
-  const setPopover = useGenesStore((s) => s.setPopover)
   const setTaxa = useGenesStore((s) => s.setTaxa)
   const relabelTaxa = useGenesStore((s) => s.relabelTaxa)
   const setViewRank = useGenesStore((s) => s.setViewRank)
   const setView = useGenesStore((s) => s.setView)
   const setUnit = useGenesStore((s) => s.setUnit)
+  const setCells = useGenesStore((s) => s.setCells)
   const resetViewFilters = useGenesStore((s) => s.resetViewFilters)
   const hydrateFromUrl = useGenesStore((s) => s.hydrateFromUrl)
   const setUrlReady = useGenesStore((s) => s.setUrlReady)
@@ -103,6 +82,7 @@ export function useGenesExplorer(options: GenesExplorerOptions = {}) {
 
   const flatNodes = useFlattenedTreeStore((s) => s.flatNodes)
   const fetchFlattenedTree = useFlattenedTreeStore((s) => s.fetchFlattenedTree)
+  const treeError = useFlattenedTreeStore((s) => s.error)
 
   useEffect(() => {
     void fetchFlattenedTree()
@@ -116,6 +96,10 @@ export function useGenesExplorer(options: GenesExplorerOptions = {}) {
     relabelTaxa((taxid) => taxonIndex.get(String(taxid))?.scientific_name)
   }, [taxonIndex, includeTaxa.length, excludeTaxa.length, relabelTaxa])
 
+  // The store outlives the page. Until the URL is re-read on the next mount, do not let
+  // stale store state be written back to the URL (this ping-pongs with Back/Forward).
+  useEffect(() => () => setUrlReady(false), [setUrlReady])
+
   const onHydrate = useCallback(
     (parsed: GenesHydratePayload) => {
       pendingUrl.current = parsed
@@ -124,13 +108,13 @@ export function useGenesExplorer(options: GenesExplorerOptions = {}) {
         excluded: parsed.excluded,
         listFilters: parsed.listFilters,
         sources: parsed.sources ?? undefined,
-        annotationId: parsed.annotationId,
-        localId: parsed.localId,
         includeTaxa: parsed.includeTaxa,
         excludeTaxa: parsed.excludeTaxa,
         viewRank: parsed.viewRank,
         view: parsed.view,
         unit: parsed.unit,
+        cells: parsed.cells,
+        release: parsed.release,
         keep: parsed.keep,
         group: parsed.group,
         sort: parsed.sort,
@@ -142,30 +126,11 @@ export function useGenesExplorer(options: GenesExplorerOptions = {}) {
     [hydrateFromUrl, setUrlReady],
   )
 
-  const hitsQuery = useQuery({
-    queryKey: [
-      "genes-hits",
-      canonicalNameCsv(queryNames),
-      canonicalTaxidCsv(includeTaxids) ?? "",
-      canonicalTaxidCsv(excludeTaxids) ?? "",
-    ],
-    enabled: queryNames.length > 0,
-    placeholderData: keepPreviousData,
-    structuralSharing: false,
-    staleTime: 10 * 60 * 1000,
-    retry: hitsRetry,
-    queryFn: ({ signal }) =>
-      searchHits(
-        {
-          names: queryNames,
-          include_taxids: includeTaxids.length ? includeTaxids : null,
-          exclude_taxids: excludeTaxids.length ? excludeTaxids : null,
-        },
-        { signal },
-      ),
-  })
-
-  const hits = hitsQuery.data ?? null
+  const { hitsQuery, hits, errorMessage } = useGenesHits(
+    queryNames,
+    includeTaxids,
+    excludeTaxids,
+  )
 
   const resolvedNames = useMemo(() => {
     if (!hits) return [] as string[]
@@ -179,7 +144,10 @@ export function useGenesExplorer(options: GenesExplorerOptions = {}) {
     return createClientHitsAdapter(hits, taxonIndex, includeTaxids)
   }, [hits, taxonIndex, includeTaxids])
 
-  const termCount = adapter?.termCount(excluded) ?? 0
+  const termCount = useMemo(
+    () => adapter?.termCount(excluded) ?? 0,
+    [adapter, excluded],
+  )
   const active = useMemo(
     () => activeNames(resolvedNames, excluded),
     [resolvedNames, excluded],
@@ -286,7 +254,7 @@ export function useGenesExplorer(options: GenesExplorerOptions = {}) {
   }, [viewRank, rankAllowance, rankOptions, setViewRank])
 
   const annotationsPipeline = useMemo(() => {
-    if (!adapter || (view !== "annotations" && !alwaysAnnotations)) return null
+    if (!adapter || view !== "annotations") return null
     return runAnnotationsPipeline({
       adapter,
       filter,
@@ -296,22 +264,15 @@ export function useGenesExplorer(options: GenesExplorerOptions = {}) {
       sort,
       sortDir,
       search,
+      release,
     })
-  }, [
-    adapter,
-    filter,
-    taxonIndex,
-    keep,
-    sort,
-    sortDir,
-    search,
-    view,
-    alwaysAnnotations,
-  ])
+  }, [adapter, filter, taxonIndex, keep, sort, sortDir, search, release, view])
 
   /** The annotations table for the current filters, computed on demand (exports from any view). */
   const getAnnotationsPipeline = useCallback(() => {
     if (!adapter) return null
+    // In the Annotations view the same pipeline is already computed for the table.
+    if (annotationsPipeline) return annotationsPipeline
     return runAnnotationsPipeline({
       adapter,
       filter,
@@ -321,8 +282,9 @@ export function useGenesExplorer(options: GenesExplorerOptions = {}) {
       sort,
       sortDir,
       search,
+      release,
     })
-  }, [adapter, filter, taxonIndex, keep, sort, sortDir, search])
+  }, [adapter, annotationsPipeline, filter, taxonIndex, keep, sort, sortDir, search, release])
 
   const coverageData = useMemo(
     () =>
@@ -359,11 +321,6 @@ export function useGenesExplorer(options: GenesExplorerOptions = {}) {
     [excluded, termCount],
   )
 
-  const annotationTotal = useMemo(() => {
-    if (!adapter) return 0
-    return adapter.annotations(filter, { limit: 1, offset: 0 }).total
-  }, [adapter, filter])
-
   const overviewAnnotationTotal = useMemo(() => {
     if (!adapter) return 0
     return adapter.annotations(overviewFilter, { limit: 1, offset: 0 }).total
@@ -386,14 +343,14 @@ export function useGenesExplorer(options: GenesExplorerOptions = {}) {
       listFilters,
       sources,
       coverage,
+      release,
       termCount,
-      ann: drawer?.annotationId ?? null,
-      gene: drawer?.localId ?? null,
       includeTaxids,
       excludeTaxids,
       viewRank,
       view,
       unit,
+      cells,
       keep,
       group,
       sort,
@@ -404,26 +361,34 @@ export function useGenesExplorer(options: GenesExplorerOptions = {}) {
     onHydrate,
   )
 
-  const matchedNothing = (hits?.terms ?? []).filter((term) => term.n_hits === 0)
+  const hitsTerms = hits?.terms ?? EMPTY_TERMS
+  const matchedNothing = useMemo(
+    () => hitsTerms.filter((term) => term.n_hits === 0),
+    [hitsTerms],
+  )
+  const matchedNothingNames = useMemo(
+    () => matchedNothing.map((term) => term.name),
+    [matchedNothing],
+  )
   const showResults = queryNames.length > 0
   const isLoading = hitsQuery.isLoading && !hits
   const isFetching = hitsQuery.isFetching
 
-  const errorMessage =
-    hitsQuery.error instanceof XrefsApiError
-      ? hitsQuery.error.detail?.message ?? hitsQuery.error.message
-      : hitsQuery.error
-        ? String((hitsQuery.error as Error).message ?? hitsQuery.error)
-        : null
+  const { refetch: refetchHits } = hitsQuery
+  const refetch = useCallback(() => void refetchHits(), [refetchHits])
+  const refetchTree = useCallback(
+    () => void fetchFlattenedTree(),
+    [fetchFlattenedTree],
+  )
 
   return {
     queryNames,
-    resolvedNames,
     excluded,
     active,
     matchedNothing,
+    matchedNothingNames,
     showResults,
-    hitsTerms: hits?.terms ?? [],
+    hitsTerms,
     adapter,
     adapterTerms,
     filter,
@@ -431,7 +396,6 @@ export function useGenesExplorer(options: GenesExplorerOptions = {}) {
     coverageData,
     sourceCounts,
     termCount,
-    annotationTotal,
     overviewAnnotationTotal,
     overviewSpeciesTotal,
     getAnnotationsPipeline,
@@ -440,20 +404,21 @@ export function useGenesExplorer(options: GenesExplorerOptions = {}) {
     isLoading,
     isFetching,
     errorMessage,
-    refetch: () => void hitsQuery.refetch(),
+    refetch,
+    /** Taxonomy tree failed to load (the adapter cannot be built without it). */
+    treeError: flatNodes.length ? null : treeError,
+    refetchTree,
 
     listFilters,
     annotationsPipeline,
     sources,
     coverage,
+    release,
     keep,
-    group,
     sort,
     sortDir,
     search,
     expanded,
-    drawer,
-    openPopover,
     includeTaxa,
     excludeTaxa,
     includeTaxids,
@@ -462,6 +427,7 @@ export function useGenesExplorer(options: GenesExplorerOptions = {}) {
     effectiveViewRank: effectiveRank,
     view,
     unit,
+    cells,
     rankOptions,
     hideAutoRank: includeTaxids.length === 0,
     rankSelectDisabled: rankAllowance.mixed,
@@ -472,20 +438,16 @@ export function useGenesExplorer(options: GenesExplorerOptions = {}) {
     setTaxa,
     setCoverage,
     toggleSource,
-    setListFilters,
     patchListFilters,
+    setRelease,
     setKeep,
-    setGroup,
     setSort,
     setSearch,
     setViewRank,
     setView,
     setUnit,
+    setCells,
     toggleExpanded,
-    openDrawer,
-    setDrawerGene,
-    closeDrawer,
-    setPopover,
     resetViewFilters,
   }
 }

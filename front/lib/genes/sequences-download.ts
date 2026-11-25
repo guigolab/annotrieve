@@ -1,7 +1,9 @@
 import type { TranscriptPin } from "@/lib/genes/compare-store"
+import { XrefsApiError } from "@/lib/api/xrefs"
 import type {
+  DownloadStatus,
   SequenceAction,
-  SequencesBody,
+  DownloadBody,
   SequencesLocus,
 } from "@/lib/api/xrefs-types"
 
@@ -32,14 +34,14 @@ export function clampBufferBp(raw: number | string | null | undefined): number {
 }
 
 /**
- * Build a `/sequences` body from Compare pins and the resolved transcript map.
+ * Build a `/downloads` body from Compare pins and the resolved transcript map.
  * Returns null when any pin lacks a resolved transcript id.
  */
 export function buildSequencesBody(
   pins: readonly TranscriptPin[],
   resolvedTranscripts: Record<string, string | null | undefined>,
   params: SequencesDownloadParams,
-): SequencesBody | null {
+): DownloadBody | null {
   if (!pins.length) return null
   const loci: SequencesLocus[] = []
   for (const pin of pins) {
@@ -70,4 +72,61 @@ export function sequencesDownloadReady(
     pins.length > 0 &&
     pins.every((pin) => Boolean(resolvedTranscripts[pin.id]))
   )
+}
+
+/** One line for a waiting or running download, from its status. */
+export function downloadProgressText(status: DownloadStatus): string {
+  if (status.state === "queued") {
+    const ahead = Math.max((status.queue_position ?? 1) - 1, 0)
+    return ahead
+      ? `Waiting in the queue, ${ahead} download${ahead === 1 ? "" : "s"} ahead…`
+      : "Next in the queue…"
+  }
+  const { genes_done, genes_total } = status.progress
+  return genes_total
+    ? `Extracting sequences… ${genes_done}/${genes_total} genes`
+    : "Extracting sequences…"
+}
+
+/** Whole-number percent of genes done, or null while unknown. */
+export function downloadPercent(status: DownloadStatus | null): number | null {
+  const total = status?.progress.genes_total
+  if (!status || !total) return null
+  return Math.min(100, Math.round((status.progress.genes_done / total) * 100))
+}
+
+function waitText(seconds: number): string {
+  if (seconds >= 3600) return `${Math.ceil(seconds / 3600)} hour${seconds > 3600 * 1.5 ? "s" : ""}`
+  if (seconds >= 60) return `${Math.ceil(seconds / 60)} minutes`
+  return `${seconds} seconds`
+}
+
+/** A message a person can act on, from what the API answered to a download request. */
+export function downloadErrorMessage(err: unknown): string {
+  if (err instanceof XrefsApiError) {
+    switch (err.code) {
+      case "daily_quota_exceeded":
+        return err.retryAfter
+          ? `You have used today's downloads. The next one is free in about ${waitText(err.retryAfter)}.`
+          : "You have used today's downloads. Try again later."
+      case "too_many_active_downloads":
+        return "You already have downloads waiting or running. Wait for one to finish."
+      case "downloads_queue_full":
+      case "downloads_capacity":
+        return "The download queue is full. Try again in a few minutes."
+      case "too_many_genes":
+      case "too_many_sequences":
+        return "This selection is more than one download can hold (1,000 sequences). Narrow it and try again."
+      case "no_genes_matched":
+        return "No gene matches this selection."
+    }
+    if (err.status === 429 || err.status === 503) {
+      return err.retryAfter
+        ? `The server is busy. Try again in ${waitText(err.retryAfter)}.`
+        : "The server is busy. Try again in a moment."
+    }
+    return err.detail?.message ?? err.message
+  }
+  if (err instanceof Error) return err.message
+  return "The request failed. Check your connection and try again."
 }

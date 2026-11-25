@@ -10,7 +10,7 @@ import {
   downloadLoci,
   lociExportUrl,
   searchLoci,
-  XrefsApiError,
+  xrefsErrorMessage,
 } from "@/lib/api/xrefs"
 import type { LociExportPlan } from "@/lib/genes/loci-export"
 import { triggerBlobDownload } from "@/lib/genes/sequences-download"
@@ -40,12 +40,7 @@ export function GenesLociExport({ plan, onDone }: GenesLociExportProps) {
     queryFn: ({ signal }) => searchLoci({ ...params, dry_run: true }, { signal }),
   })
 
-  const sizeError =
-    size.error instanceof XrefsApiError
-      ? size.error.message
-      : size.error
-        ? String((size.error as Error).message)
-        : null
+  const sizeError = xrefsErrorMessage(size.error)
 
   async function onDownload() {
     if (plan.method === "get") {
@@ -65,7 +60,7 @@ export function GenesLociExport({ plan, onDone }: GenesLociExportProps) {
       triggerBlobDownload(blob, filename)
       onDone?.()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Locus export failed")
+      toast.error(xrefsErrorMessage(err) ?? "Locus export failed")
     } finally {
       setBusy(false)
     }

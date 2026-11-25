@@ -1,12 +1,16 @@
 "use client"
 
-import { useEffect, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Loader2 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
-import { canonicalTaxidCsv, searchNames, XrefsApiError } from "@/lib/api/xrefs"
+import {
+  canonicalTaxidCsv,
+  searchNames,
+  xrefsErrorMessage,
+} from "@/lib/api/xrefs"
 import { isPrefixTerm } from "@/lib/genes/tokenize"
+import { useDebouncedValue } from "@/lib/hooks/use-debounced-value"
 
 interface GenesPrefixPreviewProps {
   /** The token being typed, for example `seleno*`. */
@@ -32,12 +36,7 @@ export function GenesPrefixPreview({
 }: GenesPrefixPreviewProps) {
   const valid = isPrefixTerm(token)
   const stem = token.replace(/\*+$/, "").trim().toLowerCase()
-  const [debounced, setDebounced] = useState(stem)
-
-  useEffect(() => {
-    const id = setTimeout(() => setDebounced(stem), 250)
-    return () => clearTimeout(id)
-  }, [stem])
+  const debounced = useDebouncedValue(stem, 250)
 
   const query = useQuery({
     queryKey: [
@@ -60,12 +59,7 @@ export function GenesPrefixPreview({
   })
 
   const results = query.data?.results ?? []
-  const error =
-    query.error instanceof XrefsApiError
-      ? query.error.detail?.message ?? query.error.message
-      : query.error
-        ? String((query.error as Error).message)
-        : null
+  const error = xrefsErrorMessage(query.error)
 
   return (
     <div

@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useReducer } from "react"
+import { useCallback, useMemo, useReducer } from "react"
 import { toast } from "sonner"
 
 import { planOpenPrefix } from "@/lib/genes/gene-set"
@@ -24,8 +24,22 @@ import { MAX_NAMES_GET } from "@/lib/genes/prefix"
 import { useGenesStore } from "@/lib/genes/store"
 import { toastUndo } from "@/lib/genes/toast-undo"
 
-export function useGeneSetInput() {
+/**
+ * The draft text of the add-genes field and how many names the set would hold with it.
+ * Kept apart from `useGeneSetActions` so only the query field re-renders per keystroke.
+ */
+export function useGeneDraft() {
   const queryText = useGenesStore((s) => s.queryText)
+  const queryNames = useGenesStore((s) => s.queryNames)
+  const nameCount = useMemo(() => {
+    const draftExact = partitionTokens(tokenizeGeneQuery(queryText)).exact
+    return mergeGeneNames(queryNames, draftExact, MAX_NAMES_GET).length
+  }, [queryText, queryNames])
+  return { queryText, nameCount }
+}
+
+/** Gene-set actions and prefix-sheet state. Does not subscribe to the draft text. */
+export function useGeneSetActions() {
   const queryNames = useGenesStore((s) => s.queryNames)
   const setQueryText = useGenesStore((s) => s.setQueryText)
   const setQueryNames = useGenesStore((s) => s.setQueryNames)
@@ -308,14 +322,9 @@ export function useGeneSetInput() {
     [commitNames, restoreGeneSet],
   )
 
-  const draftExact = partitionTokens(tokenizeGeneQuery(queryText)).exact
-  const nameCount = mergeGeneNames(queryNames, draftExact, MAX_NAMES_GET).length
-
   return {
-    queryText,
     setQueryText,
     queryNames,
-    nameCount,
     runSearch,
     commitDraft,
     openPrefix,
@@ -338,4 +347,11 @@ export function useGeneSetInput() {
       onExcludeShown: dropSheetNames,
     },
   }
+}
+
+/** Everything the genes UI needs from the gene-set input, draft text included. */
+export function useGeneSetInput() {
+  const actions = useGeneSetActions()
+  const draft = useGeneDraft()
+  return { ...actions, ...draft }
 }

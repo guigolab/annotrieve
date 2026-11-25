@@ -9,7 +9,7 @@ import { GenesGeneDetail } from "@/components/genes/genes-gene-detail"
 import {
   getAnnotationGene,
   listAnnotationGenes,
-  XrefsApiError,
+  xrefsErrorMessage,
 } from "@/lib/api/xrefs"
 import type { AnnotationGeneRow } from "@/lib/api/xrefs-types"
 import type { GenesHitsAdapter } from "@/lib/genes/adapter"
@@ -23,30 +23,39 @@ import {
   shortGeneId,
 } from "@/lib/genes/locus-siblings"
 import { pinInputFromGene } from "@/lib/genes/pin-gene"
-import type { GenesDrawer } from "@/lib/genes/store"
 import { cn } from "@/lib/utils"
 
 const MATCH_SORT_CAP = 50
 
 interface GenesAnnotationDetailProps {
   adapter: GenesHitsAdapter | null
-  drawer: GenesDrawer
+  target: GenesAnnotationTarget
   activeNames: string[]
   termCount: number
   onToggleGene: (localId: number | null) => void
+  onClose?: () => void
+}
+
+/** The annotation (and optionally one expanded gene) the detail card shows. */
+export interface GenesAnnotationTarget {
+  annotationId: string
+  localId: number | null
+  species: string | null
+  source: number | null
 }
 
 export function GenesAnnotationDetail({
-  drawer,
+  target,
   onToggleGene,
+  onClose,
 }: GenesAnnotationDetailProps) {
-  const annotationId = drawer.annotationId
-  const localId = drawer.localId
+  const annotationId = target.annotationId
+  const localId = target.localId
   const pins = useCompareStore((s) => s.pins)
   const togglePin = useCompareStore((s) => s.togglePin)
 
   const geneQuery = useQuery({
-    queryKey: ["genes-drawer-gene", annotationId, localId],
+    queryKey: ["genes-annotation-gene", annotationId, localId],
     enabled: Boolean(annotationId && localId != null),
     placeholderData: keepPreviousData,
     queryFn: ({ signal }) =>
@@ -61,7 +70,7 @@ export function GenesAnnotationDetail({
 
   const siblingsQuery = useQuery({
     queryKey: [
-      "genes-drawer-siblings",
+      "genes-annotation-siblings",
       annotationId,
       focusName?.toLowerCase() ?? "",
     ],
@@ -93,8 +102,8 @@ export function GenesAnnotationDetail({
     if (!annotationId || !activeGene) return
     const input = pinInputFromGene(
       annotationId,
-      drawer.species ?? "Annotation",
-      drawer.source ?? 0,
+      target.species ?? "Annotation",
+      target.source ?? 0,
       activeGene,
       activeGene.primary_name || `Gene ${activeGene.local_id}`,
     )
@@ -120,7 +129,7 @@ export function GenesAnnotationDetail({
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
+      <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" />
         Loading gene…
       </div>
@@ -130,9 +139,7 @@ export function GenesAnnotationDetail({
   if (error && !activeGene) {
     return (
       <p className="px-4 py-6 text-sm text-destructive">
-        {error instanceof XrefsApiError
-          ? error.detail?.message ?? error.message
-          : String(error)}
+        {xrefsErrorMessage(error)}
       </p>
     )
   }
@@ -153,10 +160,9 @@ export function GenesAnnotationDetail({
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto">
       {showChooser ? (
-        <div className="shrink-0 space-y-2 border-b border-border/70 bg-amber-50/80 px-3 py-2.5 text-xs dark:bg-amber-950/30">
+        <div className="shrink-0 space-y-1 border-b border-border/70 bg-amber-50/80 px-3 py-1.5 text-xs dark:bg-amber-950/30">
           <p className="text-amber-900 dark:text-amber-200">
-            {siblings.length} genes share this locus and match. Choose which
-            gene ID to inspect (transcripts and pin follow your choice).
+            {siblings.length} genes share this locus. Pick one; pin follows it.
           </p>
           <div
             role="group"
@@ -197,6 +203,7 @@ export function GenesAnnotationDetail({
         gene={activeGene}
         pinned={pinned}
         onTogglePin={onTogglePin}
+        onClose={onClose}
       />
     </div>
   )

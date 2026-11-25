@@ -47,9 +47,9 @@ describe("uniqueNames", () => {
     ])
   })
 
-  it("caps the UI gene set at 200 by default", () => {
-    const names = Array.from({ length: 210 }, (_, i) => `GENE${i}`)
-    assert.equal(uniqueNames(names).length, 200)
+  it("caps the UI gene set at 50 by default", () => {
+    const names = Array.from({ length: 60 }, (_, i) => `GENE${i}`)
+    assert.equal(uniqueNames(names).length, 50)
   })
 })
 

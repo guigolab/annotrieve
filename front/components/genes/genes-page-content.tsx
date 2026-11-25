@@ -1,0 +1,284 @@
+"use client"
+
+import { useCallback, useState } from "react"
+
+import { GenesCopyLink } from "@/components/genes/genes-copy-link"
+import { GenesCompareView } from "@/components/genes/genes-compare-view"
+import { GenesEmptyState } from "@/components/genes/genes-empty-state"
+import { GenesErrorAlert } from "@/components/genes/genes-error-alert"
+import { GenesAnnotationsView } from "@/components/genes/genes-annotations-view"
+import { GenesTaxonomyView } from "@/components/genes/genes-taxonomy-view"
+import { GenesExportMenu } from "@/components/genes/genes-export-menu"
+import { GenesPrefixSheet } from "@/components/genes/genes-prefix-sheet"
+import { GenesQueryBarConnected } from "@/components/genes/genes-query-bar"
+import { formatGenesStat } from "@/components/genes/genes-stat"
+import { GenesViewBar } from "@/components/genes/genes-view-bar"
+import { GenesZeroHitsBanner } from "@/components/genes/genes-zero-hits-banner"
+import { useCompareStore } from "@/lib/genes/compare-store"
+import { useGeneSetActions } from "@/lib/hooks/use-gene-set-input"
+import { useGenesExplorer } from "@/lib/hooks/use-genes-explorer"
+import { cn } from "@/lib/utils"
+
+const IDLE_SUMMARY =
+  "Explore and download annotations that contain a gene set across the taxonomy."
+
+/**
+ * Client entry of the Genes page. It reads the URL (`useSearchParams`), so the route's
+ * `page.tsx` renders it inside a Suspense boundary.
+ *
+ * The draft text of the query field is deliberately NOT read here: it lives in
+ * `GenesQueryBarConnected`, so typing re-renders the query bar only, not the whole page.
+ */
+export function GenesPageContent() {
+  const explorer = useGenesExplorer()
+  const geneSet = useGeneSetActions()
+  const pinCount = useCompareStore((s) => s.pins.length)
+  const [editorOpenSignal, setEditorOpenSignal] = useState(0)
+
+  const { setCoverage, termCount, setView } = explorer
+  const { commitNames, openPrefix } = geneSet
+
+  // `openPrefix` takes an optional seed; never let a click event leak into it.
+  const onOpenPrefix = useCallback(() => openPrefix(), [openPrefix])
+
+  const onApplyText = useCallback(
+    (names: string[]) => commitNames(names, { replace: true }),
+    [commitNames],
+  )
+
+  const onReviewZeroHits = useCallback(() => {
+    setEditorOpenSignal((n) => n + 1)
+  }, [])
+
+  const onCoverageChange = useCallback(
+    (range: Parameters<typeof setCoverage>[0]) => {
+      setCoverage(range, termCount)
+    },
+    [setCoverage, termCount],
+  )
+
+  const onGoToAnnotations = useCallback(() => {
+    setView("annotations")
+  }, [setView])
+
+  const updating = explorer.isFetching && explorer.showResults
+  const summaryLabel = explorer.showResults
+    ? formatGenesStat(
+        explorer.overviewAnnotationTotal,
+        explorer.overviewSpeciesTotal,
+      )
+    : IDLE_SUMMARY
+
+  return (
+    <div className="relative flex h-[calc(100dvh-4rem)] flex-col">
+      {updating && (
+        <div
+          className="absolute left-0 right-0 top-0 z-20 h-0.5 overflow-hidden"
+          aria-hidden
+        >
+          <div className="h-full w-1/3 animate-pulse rounded-full bg-primary/70" />
+        </div>
+      )}
+
+      <p className="sr-only" role="status" aria-live="polite">
+        {updating ? "Updating results…" : ""}
+      </p>
+
+      <header className="z-10 shrink-0 border-b border-border/60 bg-background/95 supports-[backdrop-filter]:bg-background/75 backdrop-blur-sm">
+        <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-2 px-3 py-2 sm:px-4 lg:px-6">
+          <h1 className="sr-only">Genes</h1>
+          {!explorer.showResults ? (
+            <p className="text-sm text-muted-foreground">{summaryLabel}</p>
+          ) : null}
+
+          <GenesQueryBarConnected
+            onQueryTextChange={geneSet.setQueryText}
+            onCommitDraft={geneSet.commitDraft}
+            onKeepPrefix={geneSet.applyPrefixTerm}
+            onOpenPrefix={onOpenPrefix}
+            onPasteCommit={geneSet.commitPaste}
+            queryNames={geneSet.queryNames}
+            hitTerms={explorer.hitsTerms}
+            activeTerms={explorer.adapterTerms}
+            onApplyText={onApplyText}
+            onPreparePrefixDraft={geneSet.setQueryText}
+            onRemoveName={geneSet.removeName}
+            onRemoveZeroHits={geneSet.removeZeroHitNames}
+            onClearAll={geneSet.clearAll}
+            includeTaxa={explorer.includeTaxa}
+            excludeTaxa={explorer.excludeTaxa}
+            onApplyTaxa={explorer.setTaxa}
+            includeTaxids={explorer.includeTaxids}
+            excludeTaxids={explorer.excludeTaxids}
+            editorOpenSignal={editorOpenSignal}
+          />
+
+          {explorer.showResults && explorer.matchedNothingNames.length > 0 ? (
+            <GenesZeroHitsBanner
+              names={explorer.matchedNothingNames}
+              onReview={onReviewZeroHits}
+              onRemove={geneSet.removeZeroHitNames}
+            />
+          ) : null}
+
+          {explorer.showResults ? (
+            <GenesViewBar
+              view={explorer.view}
+              onViewChange={setView}
+              pinCount={pinCount}
+              scopeLabel={summaryLabel}
+              annotationsSummary={
+                explorer.annotationsPipeline
+                  ? {
+                      visible: explorer.annotationsPipeline.visibleTotal,
+                      species: explorer.annotationsPipeline.visibleSpecies,
+                      overview: explorer.overviewAnnotationTotal,
+                    }
+                  : null
+              }
+              trailing={<GenesCopyLink />}
+            />
+          ) : null}
+        </div>
+      </header>
+
+      {explorer.treeError && (
+        <GenesErrorAlert
+          title="Could not load the taxonomy"
+          message={explorer.treeError}
+          onRetry={explorer.refetchTree}
+        />
+      )}
+      {explorer.errorMessage && (
+        <GenesErrorAlert
+          message={explorer.errorMessage}
+          onRetry={explorer.refetch}
+        />
+      )}
+
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col overflow-hidden",
+          !explorer.showResults && "overflow-y-auto",
+        )}
+      >
+        {explorer.showResults ? (
+          <div
+            role="tabpanel"
+            id={`genes-panel-${explorer.view}`}
+            aria-labelledby={`genes-tab-${explorer.view}`}
+            className="mx-auto flex min-h-0 w-full max-w-[1400px] flex-1 flex-col overflow-hidden px-3 sm:px-4 lg:px-6"
+          >
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              {explorer.view === "taxonomy" ? (
+                <GenesTaxonomyView
+                  className="h-full min-h-0"
+                  adapter={explorer.adapter}
+                  filter={explorer.filter}
+                  tree={explorer.tree}
+                  expanded={explorer.expanded}
+                  loading={explorer.isLoading}
+                  onToggleExpand={explorer.toggleExpanded}
+                  mode={explorer.cells}
+                  onModeChange={explorer.setCells}
+                  unit={explorer.unit}
+                  onUnitChange={explorer.setUnit}
+                  includeTaxids={explorer.includeTaxids}
+                  excludeTaxids={explorer.excludeTaxids}
+                  viewRank={explorer.effectiveViewRank}
+                  rankOptions={explorer.rankOptions}
+                  hideAutoRank={explorer.hideAutoRank}
+                  rankSelectDisabled={explorer.rankSelectDisabled}
+                  rankSelectDisabledReason={explorer.rankSelectDisabledReason}
+                  onViewRankChange={explorer.setViewRank}
+                  exportMenu={
+                    <GenesExportMenu
+                      scope="clades"
+                      adapter={explorer.adapter}
+                      getPipeline={explorer.getAnnotationsPipeline}
+                      activeTerms={explorer.adapterTerms}
+                      includeTaxids={explorer.includeTaxids}
+                      excludeTaxids={explorer.excludeTaxids}
+                      scopeTotal={explorer.overviewAnnotationTotal}
+                    />
+                  }
+                />
+              ) : null}
+
+              {explorer.view === "annotations" ? (
+                <GenesAnnotationsView
+                  className="h-full min-h-0"
+                  adapter={explorer.adapter}
+                  hasExcludedNames={explorer.excluded.size > 0}
+                  taxonIndex={explorer.taxonIndex}
+                  pipeline={explorer.annotationsPipeline}
+                  activeTerms={explorer.adapterTerms}
+                  activeNames={explorer.active}
+                  toolbarTrailing={
+                    <GenesExportMenu
+                      scope="annotations"
+                      adapter={explorer.adapter}
+                      getPipeline={explorer.getAnnotationsPipeline}
+                      activeTerms={explorer.adapterTerms}
+                      includeTaxids={explorer.includeTaxids}
+                      excludeTaxids={explorer.excludeTaxids}
+                      scopeTotal={explorer.overviewAnnotationTotal}
+                    />
+                  }
+                  termCount={explorer.termCount}
+                  loading={explorer.isLoading}
+                  controls={{
+                    listFilters: explorer.listFilters,
+                    onPatchListFilters: explorer.patchListFilters,
+                    sources: explorer.sources,
+                    sourceCounts: explorer.sourceCounts,
+                    onToggleSource: explorer.toggleSource,
+                    coverage: explorer.coverage,
+                    onCoverageChange,
+                    matchedCounts: explorer.coverageData.matchedCounts,
+                    keep: explorer.keep,
+                    onKeepChange: explorer.setKeep,
+                    search: explorer.search,
+                    onSearchChange: explorer.setSearch,
+                    release: explorer.release,
+                    onReleaseChange: explorer.setRelease,
+                    onReset: explorer.resetViewFilters,
+                  }}
+                  sorting={{
+                    sort: explorer.sort,
+                    sortDir: explorer.sortDir,
+                    onSortChange: explorer.setSort,
+                  }}
+                />
+              ) : null}
+
+              {explorer.view === "compare" ? (
+                <GenesCompareView
+                  className="h-full min-h-0"
+                  onGoToAnnotations={onGoToAnnotations}
+                />
+              ) : null}
+            </div>
+          </div>
+        ) : (
+          <GenesEmptyState onExample={geneSet.applyExample} />
+        )}
+      </div>
+
+      <GenesPrefixSheet
+        open={geneSet.prefixSheet.open}
+        onClose={geneSet.cancelPrefix}
+        onApply={geneSet.applyPrefix}
+        onApplyTerm={geneSet.applyPrefixTerm}
+        names={geneSet.prefixSheet.names}
+        committedNames={geneSet.queryNames}
+        includeTaxids={explorer.includeTaxids}
+        excludeTaxids={explorer.excludeTaxids}
+        onToggle={geneSet.prefixSheet.onToggle}
+        onIncludeShown={geneSet.prefixSheet.onIncludeShown}
+        onExcludeShown={geneSet.prefixSheet.onExcludeShown}
+        initialPrefix={geneSet.prefixSheet.seed}
+      />
+    </div>
+  )
+}

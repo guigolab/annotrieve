@@ -112,7 +112,7 @@ export function GenesPagination({
         </Button>
       </div>
       {atCap && (
-        <p className="w-full text-[11px] text-muted-foreground">
+        <p className="w-full text-xs text-muted-foreground">
           Refine names to see more results.
         </p>
       )}

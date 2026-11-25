@@ -1,31 +1,23 @@
 "use client"
 
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { FileText } from "lucide-react"
 import { toast } from "sonner"
 
-import { GenesAnnotationDrawer } from "@/components/genes/genes-annotation-drawer"
-import { GenesAnnotationsStatusCard } from "@/components/genes/genes-annotations-status-card"
 import { GenesAnnotationsTable } from "@/components/genes/genes-annotations-table"
 import { GenesAnnotationsToolbar } from "@/components/genes/genes-annotations-toolbar"
 import {
   GenesGenePeekPopover,
   type GenePeekState,
 } from "@/components/genes/genes-gene-peek-popover"
-import { GenesPinsTray } from "@/components/genes/genes-pins-tray"
 import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
+import { GenesStateCard } from "@/components/genes/genes-state-card"
+import { GenesTableSkeleton } from "@/components/genes/genes-table-skeleton"
+import type { FlatTreeNode } from "@/lib/api/taxons"
+import type { AnnotationGeneRow } from "@/lib/api/xrefs-types"
 import type { GenesHitsAdapter, ResolvedTerm } from "@/lib/genes/adapter"
 import { useCompareStore } from "@/lib/genes/compare-store"
 import {
-  pinCountByAnnotation as pinCountByAnnotationFn,
   pinKey,
   pinnedKeys as pinnedKeysFn,
   resolveAndTogglePin,
@@ -40,128 +32,118 @@ import {
 } from "@/lib/genes/annotations-controls"
 import type { AnnotationsPipelineResult } from "@/lib/genes/annotations-pipeline"
 import type { CoverageRange } from "@/lib/genes/coverage"
-import { hitsToTsv, isDefaultCoverageRange } from "@/lib/genes/coverage"
-import { ALL_SOURCE_CODES, type GenesFilter } from "@/lib/genes/filters"
+import { isDefaultCoverageRange } from "@/lib/genes/coverage"
+import { ALL_SOURCE_CODES } from "@/lib/genes/filters"
 import type { GenesListFilters } from "@/lib/genes/list-filters"
-import type { GenesDrawer } from "@/lib/genes/store"
-import { GENES_TSV_DOWNLOAD_CAP } from "@/lib/genes/ui"
+import type { ReleaseYears } from "@/lib/genes/release"
 import { cn } from "@/lib/utils"
 
-interface GenesAnnotationsViewProps {
-  adapter: GenesHitsAdapter | null
-  filter: GenesFilter
-  /** Non-empty when URL/memory excludeTerms mask is active. */
-  hasExcludedNames?: boolean
-  taxonIndex: Map<string, import("@/lib/api/taxons").FlatTreeNode>
+/** Stable empty list so memo deps on `rows` do not churn while the pipeline is null. */
+const NO_ROWS: AnnotationsPipelineResult["rows"] = []
+const NO_BINS: AnnotationsPipelineResult["releaseBins"] = []
+
+/** Pointer must rest on a tile this long before the preview opens. */
+const PEEK_OPEN_DELAY_MS = 250
+/** Moving between neighbouring tiles while a preview is open switches faster. */
+const PEEK_SWITCH_DELAY_MS = 80
+/** Grace period to cross from the tile onto the card. */
+const PEEK_CLOSE_DELAY_MS = 200
+
+/** Filters and view options shown in the toolbar. */
+export interface GenesAnnotationsControls {
   listFilters: GenesListFilters
   onPatchListFilters: (patch: Partial<GenesListFilters>) => void
-  pipeline: AnnotationsPipelineResult | null
-  overviewTotal: number
-  activeTerms: ResolvedTerm[]
-  activeNames: string[]
   sources: Set<number>
   sourceCounts: Map<number, number>
   onToggleSource: (code: number) => void
   coverage: CoverageRange | null
   onCoverageChange: (range: CoverageRange | null) => void
   matchedCounts: number[]
-  termCount: number
+  release: ReleaseYears | null
+  onReleaseChange: (range: ReleaseYears | null) => void
   keep: KeepPolicy
   onKeepChange: (k: KeepPolicy) => void
-  sort: AnnotationsSort | null
-  sortDir: AnnotationsSortDir
-  onSortChange: (sort: AnnotationsSort | null, dir?: AnnotationsSortDir) => void
   search: string
   onSearchChange: (q: string) => void
   onReset: () => void
-  drawer: GenesDrawer | null
-  onOpenDrawer: (opts: {
-    annotationId: string
-    species: string
-    source: number
-    localId?: number | null
-  }) => void
-  onSetDrawerGene: (localId: number | null) => void
-  onCloseDrawer: () => void
-  onGoToCompare: () => void
-  loading?: boolean
-  /**
-   * Replace the built-in toolbar and the floating status/pins footer: the host pane draws its own
-   * header (and chips) from the view state passed here.
-   */
-  renderToolbar?: (state: GenesAnnotationsViewState) => ReactNode
-  className?: string
 }
 
-/** View state a host header needs and only the list owns. */
-export interface GenesAnnotationsViewState {
-  showReset: boolean
-  visibleTotal: number
-  visibleSpecies: number
+export interface GenesAnnotationsSorting {
+  sort: AnnotationsSort | null
+  sortDir: AnnotationsSortDir
+  onSortChange: (sort: AnnotationsSort | null, dir?: AnnotationsSortDir) => void
+}
+
+interface GenesAnnotationsViewProps {
+  /** The view's Download menu, shown at the end of the toolbar. */
+  toolbarTrailing?: ReactNode
+  adapter: GenesHitsAdapter | null
+  /** Non-empty when URL/memory excludeTerms mask is active. */
+  hasExcludedNames?: boolean
+  taxonIndex: Map<string, FlatTreeNode>
+  pipeline: AnnotationsPipelineResult | null
+  activeTerms: ResolvedTerm[]
+  activeNames: string[]
+  termCount: number
+  controls: GenesAnnotationsControls
+  sorting: GenesAnnotationsSorting
+  loading?: boolean
+  className?: string
 }
 
 export function GenesAnnotationsView({
   adapter,
-  filter: _filter,
   hasExcludedNames,
-  listFilters,
-  onPatchListFilters,
   pipeline,
-  overviewTotal,
   activeTerms,
   activeNames,
-  sources,
-  sourceCounts,
-  onToggleSource,
-  coverage,
-  onCoverageChange,
-  matchedCounts,
   termCount,
-  keep,
-  onKeepChange,
-  sort,
-  sortDir,
-  onSortChange,
-  search,
-  onSearchChange,
-  onReset,
-  drawer,
-  onOpenDrawer,
-  onSetDrawerGene,
-  onCloseDrawer,
-  onGoToCompare,
+  controls,
+  toolbarTrailing,
+  sorting,
   taxonIndex,
   loading,
-  renderToolbar,
   className,
 }: GenesAnnotationsViewProps) {
-  const lastOpenerRef = useRef<string | null>(null)
-  const footerStackRef = useRef<HTMLDivElement>(null)
-  const [footerHeight, setFooterHeight] = useState(0)
+  const {
+    listFilters,
+    onPatchListFilters,
+    sources,
+    sourceCounts,
+    onToggleSource,
+    coverage,
+    onCoverageChange,
+    matchedCounts,
+    release,
+    onReleaseChange,
+    keep,
+    onKeepChange,
+    search,
+    onSearchChange,
+    onReset,
+  } = controls
+  const { sort, sortDir, onSortChange } = sorting
   const [genePeek, setGenePeek] = useState<GenePeekState | null>(null)
   const [pendingPinKeys, setPendingPinKeys] = useState<Set<string>>(
     () => new Set(),
   )
+  // The ref is the source of truth (readable synchronously); the state mirrors it for render.
+  const pendingRef = useRef<Set<string>>(new Set())
+  const beginPending = useCallback((key: string) => {
+    if (pendingRef.current.has(key)) return false
+    pendingRef.current.add(key)
+    setPendingPinKeys(new Set(pendingRef.current))
+    return true
+  }, [])
+  const endPending = useCallback((key: string) => {
+    if (!pendingRef.current.delete(key)) return
+    setPendingPinKeys(new Set(pendingRef.current))
+  }, [])
   const pins = useCompareStore((s) => s.pins)
-  const pinMode = useCompareStore((s) => s.pinMode)
-  const rows = pipeline?.rows ?? []
-  const visibleTotal = pipeline?.visibleTotal ?? 0
-  const visibleSpecies = pipeline?.visibleSpecies ?? 0
+  const rows = pipeline?.rows ?? NO_ROWS
+  const releaseBins = pipeline?.releaseBins ?? NO_BINS
 
   const pinnedKeySet = useMemo(() => pinnedKeysFn(pins), [pins])
-  const pinCounts = useMemo(() => pinCountByAnnotationFn(pins), [pins])
-
-  useEffect(() => {
-    if (pinMode === "pin") setGenePeek(null)
-  }, [pinMode])
-
-  const annotationIdsInOrder = useMemo(
-    () =>
-      rows
-        .filter((r) => r.kind === "annotation")
-        .map((r) => (r.kind === "annotation" ? r.item.row.annotationId : "")),
-    [rows],
-  )
 
   const showReset = useMemo(() => {
     if (hasExcludedNames) return true
@@ -171,6 +153,7 @@ export function GenesAnnotationsView({
     if (sources.size < ALL_SOURCE_CODES.length) return true
     if (coverage != null && !isDefaultCoverageRange(coverage, termCount))
       return true
+    if (release != null) return true
     if (keep !== "all") return true
     if (!isDefaultAnnotationsSort(sort, sortDir)) return true
     if (search.trim()) return true
@@ -180,6 +163,7 @@ export function GenesAnnotationsView({
     listFilters,
     sources,
     coverage,
+    release,
     termCount,
     keep,
     sort,
@@ -195,76 +179,121 @@ export function GenesAnnotationsView({
     [sort, sortDir, onSortChange],
   )
 
-  useEffect(() => {
-    const el = footerStackRef.current
-    if (!el || typeof ResizeObserver === "undefined") {
-      setFooterHeight(0)
-      return
-    }
-    const measure = () =>
-      setFooterHeight(Math.ceil(el.getBoundingClientRect().height))
-    measure()
-    const ro = new ResizeObserver(measure)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [pins.length, pipeline, showReset])
-
-  const restoreFocusToRow = useCallback((annotationId: string | null) => {
-    const id = annotationId ?? lastOpenerRef.current
-    if (!id) return
-    requestAnimationFrame(() => {
-      const el = document.querySelector(
-        `[data-ann-id="${CSS.escape(id)}"]`,
-      ) as HTMLElement | null
-      el?.focus()
-    })
-  }, [])
-
-  const closeDrawer = useCallback(() => {
-    const id = drawer?.annotationId ?? lastOpenerRef.current
-    onCloseDrawer()
-    restoreFocusToRow(id)
-  }, [drawer?.annotationId, onCloseDrawer, restoreFocusToRow])
-
-  const openRow = useCallback(
-    (annotationId: string, species: string, source: number) => {
-      lastOpenerRef.current = annotationId
-      onOpenDrawer({ annotationId, species, source })
-    },
-    [onOpenDrawer],
+  const taxonLabel = useCallback(
+    (id: string) => taxonIndex.get(id)?.scientific_name ?? id,
+    [taxonIndex],
   )
 
-  const closeGenePeek = useCallback(() => setGenePeek(null), [])
+  // --- Hover preview -------------------------------------------------------
+  // Pointer (or focus) resting on a tile opens the gene card; it stays open while the
+  // pointer is on the tile or on the card, and closes shortly after it leaves both.
+  const openTimer = useRef<number | null>(null)
+  const closeTimer = useRef<number | null>(null)
+  /** Bumped on every enter/leave so a slow gene lookup cannot open a stale card. */
+  const hoverToken = useRef(0)
+  const peekKeyRef = useRef<string | null>(null)
+  const geneCache = useRef(new Map<string, Promise<AnnotationGeneRow[]>>())
 
-  const onOpenGeneCell = useCallback(
-    async (
+  const clearTimers = useCallback(() => {
+    if (openTimer.current != null) window.clearTimeout(openTimer.current)
+    if (closeTimer.current != null) window.clearTimeout(closeTimer.current)
+    openTimer.current = null
+    closeTimer.current = null
+  }, [])
+
+  const closeGenePeek = useCallback(() => {
+    clearTimers()
+    hoverToken.current += 1
+    peekKeyRef.current = null
+    setGenePeek(null)
+  }, [clearTimers])
+
+  const scheduleClose = useCallback(() => {
+    if (closeTimer.current != null) window.clearTimeout(closeTimer.current)
+    closeTimer.current = window.setTimeout(closeGenePeek, PEEK_CLOSE_DELAY_MS)
+  }, [closeGenePeek])
+
+  const cancelClose = useCallback(() => {
+    if (closeTimer.current != null) window.clearTimeout(closeTimer.current)
+    closeTimer.current = null
+  }, [])
+
+  useEffect(() => clearTimers, [clearTimers])
+
+  // The card is anchored to a rect captured when it opened, so it is stale after a resize.
+  useEffect(() => {
+    if (!genePeek) return
+    window.addEventListener("resize", closeGenePeek)
+    return () => window.removeEventListener("resize", closeGenePeek)
+  }, [genePeek, closeGenePeek])
+
+  // Filters or the gene set changed under an open card.
+  useEffect(() => {
+    closeGenePeek()
+  }, [rows, closeGenePeek])
+
+  const resolveGenes = useCallback((annotationId: string, geneName: string) => {
+    const key = pinKey(annotationId, geneName)
+    let p = geneCache.current.get(key)
+    if (!p) {
+      p = resolveGenesByName(annotationId, geneName)
+      geneCache.current.set(key, p)
+      // A failed lookup (resolveGenesByName returns []) must be retried next time.
+      void p.then((genes) => {
+        if (!genes.length) geneCache.current.delete(key)
+      })
+    }
+    return p
+  }, [])
+
+  const onTileEnter = useCallback(
+    (
       annotationId: string,
       species: string,
       source: number,
       geneName: string,
       anchorEl: HTMLElement,
     ) => {
-      lastOpenerRef.current = annotationId
-      const rect = anchorEl.getBoundingClientRect()
-      const genes = await resolveGenesByName(annotationId, geneName)
-      const localId = genes[0]?.local_id ?? null
-      setGenePeek({
-        annotationId,
-        species,
-        source,
-        localId,
-        geneName,
-        anchorRect: {
-          top: rect.top,
-          left: rect.left,
-          width: rect.width,
-          height: rect.height,
-        },
-      })
+      cancelClose()
+      const key = `${annotationId}\0${geneName.toLowerCase()}`
+      if (peekKeyRef.current === key) return
+      if (openTimer.current != null) window.clearTimeout(openTimer.current)
+      const token = ++hoverToken.current
+      const delay = peekKeyRef.current ? PEEK_SWITCH_DELAY_MS : PEEK_OPEN_DELAY_MS
+      openTimer.current = window.setTimeout(async () => {
+        openTimer.current = null
+        const genes = await resolveGenes(annotationId, geneName)
+        if (token !== hoverToken.current) return
+        if (!genes.length) return
+        const rect = anchorEl.getBoundingClientRect()
+        peekKeyRef.current = key
+        setGenePeek({
+          annotationId,
+          species,
+          source,
+          localId: genes[0]?.local_id ?? null,
+          geneName,
+          anchorRect: {
+            top: rect.top,
+            left: rect.left,
+            width: rect.width,
+            height: rect.height,
+          },
+        })
+      }, delay)
     },
-    [],
+    [cancelClose, resolveGenes],
   )
 
+  const onTileLeave = useCallback(() => {
+    if (openTimer.current != null) window.clearTimeout(openTimer.current)
+    openTimer.current = null
+    // Invalidate a lookup still in flight; an open card closes after the grace period.
+    hoverToken.current += 1
+    scheduleClose()
+  }, [scheduleClose])
+
+  // --- Pinning -------------------------------------------------------------
   const onPinGeneCell = useCallback(
     async (
       annotationId: string,
@@ -273,17 +302,8 @@ export function GenesAnnotationsView({
       geneName: string,
     ) => {
       const key = pinKey(annotationId, geneName)
-      let skipped = false
-      setPendingPinKeys((prev) => {
-        if (prev.has(key)) {
-          skipped = true
-          return prev
-        }
-        const next = new Set(prev)
-        next.add(key)
-        return next
-      })
-      if (skipped) return
+      // Synchronous guard: a double click must not start two pins for the same cell.
+      if (!beginPending(key)) return
       try {
         const result = await resolveAndTogglePin({
           annotationId,
@@ -296,214 +316,91 @@ export function GenesAnnotationsView({
         } else if (result.status === "pinned" && result.ambiguous > 0) {
           const n = result.ambiguous
           toast.message(
-            `${n} gene${n === 1 ? "" : "s"} share this name; pinned the first. Choose another in Inspect`,
+            `${n} gene${n === 1 ? "" : "s"} share this name; pinned the first.`,
           )
         }
       } finally {
-        setPendingPinKeys((prev) => {
-          if (!prev.has(key)) return prev
-          const next = new Set(prev)
-          next.delete(key)
-          return next
-        })
+        endPending(key)
       }
     },
-    [],
+    [beginPending, endPending],
   )
 
   const onSetPeekGene = useCallback((localId: number | null) => {
     setGenePeek((prev) => (prev ? { ...prev, localId } : null))
   }, [])
 
-  const onNavigateDrawer = useCallback(
-    (direction: -1 | 1) => {
-      if (!drawer) return
-      const idx = annotationIdsInOrder.indexOf(drawer.annotationId)
-      if (idx < 0) return
-      const next = annotationIdsInOrder[idx + direction]
-      if (!next) return
-      const row = rows.find(
-        (r) => r.kind === "annotation" && r.item.row.annotationId === next,
-      )
-      if (!row || row.kind !== "annotation") return
-      lastOpenerRef.current = next
-      onOpenDrawer({
-        annotationId: next,
-        species: row.item.speciesLabel,
-        source: row.item.row.source,
-      })
-    },
-    [drawer, annotationIdsInOrder, rows, onOpenDrawer],
-  )
-
-  const assemblyName = useMemo(() => {
-    if (!drawer || !adapter) return null
-    return (
-      adapter.rows.find((r) => r.annotationId === drawer.annotationId)
-        ?.assemblyName ?? null
-    )
-  }, [drawer, adapter])
-
-  const drawerOpen = Boolean(drawer)
-  const showStatus = !renderToolbar && (Boolean(pipeline) || !loading)
-
   return (
     <div
-      className={cn("relative flex min-h-0 flex-1 overflow-hidden", className)}
+      className={cn(
+        "relative flex min-h-0 flex-1 flex-col overflow-hidden",
+        className,
+      )}
     >
-      <div
-        className={cn(
-          "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
-          drawerOpen && "hidden lg:flex",
-        )}
-      >
-        {renderToolbar ? (
-          renderToolbar({ showReset, visibleTotal, visibleSpecies })
-        ) : (
-          <GenesAnnotationsToolbar
-            search={search}
-            onSearchChange={onSearchChange}
-            keep={keep}
-            onKeepChange={onKeepChange}
-            sources={sources}
-            sourceCounts={sourceCounts}
-            onToggleSource={onToggleSource}
-            termCount={termCount}
-            coverage={coverage}
-            onCoverageChange={onCoverageChange}
-            matchedCounts={matchedCounts}
-            visibleTotal={visibleTotal}
-            showReset={showReset}
-            onReset={onReset}
-          />
-        )}
-
-        {loading && !pipeline ? (
-          <div className="space-y-2 p-4">
-            {Array.from({ length: 8 }, (_, i) => (
-              <div
-                key={i}
-                className="h-10 animate-pulse rounded-md bg-muted/50"
-              />
-            ))}
-          </div>
-        ) : !rows.length ? (
-          <div className="flex flex-1 flex-col items-center justify-center p-6">
-            <Card className="w-full max-w-sm border-2 border-dashed p-8 text-center">
-              <FileText className="mx-auto mb-3 h-10 w-10 text-muted-foreground/50" />
-              <p className="text-sm font-medium text-foreground">
-                No annotations match
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Try clearing Source, coverage, Keep, or search filters.
-              </p>
-              {showReset ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="mt-4"
-                  onClick={onReset}
-                >
-                  Reset
-                </Button>
-              ) : null}
-            </Card>
-          </div>
-        ) : (
-          <GenesAnnotationsTable
-            rows={rows}
-            geneColumns={activeTerms}
-            termCount={termCount}
-            openAnnotationId={drawer?.annotationId ?? null}
-            pinMode={pinMode}
-            pinnedKeys={pinnedKeySet}
-            pinCountByAnnotation={pinCounts}
-            pendingPinKeys={pendingPinKeys}
-            sort={sort}
-            sortDir={sortDir}
-            onSortColumnClick={onSortColumnClick}
-            onPinGeneCell={onPinGeneCell}
-            onOpenRow={openRow}
-            onOpenGeneCell={onOpenGeneCell}
-            onNavigateDrawer={onNavigateDrawer}
-            peekKey={
-              genePeek
-                ? `${genePeek.annotationId}\0${genePeek.geneName.toLowerCase()}`
-                : null
-            }
-            onScrollClosePeek={genePeek ? closeGenePeek : undefined}
-            bottomInset={footerHeight}
-          />
-        )}
-
-        <div
-          ref={footerStackRef}
-          className="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex flex-col items-center gap-2 px-3 sm:px-4"
-        >
-          {showStatus ? (
-            <div className="grid w-full grid-cols-[1fr_auto_1fr] items-stretch gap-2">
-              <div aria-hidden />
-              <GenesAnnotationsStatusCard
-                visibleTotal={visibleTotal}
-                visibleSpecies={visibleSpecies}
-                overviewTotal={overviewTotal}
-                keep={keep}
-                onKeepChange={onKeepChange}
-                sources={sources}
-                sourceCounts={sourceCounts}
-                onToggleSource={onToggleSource}
-                coverage={coverage}
-                onCoverageChange={onCoverageChange}
-                termCount={termCount}
-                listFilters={listFilters}
-                taxonLabel={(id) => taxonIndex.get(id)?.scientific_name ?? id}
-                onClearTaxids={() => onPatchListFilters({ includeTaxids: [] })}
-                onClearNames={() => onPatchListFilters({ includeNames: [] })}
-                onClearCells={() => onPatchListFilters({ includeCells: [] })}
-                onRemoveTaxid={(id) =>
-                  onPatchListFilters({
-                    includeTaxids: listFilters.includeTaxids.filter(
-                      (t) => t !== id,
-                    ),
-                  })
-                }
-                onRemoveName={(name) =>
-                  onPatchListFilters({
-                    includeNames: listFilters.includeNames.filter(
-                      (n) => n.toLowerCase() !== name.toLowerCase(),
-                    ),
-                  })
-                }
-                onRemoveCell={(index) =>
-                  onPatchListFilters({
-                    includeCells: listFilters.includeCells.filter(
-                      (_, i) => i !== index,
-                    ),
-                  })
-                }
-                showReset={showReset}
-                onReset={onReset}
-              />
-              <div className="flex justify-end">
-                <GenesPinsTray onGoToCompare={onGoToCompare} />
-              </div>
-            </div>
-          ) : null}
-        </div>
-      </div>
-
-      <GenesAnnotationDrawer
-        open={drawerOpen}
-        drawer={drawer}
-        adapter={adapter}
-        activeNames={activeNames}
+      <GenesAnnotationsToolbar
+        search={search}
+        onSearchChange={onSearchChange}
+        keep={keep}
+        onKeepChange={onKeepChange}
+        sources={sources}
+        sourceCounts={sourceCounts}
+        onToggleSource={onToggleSource}
         termCount={termCount}
-        assemblyName={assemblyName}
-        onClose={closeDrawer}
-        onSetGene={onSetDrawerGene}
-        className={cn(drawerOpen && "max-lg:flex-1")}
+        coverage={coverage}
+        onCoverageChange={onCoverageChange}
+        matchedCounts={matchedCounts}
+        release={release}
+        onReleaseChange={onReleaseChange}
+        releaseBins={releaseBins}
+        listFilters={listFilters}
+        taxonLabel={taxonLabel}
+        onPatchListFilters={onPatchListFilters}
+        showReset={showReset}
+        onReset={onReset}
+        trailing={toolbarTrailing}
       />
+
+      {loading && !pipeline ? (
+        <GenesTableSkeleton />
+      ) : !rows.length ? (
+        <GenesStateCard
+          icon={<FileText />}
+          title="No annotations match"
+          hint="Try clearing the source, coverage, release, keep or search filters."
+          action={
+            showReset ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onReset}
+              >
+                Reset filters
+              </Button>
+            ) : null
+          }
+        />
+      ) : (
+        <GenesAnnotationsTable
+          rows={rows}
+          geneColumns={activeTerms}
+          termCount={termCount}
+          pinnedKeys={pinnedKeySet}
+          pendingPinKeys={pendingPinKeys}
+          sort={sort}
+          sortDir={sortDir}
+          onSortColumnClick={onSortColumnClick}
+          onPinGeneCell={onPinGeneCell}
+          onTileEnter={onTileEnter}
+          onTileLeave={onTileLeave}
+          peekKey={
+            genePeek
+              ? `${genePeek.annotationId}\0${genePeek.geneName.toLowerCase()}`
+              : null
+          }
+          onScrollClosePeek={genePeek ? closeGenePeek : undefined}
+        />
+      )}
 
       <GenesGenePeekPopover
         peek={genePeek}
@@ -512,6 +409,8 @@ export function GenesAnnotationsView({
         termCount={termCount}
         onClose={closeGenePeek}
         onSetGene={onSetPeekGene}
+        onPointerEnter={cancelClose}
+        onPointerLeave={scheduleClose}
       />
     </div>
   )

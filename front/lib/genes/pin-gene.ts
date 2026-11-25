@@ -334,7 +334,7 @@ export async function resolveGenesByName(
   }
 }
 
-/** Resolve first local_id for a gene name (drawer drill-in). */
+/** Resolve first local_id for a gene name (gene preview). */
 export async function resolveGeneLocalId(
   annotationId: string,
   geneName: string,

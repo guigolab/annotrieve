@@ -84,6 +84,12 @@ export interface GenesHitsAdapter {
     viewRank?: string | null,
     unit?: CountUnit,
   ): NodeNameCounts[]
+  /**
+   * Clade totals for tree nodes, from the Annotrieve taxon index: every annotation
+   * (or organism, in species mode) in the clade, whether or not it matches a gene.
+   * `0` when the node is not in the index.
+   */
+  cladeTotals(nodeIds: string[], unit?: CountUnit): number[]
   /** Overview tree; `viewRank` re-roots at taxa of that rank. */
   tree(filter: GenesFilter, viewRank?: string | null): HitTree
   /** Per-rank annotation / organism counts for the overview rank select. */
@@ -610,6 +616,19 @@ export function createClientHitsAdapter(
     return result
   }
 
+  function cladeTotals(
+    nodeIds: string[],
+    unit: CountUnit = "annotations",
+  ): number[] {
+    return nodeIds.map((id) => {
+      const node = taxonIndex.get(id)
+      if (!node) return 0
+      const total =
+        unit === "species" ? node.organisms_count : node.annotations_count
+      return Number.isFinite(total) && total > 0 ? total : 0
+    })
+  }
+
   function sourceCounts(
     filter: Omit<GenesFilter, "sources"> & { sources?: Set<number> },
   ): Map<number, number> {
@@ -655,6 +674,7 @@ export function createClientHitsAdapter(
     nodeCounts,
     tree: getTree,
     overviewRowCounts,
+    cladeTotals,
     rankStats: getRankStats,
     sourceCounts,
     terms,

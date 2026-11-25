@@ -1,8 +1,22 @@
-export const GENES_VIEWS = ["distribution", "annotations", "compare"] as const
+export const GENES_VIEWS = ["taxonomy", "annotations", "compare"] as const
 
 export type GenesView = (typeof GENES_VIEWS)[number]
 
-export const DEFAULT_VIEW: GenesView = "distribution"
+export const DEFAULT_VIEW: GenesView = "taxonomy"
+
+/** What the cells of the Taxonomy view show: counts, length box plots, or length distributions. */
+export const CELL_MODES = ["presence", "box", "dist"] as const
+
+export type CellMode = (typeof CELL_MODES)[number]
+
+export const DEFAULT_CELL_MODE: CellMode = "presence"
+
+/** Allow-list parse; returns null when missing or invalid. */
+export function parseCellMode(raw: string | null | undefined): CellMode | null {
+  if (!raw) return null
+  const value = raw.trim().toLowerCase()
+  return (CELL_MODES as readonly string[]).includes(value) ? (value as CellMode) : null
+}
 
 /** Heatmap / distribution count unit. */
 export const COUNT_UNITS = ["annotations", "species"] as const
@@ -31,16 +45,9 @@ export function parseCountUnit(
     : null
 }
 
-/**
- * Resolve the active view from URL fields.
- * An explicit valid `view` wins; otherwise `ann` present → annotations
- * (so existing gene/annotation deep links open the Annotations drawer); else distribution.
- */
+/** Resolve the active view from the URL: an explicit valid `view` wins. */
 export function resolveViewFromUrl(opts: {
   view: GenesView | null
-  ann: string | null
 }): GenesView {
-  if (opts.view) return opts.view
-  if (opts.ann) return "annotations"
-  return DEFAULT_VIEW
+  return opts.view ?? DEFAULT_VIEW
 }

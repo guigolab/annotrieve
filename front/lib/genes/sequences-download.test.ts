@@ -103,3 +103,17 @@ describe("buildSequencesBody", () => {
     assert.equal(cds?.buffer_bp, 0)
   })
 })
+
+describe("clampBufferBp (text input values)", () => {
+  it("clamps empty, negative and non-numeric to 0", async () => {
+    const { clampBufferBp } = await import("./sequences-download")
+    assert.equal(clampBufferBp(""), 0)
+    assert.equal(clampBufferBp("-5"), 0)
+    assert.equal(clampBufferBp("abc"), 0)
+  })
+  it("caps at the maximum and floors decimals", async () => {
+    const { clampBufferBp, MAX_SEQUENCES_BUFFER_BP } = await import("./sequences-download")
+    assert.equal(clampBufferBp("99999999"), MAX_SEQUENCES_BUFFER_BP)
+    assert.equal(clampBufferBp("12.9"), 12)
+  })
+})

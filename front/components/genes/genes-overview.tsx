@@ -1,17 +1,15 @@
 "use client"
 
 import { useRegisterExport } from "@/lib/genes/export-registry"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useMemo, useState } from "react"
 import { Dna } from "lucide-react"
 
-import { GenesDistributionToolbar } from "@/components/genes/genes-distribution-toolbar"
 import {
   GenesHeatmapTable,
   type HeatmapNameColumn,
 } from "@/components/genes/genes-heatmap-table"
-import { GENES_TREE_PAGE_SIZE } from "@/components/genes/genes-overview-constants"
-import type { GenesRankOption } from "@/components/genes/genes-rank-select"
-import { Card } from "@/components/ui/card"
+import { GenesStateCard } from "@/components/genes/genes-state-card"
+import { GenesTableSkeleton } from "@/components/genes/genes-table-skeleton"
 import type { GenesHitsAdapter } from "@/lib/genes/adapter"
 import type { GenesFilter } from "@/lib/genes/filters"
 import {
@@ -19,65 +17,49 @@ import {
   downloadHeatmapSvg,
   downloadHeatmapTsv,
   heatmapExportFilename,
+  renderHeatmapMatrixTsv,
   renderHeatmapSvg,
   renderHeatmapTsv,
   type HeatmapExportFormat,
 } from "@/lib/genes/heatmap-export"
-import { flattenHitTree, type HitTree } from "@/lib/genes/tree"
+import { reconcileTotals, type HeatmapShade } from "@/lib/genes/heatmap-layout"
+import type { TaxonomyRows } from "@/lib/hooks/use-taxonomy-rows"
 import type { CountUnit } from "@/lib/genes/view"
 import { cn } from "@/lib/utils"
 
-const EMPTY_ROOTS: HitTree["roots"] = []
+const SHADE_LABEL: Record<HeatmapShade, string> = {
+  clade: "shaded by share of clade total",
+  matched: "shaded by share of matched",
+}
 
 interface GenesOverviewSectionProps {
   adapter: GenesHitsAdapter | null
   filter: GenesFilter
-  tree: HitTree | null
+  rows: TaxonomyRows
   expanded: Set<string>
   loading?: boolean
   onToggleExpand: (id: string) => void
   unit: CountUnit
-  onUnitChange: (unit: CountUnit) => void
-  zeroHitCount: number
-  onReviewZeroHits?: () => void
+  /** What tile colour is a share of. */
+  shade: HeatmapShade
   viewRank: string | null
-  rankOptions: GenesRankOption[]
-  hideAutoRank?: boolean
-  rankSelectDisabled?: boolean
-  rankSelectDisabledReason?: string | null
-  onViewRankChange: (rank: string | null) => void
-  selectedId?: string | null
-  onSelectRow?: (id: string) => void
-  /** Render the built-in View toolbar (default). A host pane can supply its own header. */
-  toolbar?: boolean
   className?: string
 }
 
+/** Taxonomy, presence: how many annotations of each clade have each gene, as a tile heatmap. */
 export function GenesOverviewSection({
   adapter,
   filter,
-  tree,
+  rows,
   expanded,
   loading,
   onToggleExpand,
   unit,
-  onUnitChange,
-  zeroHitCount,
-  onReviewZeroHits,
+  shade,
   viewRank,
-  rankOptions,
-  hideAutoRank,
-  rankSelectDisabled,
-  rankSelectDisabledReason,
-  onViewRankChange,
-  selectedId,
-  onSelectRow,
-  toolbar = true,
   className,
 }: GenesOverviewSectionProps) {
-  const [visibleLimit, setVisibleLimit] = useState(GENES_TREE_PAGE_SIZE)
   const [exporting, setExporting] = useState(false)
-  const treeKeyRef = useRef("")
 
   const activeTerms = useMemo(
     () => (adapter ? adapter.activeTerms(filter.excludeTerms) : []),
@@ -92,25 +74,7 @@ export function GenesOverviewSection({
     }))
   }, [activeTerms])
 
-  const roots = tree?.roots ?? EMPTY_ROOTS
-  const allVisible = useMemo(
-    () => flattenHitTree(roots, expanded),
-    [roots, expanded],
-  )
-
-  useEffect(() => {
-    const key = `${viewRank ?? ""}|${roots.map((r) => r.id).join(",")}`
-    if (key !== treeKeyRef.current) {
-      treeKeyRef.current = key
-      setVisibleLimit(GENES_TREE_PAGE_SIZE)
-    }
-  }, [viewRank, roots])
-
-  const visible = useMemo(
-    () => allVisible.slice(0, visibleLimit),
-    [allVisible, visibleLimit],
-  )
-  const remaining = Math.max(0, allVisible.length - visible.length)
+  const { roots, visible, remaining, total: allRows, loadMore: onLoadMore } = rows
 
   const rowCounts = useMemo(() => {
     if (!adapter || !visible.length) return []
@@ -122,9 +86,16 @@ export function GenesOverviewSection({
     )
   }, [adapter, filter.excludeTerms, visible, viewRank, unit])
 
-  const onLoadMore = useCallback(() => {
-    setVisibleLimit((n) => n + GENES_TREE_PAGE_SIZE)
-  }, [])
+  const rowTotals = useMemo(() => {
+    if (!adapter || !visible.length) return []
+    return reconcileTotals(
+      rowCounts,
+      adapter.cladeTotals(
+        visible.map((r) => r.node.id),
+        unit,
+      ),
+    )
+  }, [adapter, rowCounts, visible, unit])
 
   const onExportHeatmap = useCallback(
     async (format: HeatmapExportFormat) => {
@@ -142,17 +113,30 @@ export function GenesOverviewSection({
           viewRank,
           unit,
         )
+        const exportTotals = reconcileTotals(
+          exportCounts,
+          adapter.cladeTotals(
+            roots.map((r) => r.id),
+            unit,
+          ),
+        )
         const truncatedNote =
-          allVisible.length > roots.length
-            ? ` · top ${roots.length} of ${allVisible.length} taxa`
+          allRows > roots.length
+            ? ` · top ${roots.length} of ${allRows} taxa`
             : ""
-        if (format === "tsv") {
-          const tsv = renderHeatmapTsv({
-            columns,
-            rows: exportRows,
-            rowCounts: exportCounts,
-          })
-          downloadHeatmapTsv(tsv, heatmapExportFilename("tsv"))
+        if (format === "tsv" || format === "matrix") {
+          const render =
+            format === "matrix" ? renderHeatmapMatrixTsv : renderHeatmapTsv
+          downloadHeatmapTsv(
+            render({
+              columns,
+              rows: exportRows,
+              rowCounts: exportCounts,
+              rowTotals: exportTotals,
+              unit,
+            }),
+            heatmapExportFilename(format),
+          )
           return
         }
         const svg = renderHeatmapSvg({
@@ -160,7 +144,11 @@ export function GenesOverviewSection({
           activeColumnCount: activeTerms.length,
           rows: exportRows,
           rowCounts: exportCounts,
-          title: `Genes heatmap · ${roots.length} taxa at ${viewRank ?? "auto"} rank · ${unit}${truncatedNote}`,
+          rowTotals: exportTotals,
+          unit,
+          shade,
+          title: `Genes heatmap · ${columns.length} gene${columns.length === 1 ? "" : "s"} across ${roots.length} taxa`,
+          subtitle: `Grouped by ${viewRank ?? roots[0]?.rank ?? "auto"} rank · ${unit} · ${columns.length === 1 ? "bars show matches against the clade total" : SHADE_LABEL[shade]}${truncatedNote}`,
         })
         const filename = heatmapExportFilename(format)
         if (format === "svg") {
@@ -179,8 +167,9 @@ export function GenesOverviewSection({
       filter.excludeTerms,
       viewRank,
       unit,
+      shade,
       activeTerms.length,
-      allVisible.length,
+      allRows,
     ],
   )
 
@@ -191,7 +180,8 @@ export function GenesOverviewSection({
       empty || loading
         ? null
         : {
-            formats: ["svg", "png", "tsv"],
+            formats: ["svg", "png", "tsv", "matrix"],
+            labels: { matrix: "TSV matrix" },
             run: (format: string) => onExportHeatmap(format as HeatmapExportFormat),
             busy: exporting,
           },
@@ -206,55 +196,33 @@ export function GenesOverviewSection({
         className,
       )}
     >
-      {toolbar && !loading && !empty ? (
-        <GenesDistributionToolbar
-          viewRank={viewRank}
-          rankOptions={rankOptions}
-          hideAutoRank={hideAutoRank}
-          rankSelectDisabled={rankSelectDisabled}
-          rankSelectDisabledReason={rankSelectDisabledReason}
-          onViewRankChange={onViewRankChange}
-          unit={unit}
-          onUnitChange={onUnitChange}
-          zeroHitCount={zeroHitCount}
-          onReviewZeroHits={onReviewZeroHits}
-        />
-      ) : null}
-
       {loading ? (
-        <div className="space-y-2 p-4">
-          {Array.from({ length: 8 }, (_, i) => (
-            <div key={i} className="h-10 animate-pulse rounded-md bg-muted/50" />
-          ))}
-        </div>
+        <GenesTableSkeleton />
       ) : empty ? (
-        <div className="flex flex-1 items-center justify-center p-6">
-          <Card className="w-full max-w-sm border-2 border-dashed p-8 text-center">
-            <Dna className="mx-auto mb-3 h-10 w-10 text-muted-foreground/50" />
-            <p className="text-sm font-medium text-foreground">
-              {!roots.length
-                ? "No eukaryotic lineages in these hits."
-                : "No gene names to show."}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {!roots.length
-                ? "Try broadening the taxonomic scope."
-                : "Add genes in the query bar."}
-            </p>
-          </Card>
-        </div>
+        <GenesStateCard
+          icon={<Dna />}
+          title={
+            !roots.length
+              ? "No eukaryotic lineages in these hits."
+              : "No gene names to show."
+          }
+          hint={
+            !roots.length
+              ? "Try broadening the taxonomic scope."
+              : "Add genes in the query bar."
+          }
+        />
       ) : adapter ? (
         <GenesHeatmapTable
           columns={columns}
           activeColumnCount={activeTerms.length}
           rows={visible}
           rowCounts={rowCounts}
+          rowTotals={rowTotals}
           expanded={expanded}
           unit={unit}
-          singleGeneBars={columns.length === 1}
+          shade={shade}
           onToggleExpand={onToggleExpand}
-          selectedId={selectedId}
-          onSelectRow={onSelectRow}
           remaining={remaining}
           onLoadMore={onLoadMore}
           className="min-h-0 flex-1 border-0"

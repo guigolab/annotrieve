@@ -31,8 +31,6 @@ describe("buildGenesQueryString", () => {
       sources: new Set([1, 2, 3]),
       coverage: { min: 1, max: 3 },
       termCount: 3,
-      ann: null,
-      gene: null,
     })
     assert.equal(qs, "names=TP53")
   })
@@ -44,8 +42,6 @@ describe("buildGenesQueryString", () => {
       sources: new Set([1, 2, 3]),
       coverage: { min: 2, max: 2 },
       termCount: 2,
-      ann: null,
-      gene: null,
     })
     assert.equal(qs, "names=A%2CB&lo=2&hi=2")
   })
@@ -63,12 +59,10 @@ describe("buildGenesQueryString", () => {
       sources: new Set([1]),
       coverage: { min: 2, max: 5 },
       termCount: 8,
-      ann: "ann-1",
-      gene: 10,
     })
     assert.equal(
       qs,
-      "exclude=EGFR&t=9606&g=TP53&sources=1&lo=2&hi=5&ann=ann-1&gene=10",
+      "exclude=EGFR&t=9606&g=TP53&sources=1&lo=2&hi=5",
     )
   })
 
@@ -79,8 +73,6 @@ describe("buildGenesQueryString", () => {
       sources: new Set([1, 2, 3]),
       coverage: null,
       termCount: 1,
-      ann: null,
-      gene: null,
       includeTaxids: [9606, 10090],
       excludeTaxids: [7227],
     })
@@ -94,8 +86,6 @@ describe("buildGenesQueryString", () => {
       sources: new Set([1, 2, 3]),
       coverage: null,
       termCount: 1,
-      ann: null,
-      gene: null,
       viewRank: "order",
     })
     assert.equal(qs, "names=TP53&rank=order")
@@ -109,23 +99,19 @@ describe("buildGenesQueryString", () => {
       sources: new Set([1, 2, 3]),
       coverage: null,
       termCount: 2,
-      ann: null,
-      gene: null,
       viewRank: null,
     })
     assert.equal(qs, "names=TP53%2CEGFR")
   })
 
-  it("omits view when distribution (default)", () => {
+  it("omits view when taxonomy (default)", () => {
     const qs = buildGenesQueryString({
       names: ["TP53"],
       exclude: [],
       sources: new Set([1, 2, 3]),
       coverage: null,
       termCount: 1,
-      ann: null,
-      gene: null,
-      view: "distribution",
+      view: "taxonomy",
     })
     assert.equal(qs, "names=TP53")
   })
@@ -137,11 +123,16 @@ describe("buildGenesQueryString", () => {
       sources: new Set([1, 2, 3]),
       coverage: null,
       termCount: 1,
-      ann: null,
-      gene: null,
       view: "annotations",
     })
     assert.equal(qs, "names=TP53&view=annotations")
+  })
+
+  it("omits the default cell mode and writes the others", () => {
+    const base = { names: ["TP53"], exclude: [], sources: new Set([1, 2, 3]), coverage: null, termCount: 1 }
+    assert.equal(buildGenesQueryString({ ...base, cells: "presence" }), "names=TP53")
+    assert.equal(buildGenesQueryString({ ...base, cells: "box" }), "names=TP53&cells=box")
+    assert.equal(buildGenesQueryString({ ...base, cells: "dist" }), "names=TP53&cells=dist")
   })
 
   it("omits default unit and writes species", () => {
@@ -151,8 +142,6 @@ describe("buildGenesQueryString", () => {
       sources: new Set([1, 2, 3]),
       coverage: null,
       termCount: 1,
-      ann: null,
-      gene: null,
       unit: "annotations",
     })
     assert.equal(omitted, "names=TP53")
@@ -162,8 +151,6 @@ describe("buildGenesQueryString", () => {
       sources: new Set([1, 2, 3]),
       coverage: null,
       termCount: 1,
-      ann: null,
-      gene: null,
       unit: "species",
     })
     assert.equal(qs, "names=TP53&unit=species")
@@ -182,8 +169,6 @@ describe("buildGenesQueryString", () => {
       sources: new Set([1, 2, 3]),
       coverage: null,
       termCount: 2,
-      ann: null,
-      gene: null,
     })
     const parsed = parseGenesSearchParams(new URLSearchParams(qs))
     assert.equal(parsed.t, "9606,10090")
@@ -199,8 +184,6 @@ describe("buildGenesQueryString", () => {
       sources: new Set([1, 2, 3]),
       coverage: null,
       termCount: 1,
-      ann: null,
-      gene: null,
       viewRank: null,
     })
     assert.equal(qs.includes("rank="), false)
@@ -213,8 +196,6 @@ describe("buildGenesQueryString", () => {
       sources: new Set([1, 2, 3]),
       coverage: null,
       termCount: 1,
-      ann: null,
-      gene: null,
       keep: "best",
       group: "order",
       sort: "species",
@@ -234,8 +215,6 @@ describe("buildGenesQueryString", () => {
         sources: new Set([1, 2, 3]),
         coverage: null,
         termCount: 1,
-        ann: null,
-        gene: null,
         sort: null,
       }),
       "names=TP53&sort=none",
@@ -247,13 +226,19 @@ describe("buildGenesQueryString", () => {
         sources: new Set([1, 2, 3]),
         coverage: null,
         termCount: 1,
-        ann: null,
-        gene: null,
         sort: "coverage",
         sortDir: "asc",
       }),
       "names=TP53&sort=coverage&dir=asc",
     )
+  })
+})
+
+describe("parseGenesSearchParams cells", () => {
+  it("reads a valid cells param and ignores a bad one", () => {
+    assert.equal(parseGenesSearchParams(new URLSearchParams("names=A&cells=box")).cells, "box")
+    assert.equal(parseGenesSearchParams(new URLSearchParams("names=A&cells=nope")).cells, null)
+    assert.equal(parseGenesSearchParams(new URLSearchParams("names=A")).cells, null)
   })
 })
 

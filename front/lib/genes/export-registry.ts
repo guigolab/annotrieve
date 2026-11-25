@@ -7,6 +7,8 @@ import { create } from "zustand"
 export interface RegisteredExport {
   /** Formats offered, in order. */
   formats: string[]
+  /** Button text per format, when it should differ from the format key. */
+  labels?: Record<string, string>
   run: (format: string) => void | Promise<void>
   busy?: boolean
   disabled?: boolean

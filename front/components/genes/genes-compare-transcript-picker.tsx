@@ -173,7 +173,7 @@ export function GenesCompareTranscriptPicker({
                       {tx.synthetic ? "gene structure" : displayId(tx.id)}
                     </span>
                     {isLongest ? (
-                      <span className="rounded bg-muted px-1 py-px text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                      <span className="rounded bg-muted px-1 py-px text-xs font-medium uppercase tracking-wide text-muted-foreground">
                         Longest
                       </span>
                     ) : null}

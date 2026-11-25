@@ -2,14 +2,16 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
 import {
+  DEFAULT_CELL_MODE,
   DEFAULT_VIEW,
+  parseCellMode,
   parseView,
   resolveViewFromUrl,
 } from "./view"
 
 describe("parseView", () => {
-  it("accepts the three allow-listed values", () => {
-    assert.equal(parseView("distribution"), "distribution")
+  it("accepts the allow-listed values", () => {
+    assert.equal(parseView("taxonomy"), "taxonomy")
     assert.equal(parseView("annotations"), "annotations")
     assert.equal(parseView("compare"), "compare")
   })
@@ -23,28 +25,37 @@ describe("parseView", () => {
     assert.equal(parseView(undefined), null)
     assert.equal(parseView(""), null)
     assert.equal(parseView("heatmap"), null)
+    // Links from before the views were merged are not mapped: they open the default view.
+    assert.equal(parseView("distribution"), null)
+    assert.equal(parseView("lengths"), null)
+    assert.equal(parseView("grid"), null)
   })
 })
 
 describe("resolveViewFromUrl", () => {
   it("prefers an explicit valid view", () => {
-    assert.equal(
-      resolveViewFromUrl({ view: "compare", ann: "ann-1" }),
-      "compare",
-    )
+    assert.equal(resolveViewFromUrl({ view: "compare" }), "compare")
   })
 
-  it("falls back to annotations when ann is present and view is missing", () => {
-    assert.equal(
-      resolveViewFromUrl({ view: null, ann: "ann-1" }),
-      "annotations",
-    )
+  it("defaults to taxonomy", () => {
+    assert.equal(resolveViewFromUrl({ view: null }), DEFAULT_VIEW)
+  })
+})
+
+describe("parseCellMode", () => {
+  it("accepts the three modes, case-insensitively", () => {
+    assert.equal(parseCellMode("presence"), "presence")
+    assert.equal(parseCellMode(" Box "), "box")
+    assert.equal(parseCellMode("dist"), "dist")
   })
 
-  it("defaults to distribution", () => {
-    assert.equal(
-      resolveViewFromUrl({ view: null, ann: null }),
-      DEFAULT_VIEW,
-    )
+  it("returns null for missing or unknown values", () => {
+    assert.equal(parseCellMode(null), null)
+    assert.equal(parseCellMode(""), null)
+    assert.equal(parseCellMode("ridge"), null)
+  })
+
+  it("defaults to presence", () => {
+    assert.equal(DEFAULT_CELL_MODE, "presence")
   })
 })

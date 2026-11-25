@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { ChevronDown, Download, FileText, Grid3x3, MapPin, Dna } from "lucide-react"
+import { ChevronDown, Download, FileText, Grid3x3, MapPin } from "lucide-react"
 
 import { GenesLociExport } from "@/components/genes/genes-loci-export"
 import { Button } from "@/components/ui/button"
@@ -19,7 +19,6 @@ import {
 import { useExportRegistry } from "@/lib/genes/export-registry"
 import { planLociExport } from "@/lib/genes/loci-export"
 import { GENES_TSV_DOWNLOAD_CAP } from "@/lib/genes/ui"
-import type { GenesView } from "@/lib/genes/view"
 import { cn } from "@/lib/utils"
 
 interface GenesExportMenuProps {
@@ -31,9 +30,8 @@ interface GenesExportMenuProps {
   excludeTaxids: number[]
   /** Annotations matching the active genes in scope, before table filters. */
   scopeTotal: number
-  view: GenesView
-  onViewChange: (view: GenesView) => void
-  pinCount: number
+  /** Which view the menu lives in; it offers only what that view can export. */
+  scope: "clades" | "annotations"
   className?: string
 }
 
@@ -75,9 +73,7 @@ export function GenesExportMenu({
   includeTaxids,
   excludeTaxids,
   scopeTotal,
-  view,
-  onViewChange,
-  pinCount,
+  scope,
   className,
 }: GenesExportMenuProps) {
   const [open, setOpen] = useState(false)
@@ -121,11 +117,13 @@ export function GenesExportMenu({
           disabled={!adapter}
         >
           <Download className="h-3.5 w-3.5" />
-          Export
+          Download
           <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-[22rem] divide-y p-3">
+        {scope === "annotations" ? (
+          <>
         <Row
           icon={<FileText className="h-4 w-4" />}
           title="Annotations"
@@ -177,10 +175,14 @@ export function GenesExportMenu({
           )}
         </Row>
 
+          </>
+        ) : (
         <Row
           icon={<Grid3x3 className="h-4 w-4" />}
           title="Heatmap"
-          hint={heatmap ? "Genes across the taxonomy, as shown" : undefined}
+          hint={
+            "Genes across the taxonomy, as shown"
+          }
         >
           {heatmap ? (
             <div className="flex gap-1.5">
@@ -197,48 +199,28 @@ export function GenesExportMenu({
                     setOpen(false)
                   }}
                 >
-                  {f}
+                  {heatmap.labels?.[f] ?? f}
                 </Button>
               ))}
             </div>
           ) : (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="h-8 px-2 text-xs"
-              onClick={() => {
-                onViewChange("distribution")
-                setOpen(false)
-              }}
-            >
-              Open Distribution to export
-            </Button>
+            <div className="flex gap-1.5">
+              {["svg", "png", "tsv"].map((f) => (
+                <Button
+                  key={f}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8 uppercase"
+                  disabled
+                >
+                  {f}
+                </Button>
+              ))}
+            </div>
           )}
         </Row>
-
-        <Row
-          icon={<Dna className="h-4 w-4" />}
-          title="Sequences"
-          hint={
-            pinCount
-              ? `${pinCount} gene${pinCount === 1 ? "" : "s"} pinned · CDS, transcript or protein FASTA`
-              : "Pin genes in Annotations, then export CDS, transcript or protein FASTA"
-          }
-        >
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="h-8 px-2 text-xs"
-            onClick={() => {
-              onViewChange(pinCount ? "compare" : "annotations")
-              setOpen(false)
-            }}
-          >
-            {pinCount ? "Open Compare" : "Open Annotations"}
-          </Button>
-        </Row>
+        )}
       </PopoverContent>
     </Popover>
   )

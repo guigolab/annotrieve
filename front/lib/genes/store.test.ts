@@ -19,7 +19,6 @@ describe("useGenesStore selection", () => {
     useGenesStore.setState({
       listFilters: { ...EMPTY_LIST_FILTERS },
       unit: DEFAULT_COUNT_UNIT,
-      drawer: null,
       coverage: null,
       excluded: new Set(),
       sources: new Set([1, 2, 3]),
@@ -27,14 +26,7 @@ describe("useGenesStore selection", () => {
     })
   })
 
-  it("setListFilters closes drawer", () => {
-    const s = useGenesStore.getState()
-    s.openDrawer({
-      annotationId: "ann-1",
-      species: "Human",
-      source: 1,
-    })
-    assert.equal(useGenesStore.getState().drawer?.annotationId, "ann-1")
+  it("setListFilters stores include taxids", () => {
     useGenesStore.getState().setListFilters({
       ...EMPTY_LIST_FILTERS,
       includeTaxids: ["9606"],
@@ -42,40 +34,17 @@ describe("useGenesStore selection", () => {
     assert.deepEqual(useGenesStore.getState().listFilters.includeTaxids, [
       "9606",
     ])
-    assert.equal(useGenesStore.getState().drawer, null)
   })
 
-  it("setListFilters with cells closes drawer", () => {
-    useGenesStore.getState().openDrawer({
-      annotationId: "ann-1",
-      species: "Human",
-      source: 1,
-    })
-    useGenesStore.getState().setDrawerGene(5)
+  it("setListFilters stores include cells", () => {
     useGenesStore.getState().setListFilters({
       ...EMPTY_LIST_FILTERS,
       includeCells: [{ taxid: "7742", gene: "TP53" }],
     })
-    const st = useGenesStore.getState()
-    assert.equal(st.listFilters.includeCells[0]?.taxid, "7742")
-    assert.equal(st.drawer, null)
-  })
-
-  it("setDrawerGene expands, toggles closed, and closeDrawer clears", () => {
-    useGenesStore.getState().openDrawer({
-      annotationId: "ann-1",
-      species: "Human",
-      source: 1,
-    })
-    useGenesStore.getState().setDrawerGene(5)
-    assert.equal(useGenesStore.getState().drawer?.localId, 5)
-    useGenesStore.getState().setDrawerGene(5)
-    assert.equal(useGenesStore.getState().drawer?.localId, null)
-    assert.equal(useGenesStore.getState().drawer?.annotationId, "ann-1")
-    useGenesStore.getState().setDrawerGene(7)
-    assert.equal(useGenesStore.getState().drawer?.localId, 7)
-    useGenesStore.getState().closeDrawer()
-    assert.equal(useGenesStore.getState().drawer, null)
+    assert.equal(
+      useGenesStore.getState().listFilters.includeCells[0]?.taxid,
+      "7742",
+    )
   })
 
   it("setTaxa stores labels and clears list taxid filters", () => {
@@ -115,7 +84,7 @@ describe("useGenesStore selection", () => {
 describe("view", () => {
   beforeEach(() => {
     useGenesStore.setState({
-      view: "distribution",
+      view: "taxonomy",
       queryNames: ["TP53"],
       queryText: "",
     })
@@ -136,21 +105,11 @@ describe("view", () => {
     assert.equal(useGenesStore.getState().view, "compare")
   })
 
-  it("hydrateFromUrl opens drawer from ann/gene", () => {
-    useGenesStore.getState().hydrateFromUrl({
-      annotationId: "ann-9",
-      localId: 3,
-    })
-    const d = useGenesStore.getState().drawer
-    assert.equal(d?.annotationId, "ann-9")
-    assert.equal(d?.localId, 3)
-  })
-
-  it("clearGeneSet resets view to distribution", () => {
+  it("clearGeneSet resets view to taxonomy", () => {
     useGenesStore.getState().setView("compare")
     useGenesStore.getState().clearGeneSet()
     const st = useGenesStore.getState()
-    assert.equal(st.view, "distribution")
+    assert.equal(st.view, "taxonomy")
     assert.deepEqual(st.queryNames, [])
   })
 })
@@ -168,12 +127,6 @@ describe("resetViewFilters", () => {
       viewRank: "order",
       excluded: new Set(["egfr"]),
       expanded: new Set(["7742"]),
-      drawer: {
-        annotationId: "ann-1",
-        localId: null,
-        species: "Human",
-        source: 1,
-      },
       queryNames: ["TP53", "EGFR"],
       includeTaxa: [],
       excludeTaxa: [],
@@ -187,7 +140,6 @@ describe("resetViewFilters", () => {
     assert.deepEqual([...st.sources].sort(), [1, 2, 3])
     assert.equal(st.coverage, null)
     assert.equal(st.viewRank, "order")
-    assert.equal(st.drawer, null)
     assert.equal(st.keep, "all")
     assert.equal(st.search, "")
   })

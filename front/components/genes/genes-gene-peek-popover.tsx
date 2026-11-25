@@ -1,17 +1,17 @@
 "use client"
 
-import { useEffect, useMemo, useRef } from "react"
-import { X } from "lucide-react"
+import { useEffect, useMemo } from "react"
 
-import { GenesAnnotationDetail } from "@/components/genes/genes-annotation-detail"
-import { Button } from "@/components/ui/button"
+import {
+  GenesAnnotationDetail,
+  type GenesAnnotationTarget,
+} from "@/components/genes/genes-annotation-detail"
 import {
   Popover,
   PopoverAnchor,
   PopoverContent,
 } from "@/components/ui/popover"
 import type { GenesHitsAdapter } from "@/lib/genes/adapter"
-import type { GenesDrawer } from "@/lib/genes/store"
 import { cn } from "@/lib/utils"
 
 export interface GenePeekState {
@@ -35,6 +35,10 @@ interface GenesGenePeekPopoverProps {
   termCount: number
   onClose: () => void
   onSetGene: (localId: number | null) => void
+  /** The pointer is over the card: keep it open. */
+  onPointerEnter?: () => void
+  /** The pointer left the card: the view may close it shortly. */
+  onPointerLeave?: () => void
   className?: string
 }
 
@@ -45,12 +49,13 @@ export function GenesGenePeekPopover({
   termCount,
   onClose,
   onSetGene,
+  onPointerEnter,
+  onPointerLeave,
   className,
 }: GenesGenePeekPopoverProps) {
   const open = Boolean(peek)
-  const anchorRef = useRef<HTMLDivElement>(null)
 
-  const drawerShape: GenesDrawer | null = useMemo(() => {
+  const target: GenesAnnotationTarget | null = useMemo(() => {
     if (!peek) return null
     return {
       annotationId: peek.annotationId,
@@ -73,7 +78,7 @@ export function GenesGenePeekPopover({
     return () => window.removeEventListener("keydown", onKey, true)
   }, [open, onClose])
 
-  if (!peek || !drawerShape) return null
+  if (!peek || !target) return null
 
   const { anchorRect } = peek
 
@@ -87,7 +92,6 @@ export function GenesGenePeekPopover({
     >
       <PopoverAnchor asChild>
         <div
-          ref={anchorRef}
           aria-hidden
           className="pointer-events-none fixed z-50"
           style={{
@@ -99,42 +103,29 @@ export function GenesGenePeekPopover({
         />
       </PopoverAnchor>
       <PopoverContent
-        align="start"
-        side="bottom"
-        sideOffset={6}
+        // Up and to the right of the tile: the cells below and to the left stay clickable.
+        align="end"
+        side="right"
+        sideOffset={10}
+        alignOffset={-4}
         collisionPadding={12}
         onOpenAutoFocus={(e) => e.preventDefault()}
+        onPointerEnter={onPointerEnter}
+        onPointerLeave={onPointerLeave}
         className={cn(
-          "flex w-[min(28rem,calc(100vw-2rem))] flex-col gap-0 overflow-hidden p-0",
-          "max-h-[min(70vh,36rem)]",
+          "flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-0 overflow-hidden p-0",
+          "max-h-[min(70vh,28rem)]",
           className,
         )}
       >
-        <header className="flex shrink-0 items-start gap-2 border-b border-border px-3 py-2.5">
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold">{peek.geneName}</p>
-            <p className="truncate text-xs italic text-muted-foreground">
-              {peek.species}
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 shrink-0"
-            aria-label="Close gene details"
-            onClick={onClose}
-          >
-            <X className="h-4 w-4" />
-          </Button>
-        </header>
         <div className="min-h-0 flex-1 overflow-y-auto">
           <GenesAnnotationDetail
             adapter={adapter}
-            drawer={drawerShape}
+            target={target}
             activeNames={activeNames}
             termCount={termCount}
             onToggleGene={onSetGene}
+            onClose={onClose}
           />
         </div>
       </PopoverContent>

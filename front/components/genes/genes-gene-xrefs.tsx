@@ -1,11 +1,11 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { useQuery } from "@tanstack/react-query"
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { Check, Copy, Loader2 } from "lucide-react"
 
 import { GenesPagination } from "@/components/genes/genes-pagination"
-import { listGeneXrefs, XrefsApiError } from "@/lib/api/xrefs"
+import { listGeneXrefs, xrefsErrorMessage } from "@/lib/api/xrefs"
 import type { GeneXrefRow } from "@/lib/api/xrefs-types"
 import { accessionToCurie } from "@/lib/genes/curie"
 import {
@@ -15,6 +15,7 @@ import {
 import { cn } from "@/lib/utils"
 
 const PAGE = 100
+const NO_XREFS: GeneXrefRow[] = []
 
 const GROUP_ORDER: NamespaceGroupId[] = [
   "identity",
@@ -70,6 +71,8 @@ export function GenesGeneXrefs({
   const xrefsQuery = useQuery({
     queryKey: ["genes-xrefs", annotationId, localId, limit],
     enabled,
+    // "Load more" changes the key; keep the rows on screen instead of flashing the skeleton.
+    placeholderData: keepPreviousData,
     queryFn: ({ signal }) =>
       listGeneXrefs(
         annotationId,
@@ -80,7 +83,7 @@ export function GenesGeneXrefs({
     staleTime: 5 * 60 * 1000,
   })
 
-  const results = xrefsQuery.data?.results ?? []
+  const results = xrefsQuery.data?.results ?? NO_XREFS
   const total = xrefsQuery.data?.total ?? 0
 
   useEffect(() => {
@@ -117,12 +120,7 @@ export function GenesGeneXrefs({
 
   if (!enabled) return null
 
-  const errorMessage =
-    xrefsQuery.error instanceof XrefsApiError
-      ? xrefsQuery.error.detail?.message ?? xrefsQuery.error.message
-      : xrefsQuery.error
-        ? String((xrefsQuery.error as Error).message ?? xrefsQuery.error)
-        : null
+  const errorMessage = xrefsErrorMessage(xrefsQuery.error)
 
   const onCopy = async (xref: GeneXrefRow) => {
     const curie = accessionToCurie(xref.namespace, xref.accession)
@@ -160,19 +158,19 @@ export function GenesGeneXrefs({
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2">
       {GROUP_ORDER.map((id) => {
         const group = grouped.find((g) => g.id === id)
         if (!group || !group.items.length) return null
         return (
-          <div key={id} className="space-y-1.5">
+          <div key={id} className="space-y-1">
             <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
               {group.label}{" "}
               <span className="tabular-nums normal-case tracking-normal">
                 ({group.items.length})
               </span>
             </p>
-            <ul className="flex flex-wrap gap-1.5">
+            <ul className="flex flex-wrap gap-1">
               {group.items.map((xref) => {
                 const curie = accessionToCurie(xref.namespace, xref.accession)
                 const isCopied = copied === curie
@@ -181,7 +179,7 @@ export function GenesGeneXrefs({
                     <button
                       type="button"
                       className={cn(
-                        "inline-flex max-w-full items-center gap-1 rounded-full border bg-background px-2 py-0.5 text-left text-[11px] hover:bg-muted/60",
+                        "inline-flex max-w-full items-center gap-1 rounded-full border bg-background px-1.5 py-px text-left text-[10px] leading-4 hover:bg-muted/60",
                       )}
                       title={xrefTooltip(xref)}
                       onClick={() => void onCopy(xref)}
@@ -193,9 +191,9 @@ export function GenesGeneXrefs({
                         {xref.accession}
                       </span>
                       {isCopied ? (
-                        <Check className="h-3 w-3 shrink-0 text-emerald-600" />
+                        <Check className="h-2.5 w-2.5 shrink-0 text-emerald-600" />
                       ) : (
-                        <Copy className="h-3 w-3 shrink-0 text-muted-foreground opacity-50" />
+                        <Copy className="h-2.5 w-2.5 shrink-0 text-muted-foreground opacity-50" />
                       )}
                     </button>
                   </li>
@@ -215,7 +213,7 @@ export function GenesGeneXrefs({
         onLoadMore={() => setLimit((n) => Math.min(n + PAGE, 200))}
       />
       {xrefsQuery.isFetching && results.length > 0 && (
-        <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <Loader2 className="h-3 w-3 animate-spin" />
           Updating…
         </div>

@@ -1,4 +1,4 @@
-export const MAX_NAMES_GET = 200
+export const MAX_NAMES_GET = 50
 export const MAX_NAMES_POST = 200
 export const MAX_TAXIDS = 50
 

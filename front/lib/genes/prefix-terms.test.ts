@@ -47,8 +47,8 @@ describe("prefix terms", () => {
   })
 
   it("a prefix counts once toward the cap", () => {
-    const many = Array.from({ length: 199 }, (_, i) => `gene${i}`)
-    assert.equal(mergeGeneNames(many, ["seleno*"]).length, 200)
+    const many = Array.from({ length: 49 }, (_, i) => `gene${i}`)
+    assert.equal(mergeGeneNames(many, ["seleno*"]).length, 50)
   })
 
   it("is identified by what was typed, not by the stem", () => {

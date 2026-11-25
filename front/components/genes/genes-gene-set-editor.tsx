@@ -15,6 +15,7 @@ import {
   SheetContent,
   SheetHeader,
   SheetTitle,
+  SheetTrigger,
 } from "@/components/ui/sheet"
 import { Textarea } from "@/components/ui/textarea"
 import type { HitTerm } from "@/lib/api/xrefs-types"
@@ -64,10 +65,12 @@ function EditorBody({
   onRequestClose?: () => void
 }) {
   const [draft, setDraft] = useState(queryNames.join(", "))
+  const [dirty, setDirty] = useState(false)
 
+  // Follow external changes (row removed, undo) unless the user is mid-edit.
   useEffect(() => {
-    setDraft(queryNames.join(", "))
-  }, [queryNames])
+    if (!dirty) setDraft(queryNames.join(", "))
+  }, [queryNames, dirty])
 
   const rows = useMemo(
     () => buildGeneSetEditorRows(queryNames, hitTerms, activeTerms),
@@ -88,6 +91,7 @@ function EditorBody({
       onOpenPrefix()
       return
     }
+    setDirty(false)
     onApplyText(uniqueTerms(tokens, MAX_NAMES_GET))
   }
 
@@ -104,7 +108,10 @@ function EditorBody({
 
       <Textarea
         value={draft}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => {
+          setDraft(e.target.value)
+          setDirty(true)
+        }}
         placeholder="BRCA1, TP53, MYC…"
         className="min-h-[4.5rem] resize-y rounded-md text-sm"
         aria-label="Edit gene set as text"
@@ -129,7 +136,7 @@ function EditorBody({
             onRequestClose?.()
           }}
         >
-          <Sparkles className="h-3.5 w-3.5" />
+          <Sparkles className="h-3.5 w-3.5" aria-hidden />
           Add by prefix…
         </Button>
       </div>
@@ -279,28 +286,14 @@ export function GenesGeneSetEditor({
   }
 
   return (
-    <>
-      <span
-        onClick={() => onOpenChange(true)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault()
-            onOpenChange(true)
-          }
-        }}
-        role="button"
-        tabIndex={0}
-      >
-        {trigger ?? defaultTrigger}
-      </span>
-      <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="bottom" className="max-h-[85vh] rounded-t-2xl p-4">
-          <SheetHeader className="sr-only">
-            <SheetTitle>Gene set</SheetTitle>
-          </SheetHeader>
-          {body}
-        </SheetContent>
-      </Sheet>
-    </>
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetTrigger asChild>{trigger ?? defaultTrigger}</SheetTrigger>
+      <SheetContent side="bottom" className="max-h-[85vh] rounded-t-2xl p-4">
+        <SheetHeader className="sr-only">
+          <SheetTitle>Gene set</SheetTitle>
+        </SheetHeader>
+        {body}
+      </SheetContent>
+    </Sheet>
   )
 }

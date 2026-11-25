@@ -25,6 +25,10 @@ export interface XrefsErrorEntry {
 export interface NamespaceRow {
   namespace: string
   accession_count: number
+  /** Short URL-safe name usable in `/namespaces/{namespace}/accessions`. */
+  slug?: string
+  /** `database` (a cross-reference database) or `gene-name` (symbol, alias, ...). */
+  kind?: "database" | "gene-name"
 }
 
 export interface NamespacesResponse extends XrefsPageToken {
@@ -216,7 +220,7 @@ export interface GeneXrefsResponse {
   results: GeneXrefRow[]
 }
 
-/** POST /sequences (bulk transcript FASTA export). */
+/** What a download extracts (`POST /downloads`). */
 export type SequenceAction = "cds" | "transcript" | "protein"
 
 /** A gene by `annotation_id:local_id`, optionally pinned to one transcript. */
@@ -225,73 +229,162 @@ export interface SequencesLocus {
   transcript_id?: string
 }
 
-export interface SequencesBody {
-  action: SequenceAction
-  loci: SequencesLocus[]
-  /** `skip` (default for loci is `fail`): skipped genes are listed in the manifest. */
-  on_error?: "skip" | "fail"
-  buffer_bp?: number
-  include_exon_coords?: boolean
-}
+/** Transcript choice per gene: a preset name (`longest`, `longest_cds`, `all`, ...). */
+export type TranscriptPreset =
+  | "longest"
+  | "longest_spliced"
+  | "longest_cds"
+  | "shortest_cds"
+  | "most_exons"
+  | "fewest_exons"
+  | "all"
 
-/** The `/loci` query fields, as a source of genes for `/sequences` and `/sequence-estimates`. */
+/** Select genes by name instead of listing loci (same meaning as `/loci`). */
 export interface SequencesQuery {
   names: string[]
-  include_taxids?: number[] | null
-  exclude_taxids?: number[] | null
-  alias?: "off" | "suggest" | "include"
-  /** Restrict to these annotations (the table rows the user kept). */
-  annotation_ids?: string[] | null
+  include_taxids?: number[]
+  exclude_taxids?: number[]
+  annotation_ids?: string[]
+  alias?: AliasMode
 }
 
-/** Every gene matching a query, instead of an explicit list of loci. */
-export interface SequencesQueryBody {
+export interface DownloadBody {
   action: SequenceAction
-  query: SequencesQuery
+  /** Explicit genes; send either `loci` or `query`. */
+  loci?: SequencesLocus[]
+  query?: SequencesQuery
+  transcript?: TranscriptPreset
+  /** Genes taken at most (the server caps a download at 1,000 sequences). */
+  max_genes?: number
+  /** `skip` (default for query) | `fail` (default for loci): skipped genes are listed in the report. */
   on_error?: "skip" | "fail"
   buffer_bp?: number
   include_exon_coords?: boolean
 }
 
-/** `POST /sequence-estimates`: a cheap preview that reads only the index. */
-export interface SequenceEstimate {
+/** `POST /downloads?dry_run=true`: what a request would cost, before it is queued. Uses no quota. */
+export interface DownloadEstimate {
+  id: string
   data_version: string
-  result_id: string
+  /** Exact count, or null when the request matches more than `max_genes`. */
   n_genes: number | null
   n_genes_at_least: number
   complete: boolean
   est_bp_upper_bound: number
   max_genes: number
+  max_sequences: number
   over_limit: boolean
-  mode: "sync" | "job"
-  sync_max_genes: number
+  /** The same request is already prepared: it comes back at once and costs no quota. */
   cached: boolean
+  terms?: HitTerm[]
 }
 
+/** The FASTA of a finished download (gzip). */
 export interface SequencesDownload {
   blob: Blob
   sequenceCount: number
   skippedCount: number
   filename: string
-  resultId: string | null
-  manifestUrl: string | null
+  downloadId: string | null
+  reportUrl: string | null
 }
 
-export type SequenceJobState = "queued" | "running" | "done" | "failed"
+export type DownloadState = "queued" | "running" | "done" | "failed"
 
-/** `202` body of `POST /sequences` and `GET /sequence-jobs/{id}`. */
-export interface SequenceJob {
-  job_id: string
-  result_id: string
-  status_url: string
-  result_url: string
-  manifest_url: string
-  state: SequenceJobState
-  done?: number | null
-  total?: number | null
-  n_ok?: number | null
-  n_skipped?: number | null
-  n_sequences?: number | null
-  reasons?: Record<string, number> | null
-  error?: { code?: string; message?: string } | null
+/** Status of a download: the `202` body of `POST /downloads` and `GET /downloads/{id}`. */
+export interface DownloadStatus {
+  id: string
+  output: "fasta"
+  state: DownloadState
+  created_at: number | null
+  /** Downloads ahead of this one; only while `queued`. */
+  queue_position: number | null
+  progress: { genes_done: number; genes_total: number | null }
+  n_sequences: number | null
+  n_genes: number | null
+  n_skipped: number | null
+  reasons: Record<string, number> | null
+  size_bytes: number | null
+  data_version: string | null
+  error: { code?: string; message?: string; status?: number } | null
+  links: { self: string; fasta?: string; report?: string }
+  /** Unix seconds after which the stored file is deleted (only when `done`). */
+  expires_at?: number
+}
+
+/** `GET /downloads/quota`: this client's rolling 24-hour allowance. */
+export interface DownloadQuota {
+  limit: number
+  used: number
+  /** Null when the server has no daily limit. */
+  remaining: number | null
+  window_hours: number
+  /** Unix seconds when a slot frees up (only when none is left). */
+  resets_at: number | null
+  active: number
+  max_active: number
+}
+
+/** Fixed log-size buckets shared by every `/distributions` cell. */
+export interface DistributionBins {
+  scale: "log10"
+  min_bp: number
+  max_bp: number
+  n: number
+}
+
+export interface DistributionColumn {
+  id: string
+  taxids: number[]
+  /** Annotations of the request's scope under this column: the denominator. */
+  n_annotations: number
+}
+
+/**
+ * One (gene, clade) cell: `[name, column, n_with_gene, n_multi_copy, mean, min, p25, median, p75, max, hist]`.
+ * `name` and `column` are positions in `names` and `columns`; cells without the gene are omitted.
+ */
+export type DistributionSummaryRow = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number[],
+  /** Whiskers; absent on servers that predate them. */
+  number?,
+  number?,
+]
+
+export interface DistributionsResponse {
+  data_version?: string
+  terms: HitTerm[]
+  alias: AliasMode
+  include_taxids: number[]
+  exclude_taxids: number[]
+  source_filter?: string[]
+  bins: DistributionBins
+  names: { name: string; term: number }[]
+  columns: DistributionColumn[]
+  fields: string[]
+  total: number
+  rows: DistributionSummaryRow[]
+}
+
+/** `[annotation_id, taxid, length, copies, via]` */
+export type DistributionPointRow = [string, number, number, number, number]
+
+export interface DistributionPointsResponse {
+  data_version?: string
+  taxid: number
+  name: string
+  n_annotations: number
+  fields: string[]
+  total: number
+  rows: DistributionPointRow[]
 }

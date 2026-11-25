@@ -291,6 +291,15 @@ describe("createClientHitsAdapter", () => {
     assert.ok(stats.some((s) => s.rank === "order" && s.organismCount >= 1))
   })
 
+  it("reads clade totals from the taxon index", () => {
+    const index = taxonIndex()
+    index.get("40674")!.annotations_count = 2139
+    index.get("40674")!.organisms_count = 797
+    const adapter = createClientHitsAdapter(hits(), index)
+    assert.deepEqual(adapter.cladeTotals(["40674", "nope"]), [2139, 0])
+    assert.deepEqual(adapter.cladeTotals(["40674"], "species"), [797])
+  })
+
   it("batches overviewRowCounts for visible nodes", () => {
     const adapter = createClientHitsAdapter(hits(), taxonIndex())
     const matrix = adapter.overviewRowCounts(new Set(), ["9443", "40674"], "order")

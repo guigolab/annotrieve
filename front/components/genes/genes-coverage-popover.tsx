@@ -200,9 +200,9 @@ export function GenesCoverageHistogram({
   const selectedCount = previewPicked.size
 
   return (
-    <div className={cn("space-y-2", className)}>
+    <div className={cn("space-y-1.5", className)}>
       <div
-        className="relative flex h-20 items-end gap-px"
+        className="relative flex h-14 items-end gap-px"
         role="listbox"
         aria-multiselectable
         aria-label="Filter annotations by number of matched names"
@@ -249,25 +249,20 @@ export function GenesCoverageHistogram({
           )
         })}
       </div>
-      {tipBin ? (
-        <p className="text-[11px] text-muted-foreground">
-          {coverageBarLabel(tipBin, termCount)}
-          {selectedCount > 0 ? (
-            <span className="text-muted-foreground/80">
-              {" "}
-              · {selectedCount} bin{selectedCount === 1 ? "" : "s"} selected
-            </span>
-          ) : null}
-        </p>
-      ) : (
-        <p className="text-[11px] text-muted-foreground">
-          Click bars to multi-select; drag to add a range.
-        </p>
-      )}
-      <p className="text-[10px] tabular-nums text-muted-foreground">
-        {bins.length
-          ? `${axisMin}…${axisMax} of ${termCount}`
-          : `0…${termCount}`}
+      <p className="flex items-baseline justify-between gap-3 text-xs tabular-nums text-muted-foreground">
+        <span className="min-w-0 truncate">
+          {tipBin ? (
+            <>
+              {coverageBarLabel(tipBin, termCount)}
+              {selectedCount > 0 ? ` · ${selectedCount} bin${selectedCount === 1 ? "" : "s"} selected` : ""}
+            </>
+          ) : (
+            "Click bars to multi-select; drag to add a range."
+          )}
+        </span>
+        <span className="shrink-0">
+          {bins.length ? `${axisMin}…${axisMax} of ${termCount}` : `0…${termCount}`}
+        </span>
       </p>
     </div>
   )

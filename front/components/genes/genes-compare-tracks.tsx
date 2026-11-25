@@ -25,6 +25,7 @@ import {
   pickLongestTranscript,
   transcriptSpan,
   type GffInterval,
+  type GffModel,
   type GffTranscript,
 } from "@/lib/genes/gff"
 import { formatBp, formatTick, niceTicks } from "@/lib/genes/format"
@@ -48,6 +49,25 @@ interface GenesCompareTracksProps {
   zoom?: number
   featureMode?: CompareFeatureMode
   className?: string
+}
+
+/**
+ * One stable `select` per pin object, so react-query reuses the parsed model instead of
+ * re-parsing the GFF text on every render (the raw text stays shared with the gene detail).
+ */
+const gffSelectors = new WeakMap<TranscriptPin, (text: string) => GffModel | null>()
+
+function gffSelectorFor(pin: TranscriptPin): (text: string) => GffModel | null {
+  let select = gffSelectors.get(pin)
+  if (!select) {
+    const { sourceGeneId, geneStart, geneEnd } = pin
+    select = (text) =>
+      sourceGeneId
+        ? parseGff(text, { start: geneStart, end: geneEnd }, sourceGeneId)
+        : null
+    gffSelectors.set(pin, select)
+  }
+  return select
 }
 
 function clipToExons(interval: GffInterval, exons: GffInterval[]): GffInterval[] {
@@ -266,6 +286,7 @@ export function GenesCompareTracks({
       ] as const,
       enabled: Boolean(pin.seqid),
       staleTime: 5 * 60 * 1000,
+      select: gffSelectorFor(pin),
       queryFn: async ({ signal }: { signal: AbortSignal }) => {
         const response = await streamAnnotationGff(
           pin.annotationId,
@@ -287,15 +308,7 @@ export function GenesCompareTracks({
   const resolved = useMemo(() => {
     return pins.map((pin, i) => {
       const q = gffQueries[i]
-      const geneId = pin.sourceGeneId
-      const model =
-        q?.data && geneId
-          ? parseGff(
-              q.data,
-              { start: pin.geneStart, end: pin.geneEnd },
-              geneId,
-            )
-          : null
+      const model = q?.data ?? null
       const transcripts = model?.transcripts ?? []
       const selected =
         findTranscriptById(transcripts, pin.transcriptId) ??

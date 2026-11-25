@@ -1,100 +1,89 @@
 "use client"
 
-import { useCallback, useRef, type KeyboardEvent } from "react"
-
+import { type KeyboardEvent } from "react"
 import type { GenesView } from "@/lib/genes/view"
 import { cn } from "@/lib/utils"
 
 interface GenesViewTabsProps {
   view: GenesView
   onViewChange: (view: GenesView) => void
-  annotationTotal: number
   pinCount: number
   className?: string
 }
 
-const ALL_TABS: { id: GenesView; label: string }[] = [
-  { id: "distribution", label: "Distribution" },
+const STEPS: { id: GenesView; label: string }[] = [
+  { id: "taxonomy", label: "Taxonomy" },
   { id: "annotations", label: "Annotations" },
   { id: "compare", label: "Compare" },
 ]
 
+/**
+ * The views of the same gene set (taxonomy, annotations, compare) as an ARIA tablist.
+ * The page panel is `genes-panel-<id>`. Compare stays reachable but dimmed until a gene
+ * is pinned.
+ */
 export function GenesViewTabs({
   view,
   onViewChange,
-  annotationTotal,
   pinCount,
   className,
 }: GenesViewTabsProps) {
-  const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
-  // Compare appears once something is pinned (or when it is already open).
-  const TABS = ALL_TABS.filter(
-    (t) => t.id !== "compare" || pinCount > 0 || view === "compare",
-  )
+  const current = STEPS.findIndex((s) => s.id === view)
 
-  const focusTab = useCallback((index: number) => {
-    const el = tabRefs.current[index]
-    el?.focus()
-  }, [])
-
-  const onKeyDown = useCallback(
-    (e: KeyboardEvent, index: number) => {
-      let next = index
-      if (e.key === "ArrowRight") next = (index + 1) % TABS.length
-      else if (e.key === "ArrowLeft")
-        next = (index - 1 + TABS.length) % TABS.length
-      else if (e.key === "Home") next = 0
-      else if (e.key === "End") next = TABS.length - 1
-      else return
-      e.preventDefault()
-      onViewChange(TABS[next]!.id)
-      focusTab(next)
-    },
-    [focusTab, onViewChange],
-  )
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    let next = current
+    if (e.key === "ArrowRight") next = (current + 1) % STEPS.length
+    else if (e.key === "ArrowLeft")
+      next = (current - 1 + STEPS.length) % STEPS.length
+    else if (e.key === "Home") next = 0
+    else if (e.key === "End") next = STEPS.length - 1
+    else return
+    e.preventDefault()
+    onViewChange(STEPS[next]!.id)
+    requestAnimationFrame(() =>
+      document.getElementById(`genes-tab-${STEPS[next]!.id}`)?.focus(),
+    )
+  }
 
   return (
     <div
       role="tablist"
       aria-label="Genes views"
+      onKeyDown={onKeyDown}
       className={cn(
-        "inline-flex h-9 shrink-0 items-center rounded-md border border-border bg-muted/40 p-0.5",
+        "inline-flex h-9 items-center rounded-md border border-border bg-muted/40 p-0.5 text-sm",
         className,
       )}
     >
-      {TABS.map((tab, index) => {
-        const selected = view === tab.id
+      {STEPS.map((step, i) => {
+        const active = i === current
+        const dim = step.id === "compare" && pinCount === 0 && !active
         return (
           <button
-            key={tab.id}
-            ref={(el) => {
-              tabRefs.current[index] = el
-            }}
+            key={step.id}
             type="button"
             role="tab"
-            id={`genes-tab-${tab.id}`}
-            aria-selected={selected}
-            aria-controls={selected ? `genes-panel-${tab.id}` : undefined}
-            tabIndex={selected ? 0 : -1}
-            onClick={() => onViewChange(tab.id)}
-            onKeyDown={(e) => onKeyDown(e, index)}
+            id={`genes-tab-${step.id}`}
+            aria-selected={active}
+            // Only the active view has a rendered panel; do not point at ids that do not exist.
+            aria-controls={active ? `genes-panel-${step.id}` : undefined}
+            tabIndex={active ? 0 : -1}
+            onClick={() => onViewChange(step.id)}
             className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-sm px-2.5 text-xs font-medium outline-none transition-colors sm:px-3 sm:text-sm",
+              "inline-flex h-8 items-center gap-1.5 rounded-sm px-3 font-medium outline-none transition-colors",
               "focus-visible:ring-2 focus-visible:ring-ring",
-              selected
+              active
                 ? "bg-background text-foreground shadow-sm"
                 : "text-muted-foreground hover:text-foreground",
+              dim && "text-muted-foreground/60",
             )}
           >
-            {tab.label}
-            {tab.id === "annotations" && annotationTotal > 0 ? (
-              <span className="tabular-nums text-xs text-muted-foreground">
-                {annotationTotal.toLocaleString()}
-              </span>
-            ) : null}
-            {tab.id === "compare" && pinCount > 0 ? (
-              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary/10 px-1.5 text-xs font-semibold tabular-nums text-primary">
+            {step.label}
+            {step.id === "compare" && pinCount > 0 ? (
+              <span className="rounded-full bg-primary/15 px-1.5 text-xs tabular-nums text-primary">
+                <span className="sr-only">, </span>
                 {pinCount}
+                <span className="sr-only"> pinned</span>
               </span>
             ) : null}
           </button>

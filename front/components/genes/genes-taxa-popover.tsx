@@ -1,8 +1,8 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
-import { ChevronDown, Minus, Plus } from "lucide-react"
-
+import { useMemo, useState } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { ChevronDown, Globe, Minus, Plus } from "lucide-react"
 
 import { FilterChip } from "@/components/annotations/active-filters/filter-chip"
 import { Button } from "@/components/ui/button"
@@ -13,6 +13,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { formatScopeSummary } from "@/lib/genes/gene-set"
+import { useDebouncedValue } from "@/lib/hooks/use-debounced-value"
 import { MAX_TAXIDS } from "@/lib/genes/prefix"
 import type { SelectedTaxon } from "@/lib/genes/taxa"
 import { sameTaxa } from "@/lib/genes/taxa"
@@ -20,6 +21,8 @@ import { createTaxonSearchModel } from "@/lib/search-models"
 import { cn } from "@/lib/utils"
 
 export type { SelectedTaxon }
+
+const NO_TAXA: SelectedTaxon[] = []
 
 export const TAXON_CHIP_COLORS = {
   bg: "bg-card/70",
@@ -53,99 +56,65 @@ export function GenesTaxaPopover({
 }: GenesTaxaPopoverProps) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
-  const [debounced, setDebounced] = useState("")
-  const [results, setResults] = useState<SelectedTaxon[]>([])
-  const [searching, setSearching] = useState(false)
   const [draftInclude, setDraftInclude] = useState<SelectedTaxon[]>([])
   const [draftExclude, setDraftExclude] = useState<SelectedTaxon[]>([])
-  const includeRef = useRef<SelectedTaxon[]>([])
-  const excludeRef = useRef<SelectedTaxon[]>([])
   const model = useMemo(() => createTaxonSearchModel(8), [])
+  const debounced = useDebouncedValue(query.trim(), 250)
 
-  useEffect(() => {
-    const id = setTimeout(() => setDebounced(query.trim()), 400)
-    return () => clearTimeout(id)
-  }, [query])
-
-  useEffect(() => {
-    if (!open || debounced.length < 2) {
-      setResults([])
-      return
-    }
-    let cancelled = false
-    setSearching(true)
-    model
-      .fetchResults(debounced, model.limit ?? 8)
-      .then((items) => {
-        if (cancelled) return
-        setResults(
-          (items ?? []).map((item) => ({
-            taxid: Number(model.getId(item)),
-            label: model.getTitle(item) || String(model.getId(item)),
-          })),
-        )
-      })
-      .catch(() => {
-        if (!cancelled) setResults([])
-      })
-      .finally(() => {
-        if (!cancelled) setSearching(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [open, debounced, model])
-
-  const setInclude = (next: SelectedTaxon[]) => {
-    includeRef.current = next
-    setDraftInclude(next)
-  }
-  const setExclude = (next: SelectedTaxon[]) => {
-    excludeRef.current = next
-    setDraftExclude(next)
-  }
+  const search = useQuery({
+    queryKey: ["genes-taxon-search", debounced],
+    enabled: open && debounced.length >= 2,
+    staleTime: 5 * 60 * 1000,
+    queryFn: async (): Promise<SelectedTaxon[]> => {
+      const items = await model.fetchResults(debounced, model.limit ?? 8)
+      return (items ?? []).map((item) => ({
+        taxid: Number(model.getId(item)),
+        label: model.getTitle(item) || String(model.getId(item)),
+      }))
+    },
+  })
+  const searchActive = open && debounced.length >= 2
+  const results = searchActive ? (search.data ?? NO_TAXA) : NO_TAXA
+  const searching = searchActive && search.isFetching
+  const failed = searchActive && search.isError
 
   const assign = (taxon: SelectedTaxon, side: "include" | "exclude") => {
     if (!Number.isFinite(taxon.taxid)) return
-    const inInclude = includeRef.current.some((item) => item.taxid === taxon.taxid)
-    const inExclude = excludeRef.current.some((item) => item.taxid === taxon.taxid)
-    if (side === "include" && inInclude) {
-      setInclude(includeRef.current.filter((item) => item.taxid !== taxon.taxid))
-      return
-    }
-    if (side === "exclude" && inExclude) {
-      setExclude(excludeRef.current.filter((item) => item.taxid !== taxon.taxid))
-      return
-    }
+    const inInclude = draftInclude.some((item) => item.taxid === taxon.taxid)
+    const inExclude = draftExclude.some((item) => item.taxid === taxon.taxid)
+    const without = (list: SelectedTaxon[]) =>
+      list.filter((item) => item.taxid !== taxon.taxid)
     if (side === "include") {
-      if (includeRef.current.length >= MAX_TAXIDS) return
-      setExclude(excludeRef.current.filter((item) => item.taxid !== taxon.taxid))
-      setInclude([...includeRef.current, taxon])
+      if (inInclude) return setDraftInclude(without(draftInclude))
+      if (draftInclude.length >= MAX_TAXIDS) return
+      setDraftExclude(without(draftExclude))
+      setDraftInclude([...draftInclude, taxon])
       return
     }
-    if (excludeRef.current.length >= MAX_TAXIDS) return
-    setInclude(includeRef.current.filter((item) => item.taxid !== taxon.taxid))
-    setExclude([...excludeRef.current, taxon])
+    if (inExclude) return setDraftExclude(without(draftExclude))
+    if (draftExclude.length >= MAX_TAXIDS) return
+    setDraftInclude(without(draftInclude))
+    setDraftExclude([...draftExclude, taxon])
   }
 
   const handleOpenChange = (next: boolean) => {
     if (next) {
-      includeRef.current = [...includeTaxa]
-      excludeRef.current = [...excludeTaxa]
-      setDraftInclude(includeRef.current)
-      setDraftExclude(excludeRef.current)
+      setDraftInclude([...includeTaxa])
+      setDraftExclude([...excludeTaxa])
       setQuery("")
-      setDebounced("")
-      setResults([])
       setOpen(true)
       return
     }
+    // Closing without Apply (Escape, outside click, Cancel) discards the draft.
     setOpen(false)
-    const include = includeRef.current
-    const exclude = excludeRef.current
-    if (!sameTaxa(include, includeTaxa) || !sameTaxa(exclude, excludeTaxa)) {
-      onApply(include, exclude)
-    }
+  }
+
+  const changed =
+    !sameTaxa(draftInclude, includeTaxa) || !sameTaxa(draftExclude, excludeTaxa)
+
+  const applyDraft = () => {
+    setOpen(false)
+    if (changed) onApply(draftInclude, draftExclude)
   }
 
   const scopeLabel = formatScopeSummary(includeTaxa, excludeTaxa)
@@ -153,33 +122,47 @@ export function GenesTaxaPopover({
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
-        <Button
+        <button
           type="button"
-          variant="outline"
           className={cn(
-            "h-9 max-w-[14rem] shrink-0 gap-1.5 rounded-md px-3",
+            "inline-flex h-8 max-w-[14rem] shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground outline-none transition-colors",
+            "hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50",
             className,
           )}
           disabled={disabled}
-          title={scopeLabel}
+          title={`Scope: ${scopeLabel}`}
+          aria-label={`Scope: ${scopeLabel}`}
         >
-          <span className="text-muted-foreground">Scope</span>
-          <span className="min-w-0 truncate font-medium">{scopeLabel}</span>
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-        </Button>
+          <Globe className="h-4 w-4 shrink-0" aria-hidden />
+          <span className="min-w-0 truncate text-foreground">{scopeLabel}</span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-96 space-y-3 p-3">
+      <PopoverContent
+        align="end"
+        className="w-[min(24rem,calc(100vw-2rem))] space-y-2 p-3"
+      >
         <Input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search a taxon"
-          className="h-9 rounded-md bg-background text-foreground border border-border placeholder:text-muted-foreground"
+          placeholder="Search a taxon (2+ letters)"
+          className="h-9"
         />
-        <div className="max-h-40 overflow-y-auto">
+        <div className="max-h-48 overflow-y-auto">
           {searching && (
             <p className="px-1 py-2 text-sm text-muted-foreground">Searching…</p>
           )}
-          {!searching && debounced.length >= 2 && results.length === 0 && (
+          {!searching && failed && (
+            <p className="px-1 py-2 text-sm text-destructive" role="alert">
+              Taxon search is unavailable. Check your connection and try again.
+            </p>
+          )}
+          {!searching && !failed && query.trim().length === 1 && (
+            <p className="px-1 py-2 text-sm text-muted-foreground">
+              Type at least 2 letters.
+            </p>
+          )}
+          {!searching && !failed && debounced.length >= 2 && results.length === 0 && (
             <p className="px-1 py-2 text-sm text-muted-foreground">No taxa found.</p>
           )}
           {results.map((taxon) => {
@@ -193,24 +176,36 @@ export function GenesTaxaPopover({
                 <span className="min-w-0 flex-1 truncate text-sm" title={taxon.label}>
                   {taxon.label}
                 </span>
-                <Button
+                <button
                   type="button"
-                  size="sm"
-                  variant={included ? "secondary" : "outline"}
-                  className="h-7 px-2 text-xs"
+                  aria-pressed={included}
+                  aria-label={`Include ${taxon.label}`}
                   onClick={() => assign(taxon, "include")}
+                  className={cn(
+                    "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition-colors",
+                    included
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "border-border text-muted-foreground hover:bg-muted hover:text-foreground",
+                  )}
                 >
-                  {included ? "Included" : "Include"}
-                </Button>
-                <Button
+                  <Plus className="h-3 w-3" aria-hidden />
+                  Include
+                </button>
+                <button
                   type="button"
-                  size="sm"
-                  variant={excluded ? "destructive" : "outline"}
-                  className="h-7 px-2 text-xs"
+                  aria-pressed={excluded}
+                  aria-label={`Exclude ${taxon.label}`}
                   onClick={() => assign(taxon, "exclude")}
+                  className={cn(
+                    "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition-colors",
+                    excluded
+                      ? "border-destructive bg-destructive/10 text-destructive"
+                      : "border-border text-muted-foreground hover:bg-muted hover:text-foreground",
+                  )}
                 >
-                  {excluded ? "Excluded" : "Exclude"}
-                </Button>
+                  <Minus className="h-3 w-3" aria-hidden />
+                  Exclude
+                </button>
               </div>
             )
           })}
@@ -220,7 +215,7 @@ export function GenesTaxaPopover({
           side="include"
           taxa={draftInclude}
           onRemove={(taxid) =>
-            setInclude(includeRef.current.filter((item) => item.taxid !== taxid))
+            setDraftInclude(draftInclude.filter((item) => item.taxid !== taxid))
           }
         />
         <DraftList
@@ -228,9 +223,44 @@ export function GenesTaxaPopover({
           side="exclude"
           taxa={draftExclude}
           onRemove={(taxid) =>
-            setExclude(excludeRef.current.filter((item) => item.taxid !== taxid))
+            setDraftExclude(draftExclude.filter((item) => item.taxid !== taxid))
           }
         />
+        <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-8 text-xs"
+            disabled={!draftInclude.length && !draftExclude.length}
+            onClick={() => {
+              setDraftInclude([])
+              setDraftExclude([])
+            }}
+          >
+            Clear scope
+          </Button>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8"
+              onClick={() => setOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="h-8"
+              disabled={!changed}
+              onClick={applyDraft}
+            >
+              Apply
+            </Button>
+          </div>
+        </div>
       </PopoverContent>
     </Popover>
   )
@@ -248,28 +278,25 @@ function DraftList({
   onRemove: (taxid: number) => void
 }) {
   const Icon = side === "include" ? IncludeTaxonIcon : ExcludeTaxonIcon
+  if (taxa.length === 0) return null
   return (
     <div className="space-y-1.5">
       <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
         <Icon />
         {title}
       </p>
-      {taxa.length === 0 ? (
-        <p className="text-sm text-muted-foreground">None</p>
-      ) : (
-        <div className="flex flex-wrap gap-1.5">
-          {taxa.map((taxon) => (
-            <FilterChip
-              key={taxon.taxid}
-              label={taxon.label}
-              value={String(taxon.taxid)}
-              icon={<Icon />}
-              colorScheme={TAXON_CHIP_COLORS}
-              onRemove={() => onRemove(taxon.taxid)}
-            />
-          ))}
-        </div>
-      )}
+      <div className="flex flex-wrap gap-1.5">
+        {taxa.map((taxon) => (
+          <FilterChip
+            key={taxon.taxid}
+            label={taxon.label}
+            value={String(taxon.taxid)}
+            icon={<Icon />}
+            colorScheme={TAXON_CHIP_COLORS}
+            onRemove={() => onRemove(taxon.taxid)}
+          />
+        ))}
+      </div>
     </div>
   )
 }

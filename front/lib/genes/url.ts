@@ -30,12 +30,20 @@ import {
   parseNameMatch,
   type GenesListFilters,
 } from "@/lib/genes/list-filters"
+import {
+  formatReleaseYears,
+  parseReleaseYears,
+  type ReleaseYears,
+} from "@/lib/genes/release"
 import { GENES_VIEW_RANKS } from "@/lib/genes/tree"
 import {
+  DEFAULT_CELL_MODE,
   DEFAULT_COUNT_UNIT,
   DEFAULT_VIEW,
+  parseCellMode,
   parseCountUnit,
   parseView,
+  type CellMode,
   type CountUnit,
   type GenesView,
 } from "@/lib/genes/view"
@@ -53,8 +61,8 @@ export interface GenesUrlState {
   sources: number[] | null
   lo: number | null
   hi: number | null
-  ann: string | null
-  gene: number | null
+  /** Selected release years of the Annotations list; null when absent. */
+  ry: ReleaseYears | null
   /** Include-scope taxids (query scoping). */
   includeTaxids: number[]
   /** Exclude-scope taxids (query scoping). */
@@ -65,6 +73,8 @@ export interface GenesUrlState {
   view: GenesView | null
   /** Count unit; null when missing or invalid. */
   unit: CountUnit | null
+  /** What the Taxonomy cells show; null when missing or invalid. */
+  cells: CellMode | null
   keep: KeepPolicy | null
   group: GroupMode | null
   /**
@@ -119,15 +129,11 @@ export function parseGenesSearchParams(
       .filter((n) => Number.isFinite(n))
   }
 
+  const ry = parseReleaseYears(searchParams.get("ry"))
   const loRaw = searchParams.get("lo")
   const hiRaw = searchParams.get("hi")
   const lo = loRaw != null && /^\d+$/.test(loRaw) ? Number(loRaw) : null
   const hi = hiRaw != null && /^\d+$/.test(hiRaw) ? Number(hiRaw) : null
-
-  const ann = searchParams.get("ann")?.trim() || null
-  const geneRaw = searchParams.get("gene")
-  const gene =
-    geneRaw != null && /^\d+$/.test(geneRaw) ? Number(geneRaw) : null
 
   const parseTaxids = (raw: string | null): number[] => {
     if (!raw) return []
@@ -147,6 +153,7 @@ export function parseGenesSearchParams(
 
   const view = parseView(searchParams.get("view"))
   const unit = parseCountUnit(searchParams.get("unit"))
+  const cells = parseCellMode(searchParams.get("cells"))
   const keep = parseKeepPolicy(searchParams.get("keep"))
   const group = parseGroupMode(searchParams.get("group"))
   const sort = parseAnnotationsSort(searchParams.get("sort"))
@@ -163,13 +170,13 @@ export function parseGenesSearchParams(
     sources,
     lo,
     hi,
-    ann,
-    gene,
+    ry,
     includeTaxids,
     excludeTaxids,
     viewRank,
     view,
     unit,
+    cells,
     keep,
     group,
     sort,
@@ -196,18 +203,18 @@ export function buildGenesQueryString(state: {
   sources: Set<number>
   coverage: CoverageRange | null
   termCount: number
-  ann: string | null
-  gene: number | null
   includeTaxids?: number[]
   excludeTaxids?: number[]
   viewRank?: string | null
   view?: GenesView | null
   unit?: CountUnit | null
+  cells?: CellMode | null
   keep?: KeepPolicy | null
   group?: GroupMode | null
   sort?: AnnotationsSort | null
   sortDir?: AnnotationsSortDir | null
   search?: string | null
+  release?: ReleaseYears | null
 }): string {
   const usp = new URLSearchParams()
   if (state.names.length) usp.set("names", state.names.join(","))
@@ -257,6 +264,10 @@ export function buildGenesQueryString(state: {
     usp.set("view", state.view)
   }
 
+  if (state.cells && state.cells !== DEFAULT_CELL_MODE) {
+    usp.set("cells", state.cells)
+  }
+
   if (state.unit && state.unit !== DEFAULT_COUNT_UNIT) {
     usp.set("unit", state.unit)
   }
@@ -282,8 +293,6 @@ export function buildGenesQueryString(state: {
   if (state.search?.trim()) {
     usp.set("q", state.search.trim())
   }
-
-  if (state.ann) usp.set("ann", state.ann)
-  if (state.gene != null) usp.set("gene", String(state.gene))
+  if (state.release) usp.set("ry", formatReleaseYears(state.release))
   return usp.toString()
 }

@@ -25,12 +25,10 @@ interface GenesFilterChipsProps {
   onRemoveCell?: (index: number) => void
   /** Dropdown opens upward when "top" (footer cards). */
   menuSide?: "top" | "bottom"
-  /** Chips to leave out (the host already shows them, e.g. the selected taxon). */
-  omit?: ChipKey[]
   className?: string
 }
 
-export type ChipKey = "taxids" | "names" | "cells"
+type ChipKey = "taxids" | "names" | "cells"
 
 export function GenesFilterChips({
   listFilters,
@@ -42,7 +40,6 @@ export function GenesFilterChips({
   onRemoveName,
   onRemoveCell,
   menuSide = "bottom",
-  omit,
   className,
 }: GenesFilterChipsProps) {
   const [open, setOpen] = useState<ChipKey | null>(null)
@@ -76,7 +73,7 @@ export function GenesFilterChips({
     onClear: () => void
   }[] = []
 
-  if (listFilters.includeTaxids.length && !omit?.includes("taxids")) {
+  if (listFilters.includeTaxids.length) {
     const labels = listFilters.includeTaxids.map(taxonLabel)
     const text =
       labels.length <= 3
@@ -89,7 +86,7 @@ export function GenesFilterChips({
     })
   }
 
-  if (listFilters.includeNames.length && !omit?.includes("names")) {
+  if (listFilters.includeNames.length) {
     const names = listFilters.includeNames
     const text =
       names.length <= 3
@@ -102,15 +99,13 @@ export function GenesFilterChips({
     })
   }
 
-  if (listFilters.includeCells.length && !omit?.includes("cells")) {
+  if (listFilters.includeCells.length) {
     chips.push({
       key: "cells",
       label: `Only cells: ${listFilters.includeCells.length}`,
       onClear: onClearCells,
     })
   }
-
-  if (!chips.length) return null
 
   return (
     <div
@@ -135,7 +130,8 @@ export function GenesFilterChips({
             {expanded ? (
               <div
                 id={`genes-filter-chip-${chip.key}`}
-                role="listbox"
+                role="group"
+                aria-label={chip.label}
                 className={cn(
                   "absolute left-0 z-30 max-h-48 min-w-[12rem] overflow-auto rounded-md border border-border bg-popover p-1 shadow-md",
                   menuSide === "top"

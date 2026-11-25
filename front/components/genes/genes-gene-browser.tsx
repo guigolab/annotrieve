@@ -44,6 +44,14 @@ interface GenesGeneBrowserProps {
   model: GffModel
   /** Gene-level category (pseudogene forces purple on all isoforms). */
   geneCategory?: GeneCategory
+  /** Transcripts shown before "Show all" (default 8). */
+  initialVisible?: number
+  /** No ruler and no legend: just the tracks (hover previews). */
+  compact?: boolean
+  /** No hover tooltips or highlight (when inside another hover card). */
+  noHover?: boolean
+  /** Controlled "show all"; when set, the browser draws no toggle of its own. */
+  showAll?: boolean
   className?: string
 }
 
@@ -188,11 +196,16 @@ function legendFor(
 export function GenesGeneBrowser({
   model,
   geneCategory,
+  initialVisible = DEFAULT_VISIBLE,
+  compact = false,
+  noHover = false,
+  showAll: showAllProp,
   className,
 }: GenesGeneBrowserProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(480)
-  const [showAll, setShowAll] = useState(false)
+  const [showAllInner, setShowAll] = useState(false)
+  const showAll = showAllProp ?? showAllInner
   const [hover, setHover] = useState<HoverInfo | null>(null)
 
   useEffect(() => {
@@ -208,8 +221,8 @@ export function GenesGeneBrowser({
   }, [])
 
   const transcripts = model.transcripts
-  const visible = showAll ? transcripts : transcripts.slice(0, DEFAULT_VISIBLE)
-  const hidden = Math.max(0, transcripts.length - DEFAULT_VISIBLE)
+  const visible = showAll ? transcripts : transcripts.slice(0, initialVisible)
+  const hidden = Math.max(0, transcripts.length - initialVisible)
 
   const span = Math.max(1, model.windowEnd - model.windowStart)
   const plotW = Math.max(120, width - PAD_X * 2)
@@ -218,7 +231,7 @@ export function GenesGeneBrowser({
     [model.windowStart, model.windowEnd],
   )
 
-  const tracksTop = RULER_TOP + RULER_H + LEGEND_H
+  const tracksTop = compact ? 4 : RULER_TOP + RULER_H + LEGEND_H
   const height = tracksTop + visible.length * TRACK_H + 8
   const legend = useMemo(
     () => legendFor(visible, geneCategory),
@@ -261,6 +274,7 @@ export function GenesGeneBrowser({
     e: MouseEvent | FocusEvent,
     info: Omit<HoverInfo, "x" | "y">,
   ) => {
+    if (noHover) return
     const root = containerRef.current
     if (!root) return
     const rect = root.getBoundingClientRect()
@@ -346,6 +360,8 @@ export function GenesGeneBrowser({
           </pattern>
         </defs>
 
+        {!compact && (
+          <>
         <line
           x1={PAD_X}
           x2={PAD_X + plotW}
@@ -444,6 +460,9 @@ export function GenesGeneBrowser({
             </g>
           )
         })}
+
+          </>
+        )}
 
         {rows.map(({ transcript, top }) => {
           const mid = top + DRAW_H / 2
@@ -778,7 +797,7 @@ export function GenesGeneBrowser({
         </div>
       )}
 
-      {hidden > 0 && (
+      {hidden > 0 && showAllProp === undefined && (
         <div className="mt-1">
           <Button
             type="button"

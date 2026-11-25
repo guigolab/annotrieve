@@ -1,3 +1,9 @@
+import {
+  applyRelease,
+  buildReleaseBins,
+  type ReleaseBin,
+  type ReleaseYears,
+} from "@/lib/genes/release"
 import type { FlatTreeNode } from "@/lib/api/taxons"
 import type { GenesHitsAdapter } from "@/lib/genes/adapter"
 import {
@@ -33,10 +39,12 @@ export interface AnnotationsPipelineResult {
   rows: PipelineRow[]
   /** Annotation rows only (post-search, pre-group expansion). */
   annotations: ScoredAnnotation[]
+  /** Annotations per release year before the release filter (the facet's own chart). */
+  releaseBins: ReleaseBin[]
 }
 
 /**
- * Pipeline: filterIndexed (scope→list→sources→coverage) → keep → search → group → sort.
+ * Pipeline: filterIndexed (scope→list→sources→coverage) → release → keep → search → group → sort.
  */
 export function runAnnotationsPipeline(opts: {
   adapter: GenesHitsAdapter
@@ -47,6 +55,7 @@ export function runAnnotationsPipeline(opts: {
   sort?: AnnotationsSort | null
   sortDir?: AnnotationsSortDir
   search?: string
+  release?: ReleaseYears | null
 }): AnnotationsPipelineResult {
   const keep = opts.keep ?? DEFAULT_KEEP
   const group = opts.group ?? DEFAULT_GROUP
@@ -65,7 +74,8 @@ export function runAnnotationsPipeline(opts: {
   }
 
   const scored = scoreAnnotations(page.results, kById, opts.taxonIndex)
-  const kept = applyKeep(scored, keep)
+  const releaseBins = buildReleaseBins(scored)
+  const kept = applyKeep(applyRelease(scored, opts.release ?? null), keep)
   const searched = applySearch(kept, search, opts.taxonIndex)
   const species = new Set(searched.map((s) => s.speciesId))
   const rows = buildGroupedRows(searched, group, sort, opts.taxonIndex, sortDir)
@@ -77,5 +87,6 @@ export function runAnnotationsPipeline(opts: {
     visibleSpecies: species.size,
     rows,
     annotations: searched,
+    releaseBins,
   }
 }

@@ -1,18 +1,18 @@
 "use client"
 
-import { useCallback, useState } from "react"
+import { useCallback, useMemo, useState } from "react"
 
+import { GenesCaveatLine } from "@/components/genes/genes-caveat"
 import { GenesCopyLink } from "@/components/genes/genes-copy-link"
 import { GenesCompareView } from "@/components/genes/genes-compare-view"
+import { GenesDownloadMenu } from "@/components/genes/genes-download-menu"
 import { GenesEmptyState } from "@/components/genes/genes-empty-state"
 import { GenesErrorAlert } from "@/components/genes/genes-error-alert"
 import { GenesAnnotationsView } from "@/components/genes/genes-annotations-view"
 import { GenesTaxonomyView } from "@/components/genes/genes-taxonomy-view"
-import { GenesExportMenu } from "@/components/genes/genes-export-menu"
 import { GenesPrefixSheet } from "@/components/genes/genes-prefix-sheet"
 import { GenesQueryBarConnected } from "@/components/genes/genes-query-bar"
-import { formatGenesStat } from "@/components/genes/genes-stat"
-import { GenesViewBar } from "@/components/genes/genes-view-bar"
+import { GenesStepNav } from "@/components/genes/genes-step-nav"
 import { GenesZeroHitsBanner } from "@/components/genes/genes-zero-hits-banner"
 import { useCompareStore } from "@/lib/genes/compare-store"
 import { useGeneSetActions } from "@/lib/hooks/use-gene-set-input"
@@ -20,14 +20,14 @@ import { useGenesExplorer } from "@/lib/hooks/use-genes-explorer"
 import { cn } from "@/lib/utils"
 
 const IDLE_SUMMARY =
-  "Explore and download annotations that contain a gene set across the taxonomy."
+  "Find where gene names appear across the annotations, then list them and compare gene models."
 
 /**
  * Client entry of the Genes page. It reads the URL (`useSearchParams`), so the route's
  * `page.tsx` renders it inside a Suspense boundary.
  *
- * The draft text of the query field is deliberately NOT read here: it lives in
- * `GenesQueryBarConnected`, so typing re-renders the query bar only, not the whole page.
+ * Three levels, one funnel: Overview (clades × genes) → Annotations (the GFFs behind a tile)
+ * → Selection (the gene models ticked there). The header is the same on every level.
  */
 export function GenesPageContent() {
   const explorer = useGenesExplorer()
@@ -35,7 +35,7 @@ export function GenesPageContent() {
   const pinCount = useCompareStore((s) => s.pins.length)
   const [editorOpenSignal, setEditorOpenSignal] = useState(0)
 
-  const { setCoverage, termCount, setView } = explorer
+  const { setCoverage, termCount, setView, patchListFilters, setKeep } = explorer
   const { commitNames, openPrefix } = geneSet
 
   // `openPrefix` takes an optional seed; never let a click event leak into it.
@@ -61,13 +61,41 @@ export function GenesPageContent() {
     setView("annotations")
   }, [setView])
 
+  /** A tile or violin: the annotations of that clade that have that name. */
+  const onOpenCell = useCallback(
+    (nodeId: string, gene: string) => {
+      patchListFilters({
+        includeCells: [{ taxid: nodeId, gene }],
+        includeTaxids: [],
+        includeNames: [],
+      })
+      setView("annotations")
+    },
+    [patchListFilters, setView],
+  )
+
+  /** The ↗ at a row's end: every annotation of the clade. */
+  const onOpenClade = useCallback(
+    (nodeId: string) => {
+      patchListFilters({ includeTaxids: [nodeId], includeCells: [], includeNames: [] })
+      setView("annotations")
+    },
+    [patchListFilters, setView],
+  )
+
+  const onKeepBest = useCallback(() => {
+    setKeep("best")
+    setView("annotations")
+  }, [setKeep, setView])
+
   const updating = explorer.isFetching && explorer.showResults
-  const summaryLabel = explorer.showResults
-    ? formatGenesStat(
-        explorer.overviewAnnotationTotal,
-        explorer.overviewSpeciesTotal,
-      )
-    : IDLE_SUMMARY
+
+  // The list's count after its filters, for the Annotations step, from any level.
+  const { annotationsPipeline, getAnnotationsPipeline } = explorer
+  const listPipeline = useMemo(
+    () => annotationsPipeline ?? (explorer.showResults ? getAnnotationsPipeline() : null),
+    [annotationsPipeline, getAnnotationsPipeline, explorer.showResults],
+  )
 
   return (
     <div className="relative flex h-[calc(100dvh-4rem)] flex-col">
@@ -88,7 +116,7 @@ export function GenesPageContent() {
         <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-2 px-3 py-2 sm:px-4 lg:px-6">
           <h1 className="sr-only">Genes</h1>
           {!explorer.showResults ? (
-            <p className="text-sm text-muted-foreground">{summaryLabel}</p>
+            <p className="text-sm text-muted-foreground">{IDLE_SUMMARY}</p>
           ) : null}
 
           <GenesQueryBarConnected
@@ -113,6 +141,8 @@ export function GenesPageContent() {
             editorOpenSignal={editorOpenSignal}
           />
 
+          {explorer.showResults ? <GenesCaveatLine /> : null}
+
           {explorer.showResults && explorer.matchedNothingNames.length > 0 ? (
             <GenesZeroHitsBanner
               names={explorer.matchedNothingNames}
@@ -122,21 +152,31 @@ export function GenesPageContent() {
           ) : null}
 
           {explorer.showResults ? (
-            <GenesViewBar
+            <GenesStepNav
               view={explorer.view}
               onViewChange={setView}
-              pinCount={pinCount}
-              scopeLabel={summaryLabel}
-              annotationsSummary={
-                explorer.annotationsPipeline
-                  ? {
-                      visible: explorer.annotationsPipeline.visibleTotal,
-                      species: explorer.annotationsPipeline.visibleSpecies,
-                      overview: explorer.overviewAnnotationTotal,
-                    }
-                  : null
+              counts={{
+                annotations: listPipeline
+                  ? { shown: listPipeline.visibleTotal, total: explorer.overviewAnnotationTotal }
+                  : { shown: explorer.overviewAnnotationTotal, total: explorer.overviewAnnotationTotal },
+                selection: pinCount,
+              }}
+              trailing={
+                <>
+                  <GenesCopyLink />
+                  <GenesDownloadMenu
+                    view={explorer.view}
+                    onViewChange={setView}
+                    adapter={explorer.adapter}
+                    getPipeline={explorer.getAnnotationsPipeline}
+                    activeTerms={explorer.adapterTerms}
+                    includeTaxids={explorer.includeTaxids}
+                    excludeTaxids={explorer.excludeTaxids}
+                    scopeTotal={explorer.overviewAnnotationTotal}
+                    onKeepBestPerSpecies={onKeepBest}
+                  />
+                </>
               }
-              trailing={<GenesCopyLink />}
             />
           ) : null}
         </div>
@@ -177,6 +217,7 @@ export function GenesPageContent() {
                   filter={explorer.filter}
                   tree={explorer.tree}
                   expanded={explorer.expanded}
+                  setExpanded={explorer.setExpanded}
                   loading={explorer.isLoading}
                   onToggleExpand={explorer.toggleExpanded}
                   mode={explorer.cells}
@@ -185,23 +226,15 @@ export function GenesPageContent() {
                   onUnitChange={explorer.setUnit}
                   includeTaxids={explorer.includeTaxids}
                   excludeTaxids={explorer.excludeTaxids}
+                  taxonIndex={explorer.taxonIndex}
                   viewRank={explorer.effectiveViewRank}
                   rankOptions={explorer.rankOptions}
                   hideAutoRank={explorer.hideAutoRank}
                   rankSelectDisabled={explorer.rankSelectDisabled}
                   rankSelectDisabledReason={explorer.rankSelectDisabledReason}
                   onViewRankChange={explorer.setViewRank}
-                  exportMenu={
-                    <GenesExportMenu
-                      scope="clades"
-                      adapter={explorer.adapter}
-                      getPipeline={explorer.getAnnotationsPipeline}
-                      activeTerms={explorer.adapterTerms}
-                      includeTaxids={explorer.includeTaxids}
-                      excludeTaxids={explorer.excludeTaxids}
-                      scopeTotal={explorer.overviewAnnotationTotal}
-                    />
-                  }
+                  onOpenCell={onOpenCell}
+                  onOpenClade={onOpenClade}
                 />
               ) : null}
 
@@ -214,19 +247,9 @@ export function GenesPageContent() {
                   pipeline={explorer.annotationsPipeline}
                   activeTerms={explorer.adapterTerms}
                   activeNames={explorer.active}
-                  toolbarTrailing={
-                    <GenesExportMenu
-                      scope="annotations"
-                      adapter={explorer.adapter}
-                      getPipeline={explorer.getAnnotationsPipeline}
-                      activeTerms={explorer.adapterTerms}
-                      includeTaxids={explorer.includeTaxids}
-                      excludeTaxids={explorer.excludeTaxids}
-                      scopeTotal={explorer.overviewAnnotationTotal}
-                    />
-                  }
                   termCount={explorer.termCount}
                   loading={explorer.isLoading}
+                  includeTaxids={explorer.includeTaxids}
                   controls={{
                     listFilters: explorer.listFilters,
                     onPatchListFilters: explorer.patchListFilters,
@@ -249,6 +272,7 @@ export function GenesPageContent() {
                     sortDir: explorer.sortDir,
                     onSortChange: explorer.setSort,
                   }}
+                  onOpenSelection={() => setView("compare")}
                 />
               ) : null}
 

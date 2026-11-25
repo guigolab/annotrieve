@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, type PointerEvent, type RefObject } from "react"
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type PointerEvent, type RefObject } from "react"
 import type { HeatmapNameColumn } from "@/components/genes/genes-heatmap-constants"
 
 import { cellBackground, cellTextIsDark, cellTooltip, type NodeNameCounts } from "@/lib/genes/heatmap"
@@ -68,6 +68,8 @@ export interface HitCell {
   gene: string
   taxonLabel: string
   k: number
+  /** Annotations (or species) that have the name only as an alias. */
+  alias: number
   /** Matches at least one gene in the set. */
   n: number
   /** Every annotation (or species) in the clade. */
@@ -106,6 +108,26 @@ export interface GenesHeatmapCanvasProps {
   shade: HeatmapShade
   unit: CountUnit
   tipRef: RefObject<HeatmapTooltipHandle | null>
+  /** A tile with a match (symbol or alias) was clicked or activated with Enter. */
+  onOpenCell?: (hit: HitCell) => void
+  /** Keyboard focus moved to a tile: scroll it into view and announce it. */
+  onFocusCell?: (hit: HitCell | null) => void
+}
+
+/** Plain-language tile summary, shared by the tooltip and the screen-reader announcement. */
+export function describeHit(hit: HitCell, unit: CountUnit): { primary: string; secondary: string } {
+  const unitLabel = unit === "species" ? "species" : "annotations"
+  const parts: string[] = []
+  if (hit.k > 0) {
+    parts.push(
+      `${hit.k.toLocaleString()} of ${hit.total.toLocaleString()} ${unitLabel} in the clade (${formatShare(hit.k, hit.total)}) have it as a gene symbol`,
+    )
+  } else {
+    parts.push(`Not found as a gene symbol in ${hit.total.toLocaleString()} ${unitLabel}`)
+  }
+  if (hit.alias > 0) parts.push(`+${hit.alias.toLocaleString()} only through an alias`)
+  if (hit.k > 0 || hit.alias > 0) parts.push("Click to list them")
+  return { primary: `${hit.taxonLabel} · ${hit.gene}`, secondary: parts.join(" · ") }
 }
 
 export const GenesHeatmapCanvas = memo(function GenesHeatmapCanvas({
@@ -121,57 +143,54 @@ export const GenesHeatmapCanvas = memo(function GenesHeatmapCanvas({
   shade,
   unit,
   tipRef,
+  onOpenCell,
+  onFocusCell,
 }: GenesHeatmapCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const hoverRef = useRef<{ row: number; col: number } | null>(null)
+  const focusRef = useRef<{ row: number; col: number } | null>(null)
   const themeRef = useRef<CanvasTheme>(readCanvasTheme(null))
 
   const { rowH, tileH, gap, cellW, stride, radius, showCounts } = layout
   const visibleCount = Math.max(0, colEnd - colStart)
   const canvasCssW = Math.max(1, visibleCount * stride)
   const canvasCssH = Math.max(1, rows.length * rowH)
-  const unitLabel = unit === "species" ? "species" : "annotations"
 
   const refreshTheme = useCallback(() => {
     themeRef.current = readCanvasTheme(canvasRef.current)
   }, [])
 
-  const hitAt = useCallback(
-    (localX: number, localY: number): HitCell | null => {
-      if (localX < 0 || localY < 0) return null
-      const col = colStart + Math.floor(localX / stride)
-      const row = Math.floor(localY / rowH)
-      if (col < colStart || col >= colEnd || row < 0 || row >= rows.length) {
-        return null
-      }
+  const cellAt = useCallback(
+    (row: number, col: number): HitCell | null => {
+      if (row < 0 || row >= rows.length || col < 0 || col >= activeColumnCount) return null
       const item = rows[row]
       const colDef = columns[col]
       if (!item || !colDef) return null
       const counts = rowCounts[row] ?? EMPTY_COUNTS
-      const activeIdx = col < activeColumnCount ? col : -1
-      if (activeIdx < 0) return null
       return {
         row,
         col,
         nodeId: item.node.id,
         gene: colDef.name,
         taxonLabel: item.node.label,
-        k: counts.byName[activeIdx] ?? 0,
+        k: counts.byName[col] ?? 0,
+        alias: counts.aliasByName?.[col] ?? 0,
         n: counts.n,
         total: Math.max(rowTotals[row] ?? 0, counts.n),
       }
     },
-    [
-      activeColumnCount,
-      colEnd,
-      colStart,
-      columns,
-      rowCounts,
-      rowTotals,
-      rowH,
-      rows,
-      stride,
-    ],
+    [activeColumnCount, columns, rowCounts, rowTotals, rows],
+  )
+
+  const hitAt = useCallback(
+    (localX: number, localY: number): HitCell | null => {
+      if (localX < 0 || localY < 0) return null
+      const col = colStart + Math.floor(localX / stride)
+      const row = Math.floor(localY / rowH)
+      if (col < colStart || col >= colEnd) return null
+      return cellAt(row, col)
+    },
+    [cellAt, colEnd, colStart, rowH, stride],
   )
 
   const paint = useCallback(() => {
@@ -191,6 +210,7 @@ export const GenesHeatmapCanvas = memo(function GenesHeatmapCanvas({
     ctx.clearRect(0, 0, w, h)
 
     const hover = hoverRef.current
+    const focus = focusRef.current
     const theme = themeRef.current
     ctx.textBaseline = "middle"
 
@@ -206,29 +226,49 @@ export const GenesHeatmapCanvas = memo(function GenesHeatmapCanvas({
         if (!col) continue
         const activeIdx = ci < activeColumnCount ? ci : -1
         const k = activeIdx >= 0 ? (counts.byName[activeIdx] ?? 0) : 0
+        const alias = activeIdx >= 0 ? (counts.aliasByName?.[activeIdx] ?? 0) : 0
         const hasValue = k > 0
         const tileX = (ci - colStart) * stride
 
         ctx.textAlign = "center"
         if (hasValue) {
+          // ■ found by symbol: filled, shade = share of the clade.
           ctx.fillStyle = cellBackground(k, base) ?? theme.muted
+          roundRect(ctx, tileX, tileY, cellW, tileH, radius)
+          ctx.fill()
+        } else if (alias > 0) {
+          // ▢ alias only: hollow, a 2 px outline.
+          ctx.strokeStyle = theme.primary
+          ctx.lineWidth = 2
+          roundRect(ctx, tileX + 1, tileY + 1, cellW - 2, tileH - 2, radius)
+          ctx.stroke()
         } else {
-          ctx.fillStyle = theme.muted
+          // · not found: a faint dot, no tile.
+          ctx.fillStyle = theme.mutedForeground
+          ctx.globalAlpha = 0.45
+          ctx.beginPath()
+          ctx.arc(tileX + cellW / 2, tileY + tileH / 2, 1.75, 0, Math.PI * 2)
+          ctx.fill()
+          ctx.globalAlpha = 1
         }
-        roundRect(ctx, tileX, tileY, cellW, tileH, radius)
-        ctx.fill()
         if (hasValue && showCounts) {
           ctx.font = "600 11px ui-sans-serif, system-ui, sans-serif"
           ctx.fillStyle = cellTextIsDark(k, base)
             ? theme.foreground
             : "rgba(255, 255, 255, 0.95)"
-          ctx.fillText(k.toLocaleString(), tileX + cellW / 2, tileY + tileH / 2)
+          ctx.fillText(
+            formatShare(k, base),
+            tileX + cellW / 2,
+            tileY + tileH / 2,
+          )
         }
 
-        if (hover && hover.row === ri && hover.col === ci && hasValue) {
-          ctx.strokeStyle = theme.primary
+        const isHover = hover && hover.row === ri && hover.col === ci && (hasValue || alias > 0)
+        const isFocus = focus && focus.row === ri && focus.col === ci
+        if (isHover || isFocus) {
+          ctx.strokeStyle = isFocus ? theme.foreground : theme.primary
           ctx.lineWidth = 2
-          roundRect(ctx, tileX, tileY, cellW, tileH, radius)
+          roundRect(ctx, tileX - 1, tileY - 1, cellW + 2, tileH + 2, radius + 1)
           ctx.stroke()
         }
       }
@@ -283,22 +323,10 @@ export const GenesHeatmapCanvas = memo(function GenesHeatmapCanvas({
 
   const showTipForHit = useCallback(
     (hit: HitCell, clientX: number, clientY: number) => {
-      const parts: string[] = [
-        `${hit.k.toLocaleString()} of ${hit.total.toLocaleString()} ${unitLabel} in the clade (${formatShare(hit.k, hit.total)})`,
-      ]
-      if (hit.n !== hit.k) {
-        parts.push(
-          `${hit.n.toLocaleString()} (${formatShare(hit.n, hit.total)}) match at least one gene`,
-        )
-      }
-      tipRef.current?.show({
-        x: clientX,
-        y: clientY,
-        primary: `${hit.taxonLabel} / ${hit.gene}`,
-        secondary: parts.join(" · "),
-      })
+      const tip = describeHit(hit, unit)
+      tipRef.current?.show({ x: clientX, y: clientY, ...tip })
     },
-    [tipRef, unitLabel],
+    [tipRef, unit],
   )
 
   const onPointerMove = useCallback(
@@ -316,9 +344,9 @@ export const GenesHeatmapCanvas = memo(function GenesHeatmapCanvas({
         hoverRef.current = nextHover
         paint()
       }
-      if (hit && hit.k > 0) {
+      if (hit) {
         showTipForHit(hit, e.clientX, e.clientY)
-        canvas.style.cursor = "pointer"
+        canvas.style.cursor = hit.k > 0 || hit.alias > 0 ? "pointer" : "default"
       } else {
         tipRef.current?.hide()
         canvas.style.cursor = "default"
@@ -326,6 +354,71 @@ export const GenesHeatmapCanvas = memo(function GenesHeatmapCanvas({
     },
     [hitAt, paint, showTipForHit, tipRef],
   )
+
+  const onClick = useCallback(
+    (e: PointerEvent<HTMLCanvasElement>) => {
+      const canvas = canvasRef.current
+      if (!canvas || !onOpenCell) return
+      const rect = canvas.getBoundingClientRect()
+      const hit = hitAt(e.clientX - rect.left, e.clientY - rect.top)
+      if (hit && (hit.k > 0 || hit.alias > 0)) onOpenCell(hit)
+    },
+    [hitAt, onOpenCell],
+  )
+
+  const moveFocus = useCallback(
+    (row: number, col: number) => {
+      const r = Math.max(0, Math.min(rows.length - 1, row))
+      const c = Math.max(0, Math.min(activeColumnCount - 1, col))
+      focusRef.current = { row: r, col: c }
+      paint()
+      onFocusCell?.(cellAt(r, c))
+    },
+    [activeColumnCount, cellAt, onFocusCell, paint, rows.length],
+  )
+
+  const onKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLCanvasElement>) => {
+      const at = focusRef.current ?? { row: 0, col: colStart }
+      const step: Record<string, [number, number]> = {
+        ArrowUp: [-1, 0],
+        ArrowDown: [1, 0],
+        ArrowLeft: [0, -1],
+        ArrowRight: [0, 1],
+      }
+      if (step[e.key]) {
+        e.preventDefault()
+        const [dr, dc] = step[e.key]!
+        moveFocus(at.row + dr, at.col + dc)
+        return
+      }
+      if (e.key === "Home") {
+        e.preventDefault()
+        moveFocus(at.row, 0)
+      } else if (e.key === "End") {
+        e.preventDefault()
+        moveFocus(at.row, activeColumnCount - 1)
+      } else if (e.key === "Enter" || e.key === " ") {
+        const hit = cellAt(at.row, at.col)
+        if (hit && (hit.k > 0 || hit.alias > 0)) {
+          e.preventDefault()
+          onOpenCell?.(hit)
+        }
+      }
+    },
+    [activeColumnCount, cellAt, colStart, moveFocus, onOpenCell],
+  )
+
+  const onFocus = useCallback(() => {
+    if (!focusRef.current) moveFocus(0, colStart)
+    else onFocusCell?.(cellAt(focusRef.current.row, focusRef.current.col))
+  }, [cellAt, colStart, moveFocus, onFocusCell])
+
+  const onBlur = useCallback(() => {
+    focusRef.current = null
+    paint()
+    onFocusCell?.(null)
+  }, [onFocusCell, paint])
 
   const onPointerLeave = useCallback(() => {
     hoverRef.current = null
@@ -368,11 +461,13 @@ export const GenesHeatmapCanvas = memo(function GenesHeatmapCanvas({
   return (
     <canvas
       ref={canvasRef}
-      role="img"
-      aria-label={ariaLabel}
+      role="application"
+      aria-roledescription="gene matrix"
+      aria-label={`${ariaLabel}. Use the arrow keys to move between tiles and Enter to list the annotations behind one.`}
+      tabIndex={0}
       width={canvasCssW}
       height={canvasCssH}
-      className="block"
+      className="block rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
       style={{
         width: canvasCssW,
         height: canvasCssH,
@@ -380,6 +475,10 @@ export const GenesHeatmapCanvas = memo(function GenesHeatmapCanvas({
       }}
       onPointerMove={onPointerMove}
       onPointerLeave={onPointerLeave}
+      onClick={onClick}
+      onKeyDown={onKeyDown}
+      onFocus={onFocus}
+      onBlur={onBlur}
     />
   )
 })

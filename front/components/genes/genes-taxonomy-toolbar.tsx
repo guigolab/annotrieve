@@ -1,41 +1,50 @@
 "use client"
 
-import type { ReactNode } from "react"
+import { SlidersHorizontal } from "lucide-react"
 
-import { GenesAxisMode } from "@/components/genes/genes-axis-mode"
+import { AXIS_MODE_HINT } from "@/components/genes/genes-axis-mode"
 import { GenesHeatmapLegend } from "@/components/genes/genes-heatmap-legend"
 import { GenesRankSelect, type GenesRankOption } from "@/components/genes/genes-rank-select"
 import { GenesSegmentedControl } from "@/components/genes/genes-segmented-control"
-import { GenesViewToolbar } from "@/components/genes/genes-view-toolbar"
-import type { HeatmapShade } from "@/lib/genes/heatmap-layout"
-import type { AxisMode, GridSort } from "@/lib/genes/lengths"
+import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Label } from "@/components/ui/label"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+import type { AxisMode } from "@/lib/genes/lengths"
 import type { CellMode, CountUnit } from "@/lib/genes/view"
 
-const MODE_OPTIONS: { id: CellMode; label: string }[] = [
+const LENS_OPTIONS: { id: CellMode; label: string }[] = [
   { id: "presence", label: "Presence" },
-  { id: "box", label: "Box plot" },
-  { id: "dist", label: "Distribution" },
+  { id: "length", label: "Length" },
 ]
 
 const UNIT_OPTIONS: { id: CountUnit; label: string }[] = [
-  { id: "annotations", label: "Annotations" },
   { id: "species", label: "Species" },
+  { id: "annotations", label: "Annotations" },
 ]
 
-const SHADE_OPTIONS: { id: HeatmapShade; label: string }[] = [
-  { id: "clade", label: "Clade total" },
-  { id: "matched", label: "Matched" },
+/** How the gene columns are ordered; the order holds in both lenses. */
+export type GeneOrder = "set" | "found" | "uneven"
+
+const ORDER_OPTIONS: { id: GeneOrder; label: string }[] = [
+  { id: "set", label: "Set order" },
+  { id: "found", label: "Most found" },
+  { id: "uneven", label: "Most uneven" },
 ]
 
-const SORT_OPTIONS: { id: GridSort; label: string }[] = [
-  { id: "spread", label: "Most uneven" },
-  { id: "name", label: "Name" },
-  { id: "prevalence", label: "Most common" },
+const AXIS_OPTIONS: { id: AxisMode; label: string }[] = [
+  { id: "span", label: "Same span" },
+  { id: "own", label: "Each gene" },
+  { id: "common", label: "Shared" },
 ]
 
 interface GenesTaxonomyToolbarProps {
-  mode: CellMode
-  onModeChange: (mode: CellMode) => void
+  lens: CellMode
+  onLensChange: (lens: CellMode) => void
   viewRank: string | null
   rankOptions: GenesRankOption[]
   hideAutoRank?: boolean
@@ -46,28 +55,23 @@ interface GenesTaxonomyToolbarProps {
   autoRank?: string | null
   /** Number of gene columns. */
   geneCount: number
-  /** Length modes cap the columns; how many genes were left out. */
-  hiddenGenes: number
   unit: CountUnit
   onUnitChange: (unit: CountUnit) => void
-  shade: HeatmapShade
-  onShadeChange: (shade: HeatmapShade) => void
+  order: GeneOrder
+  onOrderChange: (order: GeneOrder) => void
   axisMode: AxisMode
   onAxisModeChange: (mode: AxisMode) => void
-  sort: GridSort
-  onSortChange: (sort: GridSort) => void
-  /** Right-aligned: the Download menu (Presence only). */
-  trailing?: ReactNode
+  autoOpen: boolean
+  onAutoOpenChange: (on: boolean) => void
 }
 
 /**
- * The one toolbar of the Taxonomy view. "Group by" and "Show" are always there; the rest
- * belongs to the mode that is on: unit and shade for presence, scale for the length modes,
- * and the gene order for distributions.
+ * The Overview's one toolbar row: Lens, Group by, Count, Genes order and a Display popover. The
+ * legend sits on a quiet line under it and changes with the lens.
  */
 export function GenesTaxonomyToolbar({
-  mode,
-  onModeChange,
+  lens,
+  onLensChange,
   viewRank,
   rankOptions,
   hideAutoRank,
@@ -76,72 +80,77 @@ export function GenesTaxonomyToolbar({
   onViewRankChange,
   autoRank,
   geneCount,
-  hiddenGenes,
   unit,
   onUnitChange,
-  shade,
-  onShadeChange,
+  order,
+  onOrderChange,
   axisMode,
   onAxisModeChange,
-  sort,
-  onSortChange,
-  trailing,
+  autoOpen,
+  onAutoOpenChange,
 }: GenesTaxonomyToolbarProps) {
   const single = geneCount === 1
   return (
-    <GenesViewToolbar>
-      <div className="flex items-center gap-1.5">
-        <span className="text-sm text-muted-foreground">Group by</span>
-        <GenesRankSelect
-          viewRank={viewRank}
-          options={rankOptions}
-          hideAuto={hideAutoRank}
-          disabled={rankSelectDisabled}
-          disabledReason={rankSelectDisabledReason}
-          onViewRankChange={onViewRankChange}
-          triggerClassName="h-8 w-auto gap-1.5 border-transparent bg-transparent px-2 text-sm font-medium hover:bg-muted/60"
-        />
-        {!viewRank && !hideAutoRank && autoRank ? (
-          <span className="text-xs text-muted-foreground">Auto: {autoRank}</span>
+    <div className="space-y-1.5 py-2">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <GenesSegmentedControl label="Lens" size="sm" value={lens} options={LENS_OPTIONS} onChange={onLensChange} />
+
+        <div className="flex items-center gap-1.5">
+          <span className="text-sm text-muted-foreground">Group by</span>
+          <GenesRankSelect
+            viewRank={viewRank}
+            options={rankOptions}
+            hideAuto={hideAutoRank}
+            disabled={rankSelectDisabled}
+            disabledReason={rankSelectDisabledReason}
+            onViewRankChange={onViewRankChange}
+            triggerClassName="h-8 w-auto gap-1.5 border-transparent bg-transparent px-2 text-sm font-medium hover:bg-muted/60"
+          />
+          {!viewRank && !hideAutoRank && autoRank ? (
+            <span className="text-xs text-muted-foreground">Auto: {autoRank}</span>
+          ) : null}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <span className="text-sm text-muted-foreground">Count</span>
+          <GenesSegmentedControl label="Count unit" size="sm" value={unit} options={UNIT_OPTIONS} onChange={onUnitChange} />
+        </div>
+
+        {!single ? (
+          <div className="flex items-center gap-1.5">
+            <span className="text-sm text-muted-foreground">Genes</span>
+            <GenesSegmentedControl label="Order genes by" size="sm" value={order} options={ORDER_OPTIONS} onChange={onOrderChange} />
+          </div>
         ) : null}
-      </div>
 
-      <div className="flex items-center gap-1.5">
-        <span className="text-sm text-muted-foreground">Show</span>
-        <GenesSegmentedControl label="Cells show" size="sm" value={mode} options={MODE_OPTIONS} onChange={onModeChange} />
-      </div>
-
-      {mode === "presence" ? (
-        <>
-          <GenesSegmentedControl label="Count unit" value={unit} size="sm" onChange={onUnitChange} options={UNIT_OPTIONS} />
-          {!single ? (
-            <div className="flex items-center gap-1.5">
-              <span className="text-sm text-muted-foreground">Shade by</span>
-              <GenesSegmentedControl label="Shade tiles by" value={shade} size="sm" onChange={onShadeChange} options={SHADE_OPTIONS} />
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button type="button" variant="ghost" size="sm" className="h-8 gap-1.5 px-2 text-sm font-normal text-muted-foreground">
+              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
+              Display
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-80 space-y-4 p-3">
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium">Length scale</p>
+              <GenesSegmentedControl label="Length scale" size="sm" stretch value={axisMode} options={AXIS_OPTIONS} onChange={onAxisModeChange} />
+              <p className="text-xs leading-snug text-muted-foreground">{AXIS_MODE_HINT[axisMode]}</p>
             </div>
-          ) : null}
-        </>
-      ) : (
-        <>
-          {mode === "dist" && !single ? (
-            <div className="flex items-center gap-1.5">
-              <span className="text-sm text-muted-foreground">Sort genes</span>
-              <GenesSegmentedControl label="Sort genes" size="sm" value={sort} options={SORT_OPTIONS} onChange={onSortChange} />
+            <div className="flex items-start gap-2">
+              <Checkbox
+                id="genes-auto-open"
+                checked={autoOpen}
+                onCheckedChange={(v) => onAutoOpenChange(v === true)}
+                className="mt-0.5"
+              />
+              <Label htmlFor="genes-auto-open" className="cursor-pointer text-xs font-normal leading-snug">
+                Open the largest clades on their own when a grouping gives fewer than 8 rows
+              </Label>
             </div>
-          ) : null}
-          {!single ? <GenesAxisMode value={axisMode} onChange={onAxisModeChange} /> : null}
-          {hiddenGenes > 0 ? (
-            <p className="text-xs text-muted-foreground">
-              First {geneCount} of {geneCount + hiddenGenes} genes.
-            </p>
-          ) : null}
-        </>
-      )}
-
-      <div className="ml-auto flex items-center gap-2">
-        {mode === "presence" ? <GenesHeatmapLegend singleGene={single} shade={shade} className="hidden sm:flex" /> : null}
-        {trailing}
+          </PopoverContent>
+        </Popover>
       </div>
-    </GenesViewToolbar>
+      <GenesHeatmapLegend lens={lens} unit={unit} singleGene={single} />
+    </div>
   )
 }

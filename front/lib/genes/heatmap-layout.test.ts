@@ -6,6 +6,7 @@ import {
   formatShare,
   heatmapDensity,
   heatmapLayout,
+  IN_CLADE_W,
   reconcileTotals,
   shadeBase,
   trackLength,
@@ -17,58 +18,42 @@ describe("heatmapDensity", () => {
     assert.equal(heatmapDensity(2), "comfortable")
     assert.equal(heatmapDensity(6), "comfortable")
     assert.equal(heatmapDensity(7), "compact")
-    assert.equal(heatmapDensity(24), "compact")
-    assert.equal(heatmapDensity(25), "dense")
+    assert.equal(heatmapDensity(12), "compact")
+    assert.equal(heatmapDensity(13), "dense")
     assert.equal(heatmapDensity(50), "dense")
   })
 })
 
 describe("heatmapLayout", () => {
-  it("keeps tiles at their tier size and gives the rest to the clade bar", () => {
-    const wide = heatmapLayout({ geneCount: 4, viewW: 1400 })
-    assert.equal(wide.cellW, 64)
-    assert.equal(wide.heatW, 4 * wide.stride)
-    assert.ok(wide.barW > 500 || wide.barW === 560)
-    const wider = heatmapLayout({ geneCount: 4, viewW: 1800 })
-    assert.equal(wider.cellW, 64)
+  it("shares the width left over among the tiles, within the tier", () => {
+    const few = heatmapLayout({ geneCount: 3, viewW: 1352 })
+    // 1352 - 260 clade - 12 gap - 120 in-clade = 960 → 316 each, capped at 200.
+    assert.equal(few.cellW, 200)
+    assert.equal(few.barW, IN_CLADE_W)
+    const twelve = heatmapLayout({ geneCount: 12, viewW: 1352 })
+    assert.equal(twelve.cellW, 77)
+    assert.ok(twelve.taxonW + twelve.heatW + twelve.barGap + twelve.barW <= 1352)
   })
 
-  it("lets the clade bar shrink as genes are added", () => {
-    const few = heatmapLayout({ geneCount: 3, viewW: 1400 })
-    const many = heatmapLayout({ geneCount: 24, viewW: 1400 })
-    assert.ok(many.barW < few.barW)
-  })
-
-  it("shrinks tiles, not the clade bar, when the matrix would crowd it", () => {
-    const l = heatmapLayout({ geneCount: 50, viewW: 1400, maxCountChars: 4 })
-    assert.ok(l.cellW <= 18 && l.cellW >= 14)
-    assert.ok(l.taxonW + l.heatW + l.barGap + l.barW <= 1400 + 30)
+  it("scrolls sideways rather than shrinking past the floor", () => {
+    const l = heatmapLayout({ geneCount: 50, viewW: 1352, maxCountChars: 4 })
+    assert.equal(l.cellW, 40)
     assert.equal(l.showCounts, false)
     assert.ok(l.rotateHeaders)
     assert.ok(l.rowH < heatmapLayout({ geneCount: 4 }).rowH)
   })
 
-  it("never shrinks tiles below the tier floor", () => {
-    assert.equal(heatmapLayout({ geneCount: 50, viewW: 400 }).cellW, 14)
+  it("shows counts only from 56 px and when the widest one fits", () => {
+    assert.equal(heatmapLayout({ geneCount: 4, viewW: 2000, maxCountChars: 5 }).showCounts, true)
+    assert.equal(heatmapLayout({ geneCount: 20, viewW: 1352, maxCountChars: 3 }).showCounts, false)
   })
 
-  it("shows counts only when the widest one fits", () => {
-    assert.equal(
-      heatmapLayout({ geneCount: 4, viewW: 2000, maxCountChars: 5 }).showCounts,
-      true,
-    )
-    assert.equal(
-      heatmapLayout({ geneCount: 20, viewW: 1400, maxCountChars: 6 }).showCounts,
-      false,
-    )
-  })
-
-  it("draws no tile column for a single gene", () => {
+  it("draws no tile column for a single gene and gives the bar the width", () => {
     const l = heatmapLayout({ geneCount: 1, viewW: 1200 })
     assert.equal(l.density, "single")
     assert.equal(l.heatW, 0)
     assert.equal(l.barGap, 0)
-    assert.ok(l.barW >= 168)
+    assert.equal(l.barW, 1200 - l.taxonW)
   })
 })
 

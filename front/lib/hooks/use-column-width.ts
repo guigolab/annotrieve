@@ -2,10 +2,10 @@
 
 import { useEffect, useState, type RefObject } from "react"
 
-/** Narrowest and widest a gene column gets; one gene may take much more. */
-export const COLUMN_MIN_W = 150
-export const COLUMN_MAX_W = 300
-export const SINGLE_COLUMN_MAX_W = 640
+/** Narrowest and widest a violin column gets; one gene takes the whole width. */
+export const COLUMN_MIN_W = 96
+export const COLUMN_MAX_W = 240
+export const SINGLE_COLUMN_MAX_W = 1600
 
 /** Pure: the width of each gene column so the genes fill `available` px, within the limits. */
 export function columnWidth(available: number, geneCount: number): number {

@@ -43,10 +43,11 @@ describe("resolveViewFromUrl", () => {
 })
 
 describe("parseCellMode", () => {
-  it("accepts the three modes, case-insensitively", () => {
+  it("accepts the two lenses, case-insensitively, and opens old modes in Length", () => {
     assert.equal(parseCellMode("presence"), "presence")
-    assert.equal(parseCellMode(" Box "), "box")
-    assert.equal(parseCellMode("dist"), "dist")
+    assert.equal(parseCellMode(" Length "), "length")
+    assert.equal(parseCellMode(" Box "), "length")
+    assert.equal(parseCellMode("dist"), "length")
   })
 
   it("returns null for missing or unknown values", () => {

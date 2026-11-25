@@ -1,8 +1,9 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { useQueries } from "@tanstack/react-query"
-import { Loader2, X } from "lucide-react"
+import { AlertTriangle, ArrowLeft, ArrowRight, Copy, Loader2, X } from "lucide-react"
+import { toast } from "sonner"
 
 import {
   GenesCompareLegend,
@@ -16,22 +17,31 @@ import {
   categoryTint,
   geneCategoryOf,
   GENE_CATEGORY_STYLE,
-  type GeneCategory,
 } from "@/lib/genes/gene-category"
 import {
-  cdsLength,
   findTranscriptById,
   parseGff,
   pickLongestTranscript,
   transcriptSpan,
-  type GffInterval,
   type GffModel,
   type GffTranscript,
 } from "@/lib/genes/gff"
 import { formatBp, formatTick, niceTicks } from "@/lib/genes/format"
+import {
+  codingSummary,
+  featureCard,
+  layoutTranscript,
+  structureScale,
+  type StructureLayoutOptions,
+  type StructureScale,
+  type TrackFeature,
+} from "@/lib/genes/structure-layout"
 import { cn } from "@/lib/utils"
 
 export type { CompareFeatureMode }
+
+/** How the selected models are listed: one gene's models together, or annotation by annotation. */
+export type CompareGrouping = "gene" | "annotation"
 
 const TRACK_H = 32
 const EXON_H = 14
@@ -48,6 +58,10 @@ interface GenesCompareTracksProps {
   onResolvedTranscripts?: (map: Record<string, string | null>) => void
   zoom?: number
   featureMode?: CompareFeatureMode
+  grouping?: CompareGrouping
+  layout?: StructureLayoutOptions
+  /** Table instead of tracks: the same models, one row each. */
+  view?: "tracks" | "table"
   className?: string
 }
 
@@ -70,116 +84,170 @@ function gffSelectorFor(pin: TranscriptPin): (text: string) => GffModel | null {
   return select
 }
 
-function clipToExons(interval: GffInterval, exons: GffInterval[]): GffInterval[] {
-  if (!exons.length) return [interval]
-  const pieces: GffInterval[] = []
-  for (const exon of exons) {
-    const start = Math.max(interval.start, exon.start)
-    const end = Math.min(interval.end, exon.end)
-    if (end >= start) pieces.push({ ...interval, start, end })
-  }
-  return pieces
+interface HoverState {
+  x: number
+  y: number
+  title: string
+  lines: string[]
 }
 
 function StructureTrack({
   transcript,
-  axisMax,
+  scale,
   width,
   featureMode,
+  layout,
+  label,
+  onHover,
 }: {
   transcript: GffTranscript
-  axisMax: number
+  scale: StructureScale
   width: number
   featureMode: CompareFeatureMode
+  layout: StructureLayoutOptions
+  /** "Homo sapiens · EGFR", for the screen reader. */
+  label: string
+  onHover: (state: HoverState | null) => void
 }) {
+  const svgRef = useRef<SVGSVGElement>(null)
+  const [focusIdx, setFocusIdx] = useState<number | null>(null)
+  const [hoverKey, setHoverKey] = useState<string | null>(null)
   const cat = geneCategoryOf({
     feature_type: transcript.type,
     biotype: transcript.biotype,
     hasCds: transcript.cds.length > 0,
   })
-  const style = GENE_CATEGORY_STYLE[cat]
-  const token = style.token
+  const token = GENE_CATEGORY_STYLE[cat].token
   const lineColor = categoryTint(token, 65)
   const exonFill =
-    transcript.cds.length || transcript.utrs.length
-      ? categoryTint(token, 22)
-      : token
+    transcript.cds.length || transcript.utrs.length ? categoryTint(token, 22) : token
   const utrFill = categoryTint(token, 55)
-  const drawW = Math.max(40, width - PAD_X * 2)
-  const origin = transcript.start
-  const xOf = (relBp: number) =>
-    PAD_X + (relBp / Math.max(1, axisMax)) * drawW
-  const xOfAbs = (pos: number) => xOf(pos - origin)
-  const widthOf = (iv: GffInterval) =>
-    Math.max(1, Math.abs(xOfAbs(iv.end) - xOfAbs(iv.start)))
+  const geo = useMemo(() => layoutTranscript(transcript, scale, layout), [transcript, scale, layout])
   const mid = TRACK_H / 2
-  const left = xOfAbs(transcript.start)
-  const right = xOfAbs(transcript.end)
   const exonTop = mid - EXON_H / 2
-  const utrs = transcript.utrs.flatMap((u) => clipToExons(u, transcript.exons))
-  const cds = transcript.cds.flatMap((c) => clipToExons(c, transcript.exons))
   const showExons = featureMode === "all" || featureMode === "exons"
   const showUtrCds = featureMode === "all"
   const showCdsOnly = featureMode === "cds"
 
+  const show = useCallback(
+    (f: TrackFeature, clientX: number, clientY: number) => {
+      const card = featureCard(f, transcript, { numbered: true })
+      onHover({ x: clientX, y: clientY, ...card })
+    },
+    [onHover, transcript],
+  )
+
+  const showAt = useCallback(
+    (f: TrackFeature) => {
+      const rect = svgRef.current?.getBoundingClientRect()
+      if (!rect) return
+      show(f, rect.left + (f.x0 + f.x1) / 2, rect.top + TRACK_H)
+    },
+    [show],
+  )
+
+  const hoverProps = (f: TrackFeature, key: string) => ({
+    onPointerEnter: (e: React.PointerEvent) => {
+      setHoverKey(key)
+      show(f, e.clientX, e.clientY)
+    },
+    onPointerMove: (e: React.PointerEvent) => show(f, e.clientX, e.clientY),
+    onPointerLeave: () => {
+      setHoverKey(null)
+      onHover(null)
+    },
+  })
+
+  // One tab stop per track; ← → step through its exons and introns, the card follows.
+  const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
+    const list = geo.ordered
+    if (!list.length) return
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault()
+      const cur = focusIdx ?? (e.key === "ArrowRight" ? -1 : list.length)
+      const next = Math.max(0, Math.min(list.length - 1, cur + (e.key === "ArrowRight" ? 1 : -1)))
+      setFocusIdx(next)
+      showAt(list[next]!)
+    } else if (e.key === "Escape") {
+      setFocusIdx(null)
+      onHover(null)
+    }
+  }
+  const focused = focusIdx != null ? geo.ordered[focusIdx] : null
+  const hl = focused ?? null
+
+  const rect = (f: TrackFeature, key: string, y: number, h: number, fill: string, extra?: Record<string, unknown>) => (
+    <rect
+      key={key}
+      x={f.x0}
+      y={y}
+      width={Math.max(1, f.x1 - f.x0)}
+      height={h}
+      rx={1.5}
+      fill={fill}
+      className="cursor-crosshair"
+      {...hoverProps(f, key)}
+      {...extra}
+    />
+  )
+
   return (
     <svg
+      ref={svgRef}
       width={width}
       height={TRACK_H}
       viewBox={`0 0 ${width} ${TRACK_H}`}
-      className="block"
-      aria-hidden
+      className="block rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      role="img"
+      tabIndex={0}
+      aria-label={`${label}: ${geo.exons.length} exons. Use the left and right arrow keys to read each exon and intron.`}
+      onKeyDown={onKeyDown}
+      onBlur={() => {
+        setFocusIdx(null)
+        onHover(null)
+      }}
     >
-      <line
-        x1={left}
-        x2={right}
-        y1={mid}
-        y2={mid}
-        stroke={lineColor}
-        strokeWidth={1.5}
-      />
-      {showExons
-        ? transcript.exons.map((exon, i) => (
-            <rect
-              key={`ex-${i}`}
-              x={Math.min(xOfAbs(exon.start), xOfAbs(exon.end))}
-              y={exonTop}
-              width={widthOf(exon)}
-              height={EXON_H}
-              rx={2}
-              fill={exonFill}
-              stroke={token}
-              strokeWidth={1}
+      <line x1={geo.x0} x2={geo.x1} y1={mid} y2={mid} stroke={lineColor} strokeWidth={1.5} />
+      {/* Introns: a wide transparent hit area over the backbone. */}
+      {geo.introns.map((f, i) => (
+        <g key={`in-${i}`}>
+          {layout.compressIntrons ? (
+            <path
+              d={`M${(f.x0 + f.x1) / 2 - 2},${mid - 4}L${(f.x0 + f.x1) / 2 + 2},${mid + 4}`}
+              stroke={lineColor}
+              strokeWidth={1.5}
+              aria-hidden
             />
-          ))
-        : null}
-      {showUtrCds
-        ? utrs.map((utr, i) => (
-            <rect
-              key={`utr-${i}`}
-              x={Math.min(xOfAbs(utr.start), xOfAbs(utr.end))}
-              y={exonTop + 1}
-              width={widthOf(utr)}
-              height={EXON_H - 2}
-              rx={1}
-              fill={utrFill}
-              opacity={0.85}
-            />
-          ))
-        : null}
-      {showUtrCds || showCdsOnly
-        ? cds.map((block, i) => (
-            <rect
-              key={`cds-${i}`}
-              x={Math.min(xOfAbs(block.start), xOfAbs(block.end))}
-              y={exonTop + 1}
-              width={widthOf(block)}
-              height={EXON_H - 2}
-              rx={1}
-              fill={token}
-            />
-          ))
-        : null}
+          ) : null}
+          <rect
+            x={f.x0}
+            y={mid - 6}
+            width={Math.max(2, f.x1 - f.x0)}
+            height={12}
+            fill="transparent"
+            className="cursor-crosshair"
+            {...hoverProps(f, `in-${i}`)}
+          />
+        </g>
+      ))}
+      {showExons ? geo.exons.map((f, i) => rect(f, `ex-${i}`, exonTop, EXON_H, exonFill, { stroke: token, strokeWidth: 1 })) : null}
+      {showUtrCds ? geo.utrs.map((f, i) => rect(f, `utr-${i}`, exonTop + 1, EXON_H - 2, utrFill, { opacity: 0.85 })) : null}
+      {showUtrCds || showCdsOnly ? geo.cds.map((f, i) => rect(f, `cds-${i}`, exonTop + 1, EXON_H - 2, token)) : null}
+      {hl || hoverKey ? (
+        hl ? (
+          <rect
+            x={hl.x0 - 1.5}
+            y={exonTop - 2}
+            width={Math.max(3, hl.x1 - hl.x0 + 3)}
+            height={EXON_H + 4}
+            rx={2}
+            fill="none"
+            stroke="var(--foreground)"
+            strokeWidth={1.5}
+            pointerEvents="none"
+          />
+        ) : null
+      ) : null}
     </svg>
   )
 }
@@ -188,64 +256,70 @@ function ScaleRuler({
   axisMax,
   width,
   ticks,
+  exonic,
 }: {
   axisMax: number
   width: number
   ticks: number[]
+  exonic: boolean
 }) {
   const drawW = Math.max(40, width - PAD_X * 2)
-  const xOf = (relBp: number) =>
-    PAD_X + (relBp / Math.max(1, axisMax)) * drawW
+  const xOf = (relBp: number) => PAD_X + (relBp / Math.max(1, axisMax)) * drawW
 
   return (
-    <svg
-      width={width}
-      height={RULER_H}
-      viewBox={`0 0 ${width} ${RULER_H}`}
-      className="block text-muted-foreground"
-      aria-hidden
-    >
-      <line
-        x1={PAD_X}
-        x2={PAD_X + drawW}
-        y1={RULER_H - 8}
-        y2={RULER_H - 8}
-        stroke="currentColor"
-        strokeOpacity={0.35}
-        strokeWidth={1}
-      />
+    <svg width={width} height={RULER_H} viewBox={`0 0 ${width} ${RULER_H}`} className="block text-muted-foreground" aria-hidden>
+      <line x1={PAD_X} x2={PAD_X + drawW} y1={RULER_H - 8} y2={RULER_H - 8} stroke="currentColor" strokeOpacity={0.35} strokeWidth={1} />
       {ticks.map((t) => {
         const x = xOf(t)
         const isEdge = t === 0 || t === axisMax
         return (
           <g key={`tick-${t}`}>
-            <line
-              x1={x}
-              x2={x}
-              y1={RULER_H - 14}
-              y2={RULER_H - 8}
-              stroke="currentColor"
-              strokeOpacity={0.45}
-              strokeWidth={1}
-            />
+            <line x1={x} x2={x} y1={RULER_H - 14} y2={RULER_H - 8} stroke="currentColor" strokeOpacity={0.45} strokeWidth={1} />
             <text
               x={x}
               y={12}
-              textAnchor={
-                t === 0 ? "start" : t === axisMax ? "end" : "middle"
-              }
+              textAnchor={t === 0 ? "start" : t === axisMax ? "end" : "middle"}
               className="fill-current"
               fontSize={10}
               fontFamily="ui-monospace, monospace"
               opacity={isEdge ? 0.9 : 0.7}
             >
               {formatTick(t, axisMax)}
+              {t === axisMax && exonic ? " exonic" : ""}
             </text>
           </g>
         )
       })}
     </svg>
   )
+}
+
+interface ResolvedRow {
+  pin: TranscriptPin
+  query: { isLoading: boolean; isError: boolean } | undefined
+  transcripts: GffTranscript[]
+  selected: GffTranscript | null
+}
+
+/** One TSV row per model, for the Table view's copy button. */
+function tableTsv(rows: ResolvedRow[]): string {
+  const head = ["species", "annotation_id", "gene", "transcript", "strand", "span_bp", "exons", "cds_bp", "aa", "whole_codons"]
+  const lines = rows.map(({ pin, selected }) => {
+    const c = selected ? codingSummary(selected) : null
+    return [
+      pin.species,
+      pin.annotationId,
+      pin.geneName,
+      selected?.id ?? "",
+      selected?.strand ?? pin.strand,
+      selected ? transcriptSpan(selected) : "",
+      selected?.exons.length ?? "",
+      c?.cdsBp ?? "",
+      c && c.cdsBp ? c.aa : "",
+      c && c.cdsBp ? (c.frameOk ? "yes" : "no") : "",
+    ].join("\t")
+  })
+  return [head.join("\t"), ...lines].join("\n") + "\n"
 }
 
 export function GenesCompareTracks({
@@ -255,18 +329,19 @@ export function GenesCompareTracks({
   onResolvedTranscripts,
   zoom = 1,
   featureMode = "all",
+  grouping = "gene",
+  layout = { orient: "tx", compressIntrons: false },
+  view = "tracks",
   className,
 }: GenesCompareTracksProps) {
   const viewportRef = useRef<HTMLDivElement>(null)
   const [baseWidth, setBaseWidth] = useState(480)
+  const [hover, setHover] = useState<HoverState | null>(null)
 
   useEffect(() => {
     const el = viewportRef.current
     if (!el || typeof ResizeObserver === "undefined") return
-    const measure = () => {
-      const gutter = LABEL_GUTTER_W
-      setBaseWidth(Math.max(280, Math.floor(el.clientWidth - gutter)))
-    }
+    const measure = () => setBaseWidth(Math.max(280, Math.floor(el.clientWidth - LABEL_GUTTER_W)))
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(el)
@@ -277,245 +352,291 @@ export function GenesCompareTracks({
 
   const gffQueries = useQueries({
     queries: pins.map((pin) => ({
-      queryKey: [
-        "genes-gff",
-        pin.annotationId,
-        pin.seqid,
-        pin.geneStart,
-        pin.geneEnd,
-      ] as const,
+      queryKey: ["genes-gff", pin.annotationId, pin.seqid, pin.geneStart, pin.geneEnd] as const,
       enabled: Boolean(pin.seqid),
       staleTime: 5 * 60 * 1000,
       select: gffSelectorFor(pin),
       queryFn: async ({ signal }: { signal: AbortSignal }) => {
         const response = await streamAnnotationGff(
           pin.annotationId,
-          {
-            region: pin.seqid,
-            start: Math.max(0, pin.geneStart - 1),
-            end: pin.geneEnd + 1,
-          },
+          { region: pin.seqid, start: Math.max(0, pin.geneStart - 1), end: pin.geneEnd + 1 },
           { signal },
         )
-        if (!response.ok) {
-          throw new Error(`GFF request failed (${response.status})`)
-        }
+        if (!response.ok) throw new Error(`GFF request failed (${response.status})`)
         return response.text()
       },
     })),
   })
 
-  const resolved = useMemo(() => {
+  const resolved = useMemo((): ResolvedRow[] => {
     return pins.map((pin, i) => {
       const q = gffQueries[i]
-      const model = q?.data ?? null
+      const model = (q?.data as GffModel | null | undefined) ?? null
       const transcripts = model?.transcripts ?? []
-      const selected =
-        findTranscriptById(transcripts, pin.transcriptId) ??
-        pickLongestTranscript(transcripts)
+      const selected = findTranscriptById(transcripts, pin.transcriptId) ?? pickLongestTranscript(transcripts)
       return { pin, query: q, transcripts, selected }
     })
   }, [pins, gffQueries])
 
   // useQueries returns a new array each render — emit only when ids change.
+  const resolvedKey = resolved.map((row) => `${row.pin.id}=${row.selected?.id ?? ""}`).join("\0")
   const resolvedTranscriptMap = useMemo(() => {
     const map: Record<string, string | null> = {}
-    for (const row of resolved) {
-      map[row.pin.id] = row.selected?.id ?? null
-    }
+    for (const row of resolved) map[row.pin.id] = row.selected?.id ?? null
     return map
-  }, [
-    // Serialize so identity of `resolved` / `gffQueries` does not churn the map.
-    resolved.map((row) => `${row.pin.id}=${row.selected?.id ?? ""}`).join("\0"),
-  ])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolvedKey])
 
   useEffect(() => {
     onResolvedTranscripts?.(resolvedTranscriptMap)
   }, [resolvedTranscriptMap, onResolvedTranscripts])
 
-  const axisMax = useMemo(() => {
-    let max = 1
+  // Group by gene (all EGFR models together) or keep the order they were selected in.
+  const groups = useMemo(() => {
+    if (grouping === "annotation") return [{ key: "all", gene: null as string | null, rows: resolved }]
+    const byGene = new Map<string, ResolvedRow[]>()
     for (const row of resolved) {
-      if (row.selected) max = Math.max(max, transcriptSpan(row.selected))
+      const key = row.pin.geneName.toLowerCase()
+      const list = byGene.get(key) ?? []
+      list.push(row)
+      byGene.set(key, list)
     }
-    return max
-  }, [resolved])
+    return [...byGene.entries()].map(([key, rows]) => ({ key, gene: rows[0]!.pin.geneName as string | null, rows }))
+  }, [resolved, grouping])
 
-  const legendCategories = useMemo(() => {
-    const seen = new Set<GeneCategory>()
-    for (const row of resolved) {
-      if (!row.selected) continue
-      seen.add(
-        geneCategoryOf({
-          feature_type: row.selected.type,
-          biotype: row.selected.biotype,
-          hasCds: row.selected.cds.length > 0,
-        }),
-      )
-    }
-    const order: GeneCategory[] = ["coding", "non_coding", "pseudogene"]
-    const out = order.filter((c) => seen.has(c))
-    if (!out.includes("coding")) out.unshift("coding")
-    if (!out.includes("non_coding")) {
-      const codingIdx = out.indexOf("coding")
-      out.splice(codingIdx + 1, 0, "non_coding")
-    }
-    if (!seen.has("pseudogene")) {
-      return out.filter((c) => c !== "pseudogene")
-    }
-    return out
-  }, [resolved])
-
-  const rawTicks = useMemo(
-    () => niceTicks(0, axisMax, 6),
-    [axisMax],
+  const drawW = Math.max(40, plotWidth - PAD_X * 2)
+  const scale = useMemo(
+    () => structureScale(resolved.map((r) => r.selected).filter((t): t is GffTranscript => t != null), drawW, PAD_X, layout),
+    [resolved, drawW, layout],
   )
+  const axisMax = scale.axisMax
 
   const ticks = useMemo(() => {
-    const drawW = Math.max(40, plotWidth - PAD_X * 2)
-    const xOf = (relBp: number) =>
-      PAD_X + (relBp / Math.max(1, axisMax)) * drawW
+    const xOf = (relBp: number) => PAD_X + (relBp / Math.max(1, axisMax)) * drawW
     const out: number[] = []
-    for (const tick of rawTicks) {
-      const x = xOf(tick)
-      if (
-        out.length &&
-        Math.abs(x - xOf(out[out.length - 1]!)) < TICK_MIN_GAP &&
-        tick !== axisMax
-      ) {
-        continue
-      }
+    for (const tick of niceTicks(0, axisMax, 6)) {
+      if (out.length && Math.abs(xOf(tick) - xOf(out[out.length - 1]!)) < TICK_MIN_GAP && tick !== axisMax) continue
       out.push(tick)
     }
     if (!out.includes(0)) out.unshift(0)
     if (!out.includes(axisMax)) out.push(axisMax)
     return out
-  }, [rawTicks, axisMax, plotWidth])
+  }, [axisMax, drawW])
+
+  const legendCategories = useMemo(() => {
+    const seen = new Set<"coding" | "non_coding" | "pseudogene">()
+    for (const row of resolved) {
+      if (!row.selected) continue
+      seen.add(
+        geneCategoryOf({ feature_type: row.selected.type, biotype: row.selected.biotype, hasCds: row.selected.cds.length > 0 }) as
+          | "coding"
+          | "non_coding"
+          | "pseudogene",
+      )
+    }
+    const order = ["coding", "non_coding", "pseudogene"] as const
+    return order.filter((c) => seen.has(c) || c !== "pseudogene")
+  }, [resolved])
+
+  const metaOf = (row: ResolvedRow) => {
+    const { selected, query } = row
+    if (!selected) {
+      return query?.isLoading ? "Loading…" : query?.isError ? "Load failed" : !row.pin.sourceGeneId ? "No source gene id" : "No transcripts"
+    }
+    const c = codingSummary(selected)
+    const exons = selected.exons.length
+    return `${formatBp(transcriptSpan(selected))} · ${exons} exon${exons === 1 ? "" : "s"}${c.cdsBp > 0 ? ` · ${formatBp(c.cdsBp)} CDS · ${c.aa.toLocaleString()} aa` : ""}`
+  }
+
+  const groupLine = (rows: ResolvedRow[]) => {
+    const sel = rows.map((r) => r.selected).filter((t): t is GffTranscript => t != null)
+    if (!sel.length) return ""
+    const cds = sel.map((t) => codingSummary(t).cdsBp).filter((n) => n > 0)
+    const exons = sel.map((t) => t.exons.length)
+    const range = (vals: number[], fmt: (n: number) => string) => {
+      const lo = Math.min(...vals)
+      const hi = Math.max(...vals)
+      return lo === hi ? fmt(lo) : `${fmt(lo)}–${fmt(hi)}`
+    }
+    return [
+      cds.length ? `CDS ${range(cds, formatBp)}` : null,
+      `${range(exons, String)} exons${new Set(exons).size === 1 && rows.length > 1 ? " each" : ""}`,
+    ]
+      .filter(Boolean)
+      .join(" · ")
+  }
+
+  if (view === "table") {
+    return (
+      <div className={cn("flex min-h-0 flex-1 flex-col overflow-auto", className)}>
+        <div className="flex items-center justify-end py-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(tableTsv(resolved))
+                toast.message("Table copied as TSV")
+              } catch {
+                toast.error("Could not copy to the clipboard")
+              }
+            }}
+          >
+            <Copy className="h-3.5 w-3.5" /> Copy as TSV
+          </Button>
+        </div>
+        <table className="w-full border-collapse text-sm">
+          <thead className="sticky top-0 bg-background text-left text-xs text-muted-foreground">
+            <tr className="border-b border-border">
+              <th className="px-2 py-2 font-medium">Organism</th>
+              <th className="px-2 py-2 font-medium">Gene</th>
+              <th className="px-2 py-2 font-medium">Transcript</th>
+              <th className="px-2 py-2 font-medium">Strand</th>
+              <th className="px-2 py-2 text-right font-medium">Span</th>
+              <th className="px-2 py-2 text-right font-medium">Exons</th>
+              <th className="px-2 py-2 text-right font-medium">CDS</th>
+              <th className="px-2 py-2 text-right font-medium">Protein</th>
+            </tr>
+          </thead>
+          <tbody>
+            {groups.flatMap((g) => g.rows).map(({ pin, selected, query }) => {
+              const c = selected ? codingSummary(selected) : null
+              return (
+                <tr key={pin.id} className="border-b border-border/40 hover:bg-muted/40">
+                  <td className="px-2 py-1.5 italic">{pin.species}</td>
+                  <td className="px-2 py-1.5 font-mono text-xs font-semibold uppercase">{pin.geneName}</td>
+                  <td className="px-2 py-1.5 font-mono text-xs">{selected?.id ?? (query?.isLoading ? "…" : "—")}</td>
+                  <td className="px-2 py-1.5">{selected?.strand ?? pin.strand}</td>
+                  <td className="px-2 py-1.5 text-right tabular-nums">{selected ? formatBp(transcriptSpan(selected)) : "—"}</td>
+                  <td className="px-2 py-1.5 text-right tabular-nums">{selected?.exons.length ?? "—"}</td>
+                  <td className="px-2 py-1.5 text-right tabular-nums">{c?.cdsBp ? formatBp(c.cdsBp) : "—"}</td>
+                  <td className="px-2 py-1.5 text-right tabular-nums">
+                    {c?.cdsBp ? (
+                      <span className="inline-flex items-center gap-1">
+                        {c.aa.toLocaleString()} aa
+                        {!c.frameOk ? (
+                          <AlertTriangle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" aria-label="CDS is not a whole number of codons" />
+                        ) : null}
+                      </span>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    )
+  }
 
   return (
-    <div
-      ref={viewportRef}
-      className={cn(
-        "flex min-h-0 flex-1 flex-col overflow-auto",
-        className,
-      )}
-    >
-      <div
-        className="flex min-h-full flex-1 flex-col"
-        style={{ minWidth: plotWidth + LABEL_GUTTER_W }}
-      >
-        <div className="sticky top-0 z-10 flex border-b border-border/60 backdrop-blur">
-          <div
-            className="shrink-0"
-            style={{ width: LABEL_GUTTER_W }}
-            aria-hidden
-          />
+    <div ref={viewportRef} className={cn("relative flex min-h-0 flex-1 flex-col overflow-auto", className)}>
+      <div className="flex min-h-full flex-1 flex-col" style={{ minWidth: plotWidth + LABEL_GUTTER_W }}>
+        <div className="sticky top-0 z-10 flex border-b border-border/60 bg-background/90 backdrop-blur">
+          <div className="shrink-0" style={{ width: LABEL_GUTTER_W }} aria-hidden />
           <div className="min-w-0 flex-1">
-            <ScaleRuler
-              axisMax={axisMax}
-              width={plotWidth}
-              ticks={ticks}
-            />
+            <ScaleRuler axisMax={axisMax} width={plotWidth} ticks={ticks} exonic={layout.compressIntrons} />
           </div>
         </div>
 
         <div className="relative flex min-h-0 flex-1 flex-col">
-          <div className="relative flex flex-col">
-            {resolved.map(({ pin, query, transcripts, selected }) => {
-              const span = selected ? transcriptSpan(selected) : 0
-              const exons = selected?.exons.length ?? 0
-              const cdsBp = selected ? cdsLength(selected.cds) : 0
-              const meta = selected
-                ? `${formatBp(span)} · ${exons} exon${exons === 1 ? "" : "s"}${
-                    cdsBp > 0 ? ` · ${formatBp(cdsBp)} CDS` : ""
-                  }`
-                : query?.isLoading
-                  ? "Loading…"
-                  : query?.isError
-                    ? "Load failed"
-                    : !pin.sourceGeneId
-                      ? "No source gene id"
-                      : "No transcripts"
-
-              return (
-                <div
-                  key={pin.id}
-                  className="flex border-b border-border/40 py-0.5"
-                >
-                  <div
-                    className="shrink-0"
-                    style={{ width: LABEL_GUTTER_W }}
-                    aria-hidden
-                  />
-                  <div className="min-w-0 flex-1" style={{ width: plotWidth }}>
-                    <div
-                      className="sticky left-0 z-[2] flex h-5 items-center gap-2 px-2"
-                      style={{ width: baseWidth }}
-                    >
-                      <p className="min-w-0 flex-1 truncate text-xs leading-none">
-                        <span className="rounded-sm bg-background/85 italic text-foreground [box-decoration-break:clone] px-0.5">
-                          {pin.species}
-                        </span>
-                        <span className="text-muted-foreground"> · </span>
-                        <span className="rounded-sm bg-background/85 font-mono font-medium [box-decoration-break:clone] px-0.5">
-                          {pin.geneName}
-                        </span>
-                        <span className="ml-1.5 rounded-sm bg-background/85 tabular-nums text-muted-foreground [box-decoration-break:clone] px-0.5">
-                          {meta}
-                        </span>
-                      </p>
-                      <div className="flex shrink-0 items-center gap-0.5 rounded-md bg-background/90">
-                        <GenesCompareTranscriptPicker
-                          geneName={pin.geneName}
-                          species={pin.species}
-                          transcripts={transcripts}
-                          selected={selected}
-                          pinnedTranscriptId={pin.transcriptId}
-                          onSelect={(id) => onSetTranscript(pin.id, id)}
-                          onUseLongest={() => onSetTranscript(pin.id, null)}
-                        />
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
-                          aria-label={`Remove ${pin.geneName} in ${pin.species}`}
-                          onClick={() => onRemovePin(pin.id)}
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </Button>
+          {groups.map((group) => (
+            <Fragment key={group.key}>
+              {group.gene ? (
+                <div className="sticky left-0 flex items-baseline gap-2 px-3 pb-1 pt-3 text-xs" style={{ width: baseWidth }}>
+                  <span className="font-mono font-semibold uppercase">{group.gene}</span>
+                  <span className="text-muted-foreground">
+                    {group.rows.length} model{group.rows.length === 1 ? "" : "s"}
+                    {groupLine(group.rows) ? ` · ${groupLine(group.rows)}` : ""}
+                  </span>
+                </div>
+              ) : null}
+              {group.rows.map((row) => {
+                const { pin, query, transcripts, selected } = row
+                const c = selected ? codingSummary(selected) : null
+                const strand = selected?.strand ?? pin.strand
+                return (
+                  <div key={pin.id} className="flex border-b border-border/40 py-0.5">
+                    <div className="shrink-0" style={{ width: LABEL_GUTTER_W }} aria-hidden />
+                    <div className="min-w-0 flex-1" style={{ width: plotWidth }}>
+                      <div className="sticky left-0 z-[2] flex h-5 items-center gap-2 px-2" style={{ width: baseWidth }}>
+                        <p className="flex min-w-0 flex-1 items-center gap-1 truncate text-xs leading-none">
+                          <span className="italic text-foreground">{pin.species}</span>
+                          {grouping === "annotation" ? (
+                            <>
+                              <span className="text-muted-foreground">·</span>
+                              <span className="font-mono font-medium">{pin.geneName}</span>
+                            </>
+                          ) : null}
+                          <span className="ml-1 tabular-nums text-muted-foreground">{metaOf(row)}</span>
+                          {c && c.cdsBp > 0 && !c.frameOk ? (
+                            <AlertTriangle
+                              className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+                              aria-label="CDS is not a whole number of codons"
+                            />
+                          ) : null}
+                          <span className="shrink-0 text-muted-foreground" title={strand === "-" ? "Minus strand" : "Plus strand"}>
+                            {strand === "-" ? (
+                              <ArrowLeft className="h-3 w-3" aria-label="minus strand" />
+                            ) : (
+                              <ArrowRight className="h-3 w-3" aria-label="plus strand" />
+                            )}
+                          </span>
+                        </p>
+                        <div className="flex shrink-0 items-center gap-0.5 rounded-md bg-background/90">
+                          <GenesCompareTranscriptPicker
+                            geneName={pin.geneName}
+                            species={pin.species}
+                            transcripts={transcripts}
+                            selected={selected}
+                            pinnedTranscriptId={pin.transcriptId}
+                            onSelect={(id) => onSetTranscript(pin.id, id)}
+                            onUseLongest={() => onSetTranscript(pin.id, null)}
+                          />
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
+                            aria-label={`Remove ${pin.geneName} in ${pin.species}`}
+                            onClick={() => onRemovePin(pin.id)}
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                      <div className="w-full overflow-hidden">
+                        {query?.isLoading ? (
+                          <div className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground" style={{ height: TRACK_H, width: plotWidth }}>
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                            Loading…
+                          </div>
+                        ) : selected ? (
+                          <StructureTrack
+                            transcript={selected}
+                            scale={scale}
+                            width={plotWidth}
+                            featureMode={featureMode}
+                            layout={layout}
+                            label={`${pin.species} · ${pin.geneName}`}
+                            onHover={setHover}
+                          />
+                        ) : (
+                          <div className="flex items-center justify-center text-xs text-muted-foreground" style={{ height: TRACK_H, width: plotWidth }}>
+                            —
+                          </div>
+                        )}
                       </div>
                     </div>
-                    <div className="w-full overflow-hidden">
-                      {query?.isLoading ? (
-                        <div
-                          className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground"
-                          style={{ height: TRACK_H, width: plotWidth }}
-                        >
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                          Loading…
-                        </div>
-                      ) : selected ? (
-                        <StructureTrack
-                          transcript={selected}
-                          axisMax={axisMax}
-                          width={plotWidth}
-                          featureMode={featureMode}
-                        />
-                      ) : (
-                        <div
-                          className="flex items-center justify-center text-xs text-muted-foreground"
-                          style={{ height: TRACK_H, width: plotWidth }}
-                        >
-                          —
-                        </div>
-                      )}
-                    </div>
                   </div>
-                </div>
-              )
-            })}
-          </div>
+                )
+              })}
+            </Fragment>
+          ))}
 
           <GenesCompareLegend
             featureMode={featureMode}
@@ -525,6 +646,23 @@ export function GenesCompareTracks({
           />
         </div>
       </div>
+
+      {hover ? (
+        <div
+          role="tooltip"
+          className="pointer-events-none fixed z-50 max-w-[18rem] rounded-md border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md"
+          style={{ left: hover.x + 12, top: hover.y + 12 }}
+        >
+          <div className="font-medium">{hover.title}</div>
+          <ul className="mt-0.5 space-y-0.5 text-muted-foreground">
+            {hover.lines.map((line) => (
+              <li key={line} className="tabular-nums">
+                {line}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </div>
   )
 }

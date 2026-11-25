@@ -12,6 +12,14 @@ export interface DecodedHitRow {
   releaseDate: string | null
   /** Assembly name from the annotation catalogue, when known. */
   assemblyName: string | null
+  /**
+   * Term indexes this annotation has only as an alias (no gene carries it as its symbol).
+   * `/hits` runs in `suggest` mode, so these are reported but not counted in `matchedTerms`.
+   */
+  aliasTerms?: number[]
+  /** Organism and assembly accession as the presence index stores them (newer indexes). */
+  organismName?: string | null
+  assemblyAccession?: string | null
 }
 
 export function decodeHitsRows(rows: HitsRow[]): DecodedHitRow[] {
@@ -23,6 +31,9 @@ export function decodeHitsRows(rows: HitsRow[]): DecodedHitRow[] {
       matched,
       releaseDate,
       assemblyName,
+      aliasOnly,
+      organismName,
+      assemblyAccession,
     ]) => ({
       annotationId,
       taxid,
@@ -30,6 +41,9 @@ export function decodeHitsRows(rows: HitsRow[]): DecodedHitRow[] {
       matchedTerms: matched ?? [],
       releaseDate: normalizeOptionalText(releaseDate),
       assemblyName: normalizeOptionalText(assemblyName),
+      aliasTerms: Array.isArray(aliasOnly) ? aliasOnly : [],
+      organismName: normalizeOptionalText(organismName),
+      assemblyAccession: normalizeOptionalText(assemblyAccession),
     }),
   )
 }

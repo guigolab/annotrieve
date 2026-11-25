@@ -131,8 +131,14 @@ describe("buildGenesQueryString", () => {
   it("omits the default cell mode and writes the others", () => {
     const base = { names: ["TP53"], exclude: [], sources: new Set([1, 2, 3]), coverage: null, termCount: 1 }
     assert.equal(buildGenesQueryString({ ...base, cells: "presence" }), "names=TP53")
-    assert.equal(buildGenesQueryString({ ...base, cells: "box" }), "names=TP53&cells=box")
-    assert.equal(buildGenesQueryString({ ...base, cells: "dist" }), "names=TP53&cells=dist")
+    assert.equal(buildGenesQueryString({ ...base, cells: "length" }), "names=TP53&cells=length")
+  })
+
+  it("opens old box and distribution links in the Length lens", () => {
+    for (const old of ["box", "dist"]) {
+      const parsed = parseGenesSearchParams(new URLSearchParams(`names=TP53&cells=${old}`))
+      assert.equal(parsed.cells, "length")
+    }
   })
 
   it("omits default unit and writes species", () => {
@@ -236,7 +242,7 @@ describe("buildGenesQueryString", () => {
 
 describe("parseGenesSearchParams cells", () => {
   it("reads a valid cells param and ignores a bad one", () => {
-    assert.equal(parseGenesSearchParams(new URLSearchParams("names=A&cells=box")).cells, "box")
+    assert.equal(parseGenesSearchParams(new URLSearchParams("names=A&cells=length")).cells, "length")
     assert.equal(parseGenesSearchParams(new URLSearchParams("names=A&cells=nope")).cells, null)
     assert.equal(parseGenesSearchParams(new URLSearchParams("names=A")).cells, null)
   })

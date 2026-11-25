@@ -81,7 +81,7 @@ export function GenesFilterChips({
         : `${labels.slice(0, 2).join(", ")} +${labels.length - 2}`
     chips.push({
       key: "taxids",
-      label: `Only: ${text}`,
+      label: `${text} (all names)`,
       onClear: onClearTaxids,
     })
   }
@@ -94,15 +94,18 @@ export function GenesFilterChips({
         : `${names.slice(0, 2).join(", ")} +${names.length - 2}`
     chips.push({
       key: "names",
-      label: `Only genes: ${text} (${listFilters.nameMatch})`,
+      label: `${text}${names.length > 1 ? ` (${listFilters.nameMatch})` : ""}`,
       onClear: onClearNames,
     })
   }
 
   if (listFilters.includeCells.length) {
+    const cells = listFilters.includeCells.map(
+      (c) => `${taxonLabel(c.taxid)} × ${c.gene.toUpperCase()}`,
+    )
     chips.push({
       key: "cells",
-      label: `Only cells: ${listFilters.includeCells.length}`,
+      label: cells.length <= 2 ? cells.join(", ") : `${cells[0]} +${cells.length - 1}`,
       onClear: onClearCells,
     })
   }

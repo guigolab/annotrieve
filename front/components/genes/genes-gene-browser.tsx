@@ -24,6 +24,7 @@ import {
   type GffTranscript,
 } from "@/lib/genes/gff"
 import { formatBp, formatTick, locusLength, niceTicks } from "@/lib/genes/format"
+import { featureCard } from "@/lib/genes/structure-layout"
 import { cn } from "@/lib/utils"
 
 const PAD_X = 36
@@ -321,13 +322,13 @@ export function GenesGeneBrowser({
     highlight: HoverInfo["highlight"],
     highlightColor: string,
   ): Omit<HoverInfo, "x" | "y"> => {
-    const lines = [
-      `${model.seqid ?? transcript.seqid ?? "?"}:${interval.start.toLocaleString()}-${interval.end.toLocaleString()}`,
-      `Length ${formatBp(locusLength(interval.start, interval.end))}`,
-      `Transcript ${displayId(transcript.id)}`,
-      `Strand ${transcript.strand || "."}`,
-      kind === "cds" && interval.phase != null ? `Phase ${interval.phase}` : null,
-    ].filter(Boolean) as string[]
+    // Same lines as the Selection view's hover card (`featureCard`), without the numbering.
+    const featureKind = kind === "cds" || kind === "intron" || kind === "exon" ? kind : "utr"
+    const { lines } = featureCard(
+      { kind: featureKind, interval, index: 0, of: 0 },
+      { ...transcript, id: displayId(transcript.id) },
+      { seqid: model.seqid ?? transcript.seqid ?? null },
+    )
     return { kind, title, lines, highlight, highlightColor }
   }
 

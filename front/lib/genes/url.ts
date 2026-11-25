@@ -84,6 +84,8 @@ export interface GenesUrlState {
   sort: AnnotationsSort | null | undefined
   sortDir: AnnotationsSortDir | null
   q: string | null
+  /** Selected gene models, `annotationId:localId[~transcriptId]` (see `selection-url.ts`). */
+  sel: string | null
 }
 
 export function listFiltersFromUrlState(
@@ -159,6 +161,7 @@ export function parseGenesSearchParams(
   const sort = parseAnnotationsSort(searchParams.get("sort"))
   const sortDir = parseAnnotationsSortDir(searchParams.get("dir"))
   const q = searchParams.get("q")?.trim() || null
+  const sel = searchParams.get("sel")?.trim() || null
 
   return {
     names,
@@ -182,6 +185,7 @@ export function parseGenesSearchParams(
     sort,
     sortDir,
     q,
+    sel,
   }
 }
 
@@ -215,6 +219,8 @@ export function buildGenesQueryString(state: {
   sortDir?: AnnotationsSortDir | null
   search?: string | null
   release?: ReleaseYears | null
+  /** Encoded selection; written last so it never pushes the readable params out of view. */
+  sel?: string | null
 }): string {
   const usp = new URLSearchParams()
   if (state.names.length) usp.set("names", state.names.join(","))
@@ -294,5 +300,6 @@ export function buildGenesQueryString(state: {
     usp.set("q", state.search.trim())
   }
   if (state.release) usp.set("ry", formatReleaseYears(state.release))
+  if (state.sel) usp.set("sel", state.sel)
   return usp.toString()
 }

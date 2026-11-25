@@ -511,6 +511,18 @@ export function estimateDownload(body: DownloadBody, init?: RequestInit) {
   return xrefsPost<DownloadEstimate>("/downloads?dry_run=true", body, init)
 }
 
+export interface XrefsHealth {
+  status: string
+  data_version?: string
+  /** Annotations indexed and those whose GFF carries at least one gene name (newer builds). */
+  corpus?: { n_annotations: number; n_annotations_with_names: number }
+}
+
+/** Readiness of the published index; `corpus` says how much of it a name search can reach. */
+export function getXrefsHealth(init?: RequestInit) {
+  return xrefsGet<XrefsHealth>("/health", undefined, init)
+}
+
 /** New downloads this client has used and has left in the last 24 hours. */
 export function getDownloadQuota(init?: RequestInit) {
   return xrefsGet<DownloadQuota>("/downloads/quota", undefined, init)

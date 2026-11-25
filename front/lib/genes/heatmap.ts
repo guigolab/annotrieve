@@ -21,6 +21,11 @@ export interface NodeNameCounts {
   n: number
   /** Per-column annotation counts (same order as columns). */
   byName: number[]
+  /**
+   * Per-column count (same unit as `byName`) that carries the name only as an alias and so
+   * is not counted in `byName`.
+   */
+  aliasByName?: number[]
 }
 
 /**
@@ -86,6 +91,8 @@ export interface SpeciesTipVector {
   speciesId: number
   /** 0/1 presence per column for this species. */
   byName: number[]
+  /** 0/1: the species has the name only as an alias, in every annotation that has it. */
+  aliasByName?: number[]
 }
 
 /**
@@ -100,6 +107,7 @@ export function tipSpeciesVectors(
 ): Map<number, SpeciesTipVector> {
   const colIndex = new Map(columns.map((c, i) => [c.id, i]))
   const bySpecies = new Map<number, number[]>()
+  const aliasBySpecies = new Map<number, number[]>()
   const tipToSpecies = new Map<number, number>()
 
   for (const row of rows) {
@@ -119,12 +127,29 @@ export function tipSpeciesVectors(
       seen.add(idx)
       byName[idx] = 1
     }
+    if (row.aliasTerms?.length) {
+      let alias = aliasBySpecies.get(species.id)
+      if (!alias) {
+        alias = new Array(columns.length).fill(0)
+        aliasBySpecies.set(species.id, alias)
+      }
+      for (const ti of row.aliasTerms) {
+        const term = terms[ti]
+        if (!term) continue
+        const idx = colIndex.get(termId(term))
+        if (idx != null) alias[idx] = 1
+      }
+    }
   }
 
   const out = new Map<number, SpeciesTipVector>()
   for (const [taxid, speciesId] of tipToSpecies) {
     const byName = bySpecies.get(speciesId) ?? new Array(columns.length).fill(0)
-    out.set(taxid, { speciesId, byName })
+    const alias = aliasBySpecies.get(speciesId)
+    const aliasByName = alias
+      ? alias.map((a, i) => (a && !byName[i] ? 1 : 0))
+      : undefined
+    out.set(taxid, { speciesId, byName, aliasByName })
   }
   return out
 }
@@ -139,6 +164,7 @@ export function foldNodeSpeciesCounts(
   columnCount: number,
 ): NodeNameCounts {
   const byName = new Array(columnCount).fill(0)
+  const aliasByName = new Array(columnCount).fill(0)
   const seenSpecies = new Set<number>()
   for (const taxid of tipTaxids) {
     const tip = tipVectors.get(taxid)
@@ -147,9 +173,10 @@ export function foldNodeSpeciesCounts(
     seenSpecies.add(tip.speciesId)
     for (let i = 0; i < columnCount; i++) {
       if (tip.byName[i]) byName[i] += 1
+      if (tip.aliasByName?.[i]) aliasByName[i] += 1
     }
   }
-  return { n: seenSpecies.size, byName }
+  return { n: seenSpecies.size, byName, aliasByName }
 }
 
 /**
@@ -198,7 +225,11 @@ export function tipNameVectors(
   for (const row of rows) {
     let entry = out.get(row.taxid)
     if (!entry) {
-      entry = { n: 0, byName: new Array(columns.length).fill(0) }
+      entry = {
+        n: 0,
+        byName: new Array(columns.length).fill(0),
+        aliasByName: new Array(columns.length).fill(0),
+      }
       out.set(row.taxid, entry)
     }
     entry.n += 1
@@ -211,8 +242,30 @@ export function tipNameVectors(
       seen.add(idx)
       entry.byName[idx] += 1
     }
+    addAliasCounts(entry, row, terms, colIndex, seen)
   }
   return out
+}
+
+/** Count the names a row has only as an alias, skipping columns it already matched. */
+export function addAliasCounts(
+  entry: NodeNameCounts,
+  row: DecodedHitRow,
+  terms: HitTerm[],
+  colIndex: Map<string, number>,
+  matchedCols: Set<number>,
+): void {
+  if (!row.aliasTerms?.length) return
+  const alias = entry.aliasByName ?? (entry.aliasByName = new Array(entry.byName.length).fill(0))
+  const seen = new Set<number>()
+  for (const ti of row.aliasTerms) {
+    const term = terms[ti]
+    if (!term) continue
+    const idx = colIndex.get(termId(term))
+    if (idx == null || matchedCols.has(idx) || seen.has(idx)) continue
+    seen.add(idx)
+    alias[idx] += 1
+  }
 }
 
 /**
@@ -225,6 +278,7 @@ export function foldNodeCounts(
   columnCount: number,
 ): NodeNameCounts {
   const byName = new Array(columnCount).fill(0)
+  const aliasByName = new Array(columnCount).fill(0)
   let n = 0
   for (const taxid of tipTaxids) {
     const tip = tipVectors.get(taxid)
@@ -232,9 +286,10 @@ export function foldNodeCounts(
     n += tip.n
     for (let i = 0; i < columnCount; i++) {
       byName[i] += tip.byName[i] ?? 0
+      aliasByName[i] += tip.aliasByName?.[i] ?? 0
     }
   }
-  return { n, byName }
+  return { n, byName, aliasByName }
 }
 
 /**

@@ -254,8 +254,10 @@ export const TaxonCell = memo(function TaxonCell({
 
 interface CladeBarCellProps {
   nodeId: string
-  /** Annotations (or species) in the clade that match at least one gene. */
+  /** Annotations (or species) in the clade that have the name as a gene symbol. */
   n: number
+  /** Annotations (or species) that have it only as an alias. */
+  alias?: number
   /** Every annotation (or species) in the clade. */
   total: number
   maxTotal: number
@@ -263,35 +265,46 @@ interface CladeBarCellProps {
   barW: number
   rowH: number
   unit: CountUnit
+  /** "Metazoa · BRCA1", for the tooltip and the button name. */
+  label?: string
+  /** Lists the annotations behind the bar. */
+  onOpen?: () => void
 }
 
 /**
- * The clade bar: the track is the clade's size (against the largest clade) and the fill
- * is what matches at least one gene. Shares its row with the tiles, never repeats them.
+ * One gene: a full-width bar per clade. The track is the clade's size (against the largest
+ * clade), the fill the share that has the name as a symbol. Clicking lists those annotations.
  */
 export const CladeBarCell = memo(function CladeBarCell({
   nodeId,
   n,
+  alias = 0,
   total,
   maxTotal,
   trackMax,
   barW,
   rowH,
   unit,
+  label,
+  onOpen,
 }: CladeBarCellProps) {
   const unitLabel = unit === "species" ? "species" : "annotations"
   const track = trackLength(total, maxTotal, trackMax)
   const fill = fillLength(n, total, track)
-  return (
-    <div
-      role="gridcell"
-      data-heatmap-bar={nodeId}
-      data-tip-primary={`${n.toLocaleString()} of ${total.toLocaleString()} ${unitLabel} match (${formatShare(n, total)})`}
-      className="flex items-center gap-2.5 pl-1 pr-3"
-      style={{ width: barW, height: rowH }}
-    >
+  const primary = `${label ? `${label} · ` : ""}${n.toLocaleString()} of ${total.toLocaleString()} ${unitLabel} (${formatShare(n, total)}) have it as a gene symbol`
+  const secondary = [
+    alias > 0 ? `+${alias.toLocaleString()} only through an alias` : null,
+    onOpen ? "Click to list them" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ")
+  const body = (
+    <>
       <span
-        className="relative block h-2.5 shrink-0 overflow-hidden rounded-full bg-muted"
+        className={cn(
+          "relative block h-2.5 shrink-0 overflow-hidden rounded-full bg-muted",
+          n === 0 && alias > 0 && "ring-2 ring-inset ring-primary",
+        )}
         style={{ width: track }}
         aria-hidden
       >
@@ -303,7 +316,37 @@ export const CladeBarCell = memo(function CladeBarCell({
       <span className="whitespace-nowrap text-xs tabular-nums">
         <span className="font-medium text-foreground">{n.toLocaleString()}</span>
         <span className="text-muted-foreground"> / {total.toLocaleString()}</span>
+        {alias > 0 ? (
+          <span className="text-muted-foreground"> · +{alias.toLocaleString()} alias</span>
+        ) : null}
       </span>
+    </>
+  )
+  if (onOpen) {
+    return (
+      <button
+        type="button"
+        data-heatmap-bar={nodeId}
+        data-tip-primary={primary}
+        data-tip-secondary={secondary || undefined}
+        onClick={onOpen}
+        aria-label={`${primary}. List them`}
+        className="flex w-full items-center gap-2.5 rounded-sm pl-1 pr-3 text-left hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        style={{ width: barW, height: rowH }}
+      >
+        {body}
+      </button>
+    )
+  }
+  return (
+    <div
+      data-heatmap-bar={nodeId}
+      data-tip-primary={primary}
+      data-tip-secondary={secondary || undefined}
+      className="flex items-center gap-2.5 pl-1 pr-3"
+      style={{ width: barW, height: rowH }}
+    >
+      {body}
     </div>
   )
 })

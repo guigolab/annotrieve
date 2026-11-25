@@ -7,10 +7,12 @@ import { Dna } from "lucide-react"
 import {
   GenesHeatmapTable,
   type HeatmapNameColumn,
+  type HeatmapPinned,
 } from "@/components/genes/genes-heatmap-table"
 import { GenesStateCard } from "@/components/genes/genes-state-card"
 import { GenesTableSkeleton } from "@/components/genes/genes-table-skeleton"
-import type { GenesHitsAdapter } from "@/lib/genes/adapter"
+import type { GenesHitsAdapter, ResolvedTerm } from "@/lib/genes/adapter"
+import type { NodeNameCounts } from "@/lib/genes/heatmap"
 import type { GenesFilter } from "@/lib/genes/filters"
 import {
   downloadHeatmapPng,
@@ -22,15 +24,10 @@ import {
   renderHeatmapTsv,
   type HeatmapExportFormat,
 } from "@/lib/genes/heatmap-export"
-import { reconcileTotals, type HeatmapShade } from "@/lib/genes/heatmap-layout"
+import { reconcileTotals } from "@/lib/genes/heatmap-layout"
 import type { TaxonomyRows } from "@/lib/hooks/use-taxonomy-rows"
 import type { CountUnit } from "@/lib/genes/view"
 import { cn } from "@/lib/utils"
-
-const SHADE_LABEL: Record<HeatmapShade, string> = {
-  clade: "shaded by share of clade total",
-  matched: "shaded by share of matched",
-}
 
 interface GenesOverviewSectionProps {
   adapter: GenesHitsAdapter | null
@@ -40,10 +37,23 @@ interface GenesOverviewSectionProps {
   loading?: boolean
   onToggleExpand: (id: string) => void
   unit: CountUnit
-  /** What tile colour is a share of. */
-  shade: HeatmapShade
   viewRank: string | null
+  /** The columns in display order (the Genes sort); same terms as `adapter.activeTerms`. */
+  orderedTerms: ResolvedTerm[]
+  /** Pinned "All clades" rows, in `orderedTerms` order. */
+  pinned?: HeatmapPinned | null
+  onOpenCell?: (nodeId: string, gene: string) => void
+  onOpenClade?: (nodeId: string) => void
   className?: string
+}
+
+/** Reorder one row's per-term counts from `activeTerms` order to display order. */
+function permute(counts: NodeNameCounts, order: number[]): NodeNameCounts {
+  return {
+    n: counts.n,
+    byName: order.map((i) => counts.byName[i] ?? 0),
+    aliasByName: counts.aliasByName ? order.map((i) => counts.aliasByName![i] ?? 0) : undefined,
+  }
 }
 
 /** Taxonomy, presence: how many annotations of each clade have each gene, as a tile heatmap. */
@@ -55,8 +65,11 @@ export function GenesOverviewSection({
   loading,
   onToggleExpand,
   unit,
-  shade,
   viewRank,
+  orderedTerms,
+  pinned = null,
+  onOpenCell,
+  onOpenClade,
   className,
 }: GenesOverviewSectionProps) {
   const [exporting, setExporting] = useState(false)
@@ -66,25 +79,34 @@ export function GenesOverviewSection({
     [adapter, filter.excludeTerms],
   )
 
+  const order = useMemo(
+    () =>
+      orderedTerms
+        .map((t) => activeTerms.findIndex((a) => a.termIndex === t.termIndex))
+        .filter((i) => i >= 0),
+    [orderedTerms, activeTerms],
+  )
+
   const columns = useMemo((): HeatmapNameColumn[] => {
-    return activeTerms.map((t) => ({
-      name: t.name,
-      id: t.id,
-      count: t.count,
-    }))
-  }, [activeTerms])
+    return order.map((i) => {
+      const t = activeTerms[i]!
+      return { name: t.name, id: t.id, count: t.count }
+    })
+  }, [order, activeTerms])
 
   const { roots, visible, remaining, total: allRows, loadMore: onLoadMore } = rows
 
   const rowCounts = useMemo(() => {
     if (!adapter || !visible.length) return []
-    return adapter.overviewRowCounts(
-      filter.excludeTerms,
-      visible.map((r) => r.node.id),
-      viewRank,
-      unit,
-    )
-  }, [adapter, filter.excludeTerms, visible, viewRank, unit])
+    return adapter
+      .overviewRowCounts(
+        filter.excludeTerms,
+        visible.map((r) => r.node.id),
+        viewRank,
+        unit,
+      )
+      .map((c) => permute(c, order))
+  }, [adapter, filter.excludeTerms, visible, viewRank, unit, order])
 
   const rowTotals = useMemo(() => {
     if (!adapter || !visible.length) return []
@@ -107,12 +129,14 @@ export function GenesOverviewSection({
           label: node.label,
           rank: node.rank,
         }))
-        const exportCounts = adapter.overviewRowCounts(
-          filter.excludeTerms,
-          roots.map((r) => r.id),
-          viewRank,
-          unit,
-        )
+        const exportCounts = adapter
+          .overviewRowCounts(
+            filter.excludeTerms,
+            roots.map((r) => r.id),
+            viewRank,
+            unit,
+          )
+          .map((c) => permute(c, order))
         const exportTotals = reconcileTotals(
           exportCounts,
           adapter.cladeTotals(
@@ -146,9 +170,9 @@ export function GenesOverviewSection({
           rowCounts: exportCounts,
           rowTotals: exportTotals,
           unit,
-          shade,
+          shade: "clade",
           title: `Genes heatmap · ${columns.length} gene${columns.length === 1 ? "" : "s"} across ${roots.length} taxa`,
-          subtitle: `Grouped by ${viewRank ?? roots[0]?.rank ?? "auto"} rank · ${unit} · ${columns.length === 1 ? "bars show matches against the clade total" : SHADE_LABEL[shade]}${truncatedNote}`,
+          subtitle: `Grouped by ${viewRank ?? roots[0]?.rank ?? "auto"} rank · ${unit} · ${columns.length === 1 ? "bars: share of the clade with the name as a gene symbol" : "tiles: share of the clade with the name as a gene symbol"} · name match, not orthology${truncatedNote}`,
         })
         const filename = heatmapExportFilename(format)
         if (format === "svg") {
@@ -167,7 +191,7 @@ export function GenesOverviewSection({
       filter.excludeTerms,
       viewRank,
       unit,
-      shade,
+      order,
       activeTerms.length,
       allRows,
     ],
@@ -221,10 +245,12 @@ export function GenesOverviewSection({
           rowTotals={rowTotals}
           expanded={expanded}
           unit={unit}
-          shade={shade}
           onToggleExpand={onToggleExpand}
           remaining={remaining}
           onLoadMore={onLoadMore}
+          onOpenCell={onOpenCell}
+          onOpenClade={onOpenClade}
+          pinned={pinned}
           className="min-h-0 flex-1 border-0"
         />
       ) : null}

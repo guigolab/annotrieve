@@ -83,7 +83,7 @@ export function FlowMatrix({
   return (
     <div className={cn("space-y-2", className)}>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <GenesHeatmapLegend className="flex" singleGene={columns.length === 1} />
+        <GenesHeatmapLegend className="flex" lens="presence" unit="annotations" singleGene={columns.length === 1} />
         {refined ? (
           <p className="text-xs text-muted-foreground">
             Counts cover every source; Refine does not apply here.

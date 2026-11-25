@@ -237,6 +237,8 @@ export function createClientHitsAdapter(
       const key = cell.gene.toLowerCase().trim()
       const ti = termByName.get(key)
       if (ti != null && entry.terms.includes(ti)) return true
+      // A hollow (alias-only) tile lists the annotations that have the name only as an alias.
+      if (ti != null && entry.row.aliasTerms?.includes(ti)) return true
       // Fallback: any matched term whose name/input equals the cell gene
       // (covers duplicate-name / alias index skew vs termByName).
       for (const idx of entry.terms) {

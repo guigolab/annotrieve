@@ -1,27 +1,28 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { FileText } from "lucide-react"
 import { toast } from "sonner"
 
-import { GenesAnnotationsTable } from "@/components/genes/genes-annotations-table"
-import { GenesAnnotationsToolbar } from "@/components/genes/genes-annotations-toolbar"
+import { GenesAnnotationPanel, type PanelTarget } from "@/components/genes/genes-annotation-panel"
 import {
-  GenesGenePeekPopover,
-  type GenePeekState,
-} from "@/components/genes/genes-gene-peek-popover"
+  geneColumnsMode,
+  GenesAnnotationsTable,
+  type GeneColumnSelection,
+  type RowSelection,
+} from "@/components/genes/genes-annotations-table"
+import { GenesAnnotationsToolbar, type LengthRange } from "@/components/genes/genes-annotations-toolbar"
 import { Button } from "@/components/ui/button"
 import { GenesStateCard } from "@/components/genes/genes-state-card"
 import { GenesTableSkeleton } from "@/components/genes/genes-table-skeleton"
 import type { FlatTreeNode } from "@/lib/api/taxons"
-import type { AnnotationGeneRow } from "@/lib/api/xrefs-types"
 import type { GenesHitsAdapter, ResolvedTerm } from "@/lib/genes/adapter"
-import { useCompareStore } from "@/lib/genes/compare-store"
+import { MAX_PINS, useCompareStore } from "@/lib/genes/compare-store"
 import {
   pinKey,
   pinnedKeys as pinnedKeysFn,
-  resolveAndTogglePin,
-  resolveGenesByName,
+  resolveAndPinMany,
+  type PinTarget,
 } from "@/lib/genes/pin-gene"
 import {
   cycleAnnotationsSort,
@@ -34,20 +35,22 @@ import type { AnnotationsPipelineResult } from "@/lib/genes/annotations-pipeline
 import type { CoverageRange } from "@/lib/genes/coverage"
 import { isDefaultCoverageRange } from "@/lib/genes/coverage"
 import { ALL_SOURCE_CODES } from "@/lib/genes/filters"
+import type { PipelineRow, ScoredAnnotation } from "@/lib/genes/keep"
 import type { GenesListFilters } from "@/lib/genes/list-filters"
 import type { ReleaseYears } from "@/lib/genes/release"
+import { useMediaQuery } from "@/lib/hooks/use-media-query"
+import { useOneGeneLoci, useOneGenePoints } from "@/lib/hooks/use-one-gene-columns"
 import { cn } from "@/lib/utils"
 
 /** Stable empty list so memo deps on `rows` do not churn while the pipeline is null. */
 const NO_ROWS: AnnotationsPipelineResult["rows"] = []
 const NO_BINS: AnnotationsPipelineResult["releaseBins"] = []
 
-/** Pointer must rest on a tile this long before the preview opens. */
-const PEEK_OPEN_DELAY_MS = 250
-/** Moving between neighbouring tiles while a preview is open switches faster. */
-const PEEK_SWITCH_DELAY_MS = 80
-/** Grace period to cross from the tile onto the card. */
-const PEEK_CLOSE_DELAY_MS = 200
+/** Side panel width limits; below the minimum free width it opens as a sheet over the list. */
+const PANEL_MIN_W = 360
+const PANEL_MAX_W = 480
+
+type AnnotationRow = Extract<PipelineRow, { kind: "annotation" }>
 
 /** Filters and view options shown in the toolbar. */
 export interface GenesAnnotationsControls {
@@ -75,8 +78,6 @@ export interface GenesAnnotationsSorting {
 }
 
 interface GenesAnnotationsViewProps {
-  /** The view's Download menu, shown at the end of the toolbar. */
-  toolbarTrailing?: ReactNode
   adapter: GenesHitsAdapter | null
   /** Non-empty when URL/memory excludeTerms mask is active. */
   hasExcludedNames?: boolean
@@ -85,10 +86,20 @@ interface GenesAnnotationsViewProps {
   activeTerms: ResolvedTerm[]
   activeNames: string[]
   termCount: number
+  includeTaxids: number[]
   controls: GenesAnnotationsControls
   sorting: GenesAnnotationsSorting
+  onOpenSelection: () => void
   loading?: boolean
   className?: string
+}
+
+/** Names a clade × gene chip or a gene chip narrows the list to. */
+function scopedGeneNames(f: GenesListFilters): string[] {
+  const out = new Set<string>()
+  for (const c of f.includeCells) out.add(c.gene.toLowerCase())
+  for (const n of f.includeNames) out.add(n.toLowerCase())
+  return [...out]
 }
 
 export function GenesAnnotationsView({
@@ -98,9 +109,10 @@ export function GenesAnnotationsView({
   activeTerms,
   activeNames,
   termCount,
+  includeTaxids,
   controls,
-  toolbarTrailing,
   sorting,
+  onOpenSelection,
   taxonIndex,
   loading,
   className,
@@ -123,60 +135,317 @@ export function GenesAnnotationsView({
     onReset,
   } = controls
   const { sort, sortDir, onSortChange } = sorting
-  const [genePeek, setGenePeek] = useState<GenePeekState | null>(null)
-  const [pendingPinKeys, setPendingPinKeys] = useState<Set<string>>(
-    () => new Set(),
-  )
-  // The ref is the source of truth (readable synchronously); the state mirrors it for render.
-  const pendingRef = useRef<Set<string>>(new Set())
-  const beginPending = useCallback((key: string) => {
-    if (pendingRef.current.has(key)) return false
-    pendingRef.current.add(key)
-    setPendingPinKeys(new Set(pendingRef.current))
-    return true
-  }, [])
-  const endPending = useCallback((key: string) => {
-    if (!pendingRef.current.delete(key)) return
-    setPendingPinKeys(new Set(pendingRef.current))
-  }, [])
+  const narrow = useMediaQuery("(max-width: 640px)")
   const pins = useCompareStore((s) => s.pins)
+  const pinnedKeySet = useMemo(() => pinnedKeysFn(pins), [pins])
   const rows = pipeline?.rows ?? NO_ROWS
   const releaseBins = pipeline?.releaseBins ?? NO_BINS
 
-  const pinnedKeySet = useMemo(() => pinnedKeysFn(pins), [pins])
+  // A one-gene chip (Metazoa × EGFR) shows that gene's locus columns, and the row
+  // checkbox selects only that gene.
+  const scoped = useMemo(() => scopedGeneNames(listFilters), [listFilters])
+  const scopedTerms = useMemo(
+    () => (scoped.length ? activeTerms.filter((t) => scoped.includes(t.id) || scoped.includes(t.name.toLowerCase())) : activeTerms),
+    [activeTerms, scoped],
+  )
+  const geneColumns = scopedTerms.length === 1 ? scopedTerms : activeTerms
+  const mode = geneColumnsMode(geneColumns.length)
+  const oneGene = mode === "one" ? geneColumns[0] ?? null : null
 
+  // --- One gene: lengths for every row, loci for the rows on screen ---------------------
+  const { points } = useOneGenePoints({
+    enabled: Boolean(oneGene) && !oneGene?.isPrefix,
+    gene: oneGene?.name ?? null,
+    includeTaxids,
+  })
+  const [visibleIds, setVisibleIds] = useState<string[]>([])
+  const { loci, fetching: lociFetching } = useOneGeneLoci({
+    enabled: Boolean(oneGene),
+    gene: oneGene?.name ?? null,
+    annotationIds: visibleIds,
+  })
+  const [lengthSort, setLengthSort] = useState<"asc" | "desc" | null>(null)
+  const [lengthRange, setLengthRange] = useState<LengthRange | null>(null)
+  useEffect(() => {
+    if (!oneGene) {
+      setLengthSort(null)
+      setLengthRange(null)
+    }
+  }, [oneGene])
+
+  const shownRows = useMemo(() => {
+    if (!oneGene || !points || (!lengthRange && !lengthSort)) return rows
+    let list = rows.filter((r): r is AnnotationRow => r.kind === "annotation")
+    if (lengthRange) {
+      list = list.filter((r) => {
+        const p = points.get(r.item.row.annotationId)
+        return p != null && p.length >= lengthRange.min && p.length <= lengthRange.max
+      })
+    }
+    if (lengthSort) {
+      const sign = lengthSort === "asc" ? 1 : -1
+      list = [...list].sort(
+        (a, b) =>
+          sign * ((points.get(a.item.row.annotationId)?.length ?? Infinity) - (points.get(b.item.row.annotationId)?.length ?? Infinity)),
+      )
+    }
+    return list
+  }, [rows, oneGene, points, lengthRange, lengthSort])
+
+  const annotationItems = useMemo(
+    () => shownRows.filter((r): r is AnnotationRow => r.kind === "annotation").map((r) => r.item),
+    [shownRows],
+  )
+
+  // --- Side panel -----------------------------------------------------------------------
+  const [panel, setPanel] = useState<PanelTarget | null>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const [rootW, setRootW] = useState(0)
+  useEffect(() => {
+    const el = rootRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setRootW(el.clientWidth))
+    ro.observe(el)
+    setRootW(el.clientWidth)
+    return () => ro.disconnect()
+  }, [])
+
+  const targetFor = useCallback(
+    (item: ScoredAnnotation, gene: string | null): PanelTarget => {
+      const matched = new Set(item.row.matchedTerms)
+      const alias = new Set((item.row.aliasTerms ?? []).filter((t) => !matched.has(t)))
+      const has = geneColumns.filter((c) => matched.has(c.termIndex) || alias.has(c.termIndex))
+      return {
+        annotationId: item.row.annotationId,
+        species: item.speciesLabel,
+        source: item.row.source,
+        taxid: item.row.taxid,
+        assemblyName: item.row.assemblyName,
+        assemblyAccession: item.row.assemblyAccession ?? null,
+        releaseDate: item.row.releaseDate,
+        names: has.map((c) => c.name),
+        aliasNames: has.filter((c) => alias.has(c.termIndex)).map((c) => c.name),
+        focus: gene,
+      }
+    },
+    [geneColumns],
+  )
+
+  const onOpenRow = useCallback(
+    (item: ScoredAnnotation, gene: string | null) => setPanel(targetFor(item, gene)),
+    [targetFor],
+  )
+
+  // ↑ ↓ move the panel along the list; Esc closes it.
+  useEffect(() => {
+    if (!panel) return
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return
+      if (e.key === "Escape") {
+        setPanel(null)
+        return
+      }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return
+      if (t?.closest("[role=application],[role=tablist]")) return
+      const at = annotationItems.findIndex((it) => it.row.annotationId === panel.annotationId)
+      const next = annotationItems[at + (e.key === "ArrowDown" ? 1 : -1)]
+      if (!next) return
+      e.preventDefault()
+      setPanel(targetFor(next, panel.focus))
+      requestAnimationFrame(() =>
+        document.querySelector(`[data-ann-id="${next.row.annotationId}"]`)?.scrollIntoView({ block: "nearest" }),
+      )
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [panel, annotationItems, targetFor])
+
+  // Close the panel when its annotation leaves the list.
+  useEffect(() => {
+    if (panel && !annotationItems.some((it) => it.row.annotationId === panel.annotationId)) setPanel(null)
+  }, [annotationItems, panel])
+
+  // The table's width with every column, and without the ones the panel repeats: the panel
+  // docks in the width left free, hiding those columns first if it must, else floats as a sheet.
+  const { tableFull, tableLean } = useMemo(() => {
+    const base = narrow ? 36 + 140 : 36 + 236 + 76 + 84
+    const found = 80
+    if (mode === "one") return { tableFull: base + found + 236 + 60 + 88 + 132 + 64 + 84 + 56, tableLean: base + found + 236 + 88 + 84 + 56 }
+    if (mode === "tiles") {
+      const genes = geneColumns.length * (geneColumns.length <= 4 ? 64 : geneColumns.length <= 8 ? 48 : 40)
+      return { tableFull: base + found + genes, tableLean: base + genes }
+    }
+    return { tableFull: base + found + 360, tableLean: base + found + 360 }
+  }, [mode, geneColumns.length, narrow])
+  const fitsFull = rootW - tableFull >= PANEL_MIN_W
+  const fitsLean = rootW - tableLean >= PANEL_MIN_W
+  const panelDocked = !narrow && (fitsFull || fitsLean)
+  const panelLean = Boolean(panel) && panelDocked && !fitsFull
+  const panelW = panelDocked
+    ? Math.min(PANEL_MAX_W, rootW - (fitsFull ? tableFull : tableLean))
+    : Math.min(PANEL_MAX_W, Math.max(PANEL_MIN_W, rootW - 24))
+
+  // --- Selection ------------------------------------------------------------------------
+  const [busyRows, setBusyRows] = useState<Set<string>>(() => new Set())
+  const selectTerms = scopedTerms.length ? scopedTerms : activeTerms
+
+  const rowNames = useCallback(
+    (item: ScoredAnnotation) => {
+      const matched = new Set(item.row.matchedTerms)
+      const alias = new Set(item.row.aliasTerms ?? [])
+      return selectTerms.filter((t) => matched.has(t.termIndex) || alias.has(t.termIndex)).map((t) => t.name)
+    },
+    [selectTerms],
+  )
+
+  const rowSelection = useCallback(
+    (item: ScoredAnnotation): RowSelection => {
+      const names = rowNames(item)
+      const have = names.filter((n) => pinnedKeySet.has(pinKey(item.row.annotationId, n))).length
+      if (!names.length) return { state: "none", count: 0 }
+      if (have === names.length) return { state: "all", count: names.length }
+      return { state: have ? "some" : "none", count: names.length - have }
+    },
+    [rowNames, pinnedKeySet],
+  )
+
+  const runPin = useCallback(
+    async (targets: PinTarget[], busyIds: string[]) => {
+      const room = Math.max(0, MAX_PINS - useCompareStore.getState().pins.length)
+      if (!room) {
+        toast.error(`Selection is full (${MAX_PINS} gene models)`)
+        return
+      }
+      if (!targets.length) return
+      const before = [...useCompareStore.getState().pins]
+      setBusyRows((s) => new Set([...s, ...busyIds]))
+      try {
+        const result = await resolveAndPinMany(targets, room)
+        if (!result.pinned) {
+          toast.message(result.missing.length ? `Nothing added · ${result.missing.length} not readable` : "Nothing new to add")
+          return
+        }
+        const leftOut = targets.reduce((n, t) => n + t.geneNames.length, 0) - result.pinned
+        toast.message(
+          `Added ${result.pinned} gene model${result.pinned === 1 ? "" : "s"}${leftOut > 0 && result.truncated ? ` · ${leftOut} left out, the selection holds ${MAX_PINS}` : ""}`,
+          {
+            action: { label: "Open Selection", onClick: onOpenSelection },
+            cancel: { label: "Undo", onClick: () => useCompareStore.getState().setPins(before) },
+          },
+        )
+      } finally {
+        setBusyRows((s) => {
+          const next = new Set(s)
+          for (const id of busyIds) next.delete(id)
+          return next
+        })
+      }
+    },
+    [onOpenSelection],
+  )
+
+  const unpinNames = useCallback((pairs: { annotationId: string; name: string }[]) => {
+    const before = [...useCompareStore.getState().pins]
+    let removed = 0
+    for (const p of pairs) removed += useCompareStore.getState().unpinMatching(p.annotationId, p.name)
+    if (removed) {
+      toast.message(`Removed ${removed} gene model${removed === 1 ? "" : "s"}`, {
+        cancel: { label: "Undo", onClick: () => useCompareStore.getState().setPins(before) },
+      })
+    }
+  }, [])
+
+  const onToggleRow = useCallback(
+    (item: ScoredAnnotation) => {
+      const names = rowNames(item)
+      const sel = rowSelection(item)
+      if (sel.state === "all") {
+        unpinNames(names.map((name) => ({ annotationId: item.row.annotationId, name })))
+        return
+      }
+      const missing = names.filter((n) => !pinnedKeySet.has(pinKey(item.row.annotationId, n)))
+      void runPin(
+        [{ annotationId: item.row.annotationId, species: item.speciesLabel, source: item.row.source, geneNames: missing }],
+        [item.row.annotationId],
+      )
+    },
+    [rowNames, rowSelection, pinnedKeySet, runPin, unpinNames],
+  )
+
+  const rowsWithTerm = useCallback(
+    (term: ResolvedTerm) =>
+      annotationItems.filter(
+        (it) => it.row.matchedTerms.includes(term.termIndex) || (it.row.aliasTerms ?? []).includes(term.termIndex),
+      ),
+    [annotationItems],
+  )
+
+  const geneSelection = useCallback(
+    (term: ResolvedTerm): GeneColumnSelection => {
+      const list = rowsWithTerm(term)
+      const have = list.filter((it) => pinnedKeySet.has(pinKey(it.row.annotationId, term.name))).length
+      const room = Math.max(0, MAX_PINS - pins.length)
+      return {
+        state: list.length && have === list.length ? "all" : have ? "some" : "none",
+        rows: list.length,
+        adds: Math.min(room, list.length - have),
+      }
+    },
+    [rowsWithTerm, pinnedKeySet, pins.length],
+  )
+
+  const onToggleGene = useCallback(
+    (term: ResolvedTerm) => {
+      const list = rowsWithTerm(term)
+      const sel = geneSelection(term)
+      if (sel.state === "all") {
+        unpinNames(list.map((it) => ({ annotationId: it.row.annotationId, name: term.name })))
+        return
+      }
+      const todo = list.filter((it) => !pinnedKeySet.has(pinKey(it.row.annotationId, term.name)))
+      void runPin(
+        todo.map((it) => ({ annotationId: it.row.annotationId, species: it.speciesLabel, source: it.row.source, geneNames: [term.name] })),
+        todo.slice(0, sel.adds).map((it) => it.row.annotationId),
+      )
+    },
+    [rowsWithTerm, geneSelection, pinnedKeySet, runPin, unpinNames],
+  )
+
+  // --- Filters --------------------------------------------------------------------------
   const showReset = useMemo(() => {
     if (hasExcludedNames) return true
     if (listFilters.includeTaxids.length) return true
     if (listFilters.includeNames.length) return true
     if (listFilters.includeCells.length) return true
     if (sources.size < ALL_SOURCE_CODES.length) return true
-    if (coverage != null && !isDefaultCoverageRange(coverage, termCount))
-      return true
+    if (coverage != null && !isDefaultCoverageRange(coverage, termCount)) return true
     if (release != null) return true
     if (keep !== "all") return true
     if (!isDefaultAnnotationsSort(sort, sortDir)) return true
     if (search.trim()) return true
+    if (lengthRange || lengthSort) return true
     return false
-  }, [
-    hasExcludedNames,
-    listFilters,
-    sources,
-    coverage,
-    release,
-    termCount,
-    keep,
-    sort,
-    sortDir,
-    search,
-  ])
+  }, [hasExcludedNames, listFilters, sources, coverage, release, termCount, keep, sort, sortDir, search, lengthRange, lengthSort])
+
+  const onResetAll = useCallback(() => {
+    setLengthRange(null)
+    setLengthSort(null)
+    onReset()
+  }, [onReset])
 
   const onSortColumnClick = useCallback(
     (key: AnnotationsSort) => {
+      setLengthSort(null)
       const next = cycleAnnotationsSort({ sort, sortDir }, key)
       onSortChange(next.sort, next.sortDir)
     },
     [sort, sortDir, onSortChange],
+  )
+
+  const onLengthSortClick = useCallback(
+    () => setLengthSort((s) => (s === "desc" ? "asc" : s === "asc" ? null : "desc")),
+    [],
   )
 
   const taxonLabel = useCallback(
@@ -184,159 +453,10 @@ export function GenesAnnotationsView({
     [taxonIndex],
   )
 
-  // --- Hover preview -------------------------------------------------------
-  // Pointer (or focus) resting on a tile opens the gene card; it stays open while the
-  // pointer is on the tile or on the card, and closes shortly after it leaves both.
-  const openTimer = useRef<number | null>(null)
-  const closeTimer = useRef<number | null>(null)
-  /** Bumped on every enter/leave so a slow gene lookup cannot open a stale card. */
-  const hoverToken = useRef(0)
-  const peekKeyRef = useRef<string | null>(null)
-  const geneCache = useRef(new Map<string, Promise<AnnotationGeneRow[]>>())
-
-  const clearTimers = useCallback(() => {
-    if (openTimer.current != null) window.clearTimeout(openTimer.current)
-    if (closeTimer.current != null) window.clearTimeout(closeTimer.current)
-    openTimer.current = null
-    closeTimer.current = null
-  }, [])
-
-  const closeGenePeek = useCallback(() => {
-    clearTimers()
-    hoverToken.current += 1
-    peekKeyRef.current = null
-    setGenePeek(null)
-  }, [clearTimers])
-
-  const scheduleClose = useCallback(() => {
-    if (closeTimer.current != null) window.clearTimeout(closeTimer.current)
-    closeTimer.current = window.setTimeout(closeGenePeek, PEEK_CLOSE_DELAY_MS)
-  }, [closeGenePeek])
-
-  const cancelClose = useCallback(() => {
-    if (closeTimer.current != null) window.clearTimeout(closeTimer.current)
-    closeTimer.current = null
-  }, [])
-
-  useEffect(() => clearTimers, [clearTimers])
-
-  // The card is anchored to a rect captured when it opened, so it is stale after a resize.
-  useEffect(() => {
-    if (!genePeek) return
-    window.addEventListener("resize", closeGenePeek)
-    return () => window.removeEventListener("resize", closeGenePeek)
-  }, [genePeek, closeGenePeek])
-
-  // Filters or the gene set changed under an open card.
-  useEffect(() => {
-    closeGenePeek()
-  }, [rows, closeGenePeek])
-
-  const resolveGenes = useCallback((annotationId: string, geneName: string) => {
-    const key = pinKey(annotationId, geneName)
-    let p = geneCache.current.get(key)
-    if (!p) {
-      p = resolveGenesByName(annotationId, geneName)
-      geneCache.current.set(key, p)
-      // A failed lookup (resolveGenesByName returns []) must be retried next time.
-      void p.then((genes) => {
-        if (!genes.length) geneCache.current.delete(key)
-      })
-    }
-    return p
-  }, [])
-
-  const onTileEnter = useCallback(
-    (
-      annotationId: string,
-      species: string,
-      source: number,
-      geneName: string,
-      anchorEl: HTMLElement,
-    ) => {
-      cancelClose()
-      const key = `${annotationId}\0${geneName.toLowerCase()}`
-      if (peekKeyRef.current === key) return
-      if (openTimer.current != null) window.clearTimeout(openTimer.current)
-      const token = ++hoverToken.current
-      const delay = peekKeyRef.current ? PEEK_SWITCH_DELAY_MS : PEEK_OPEN_DELAY_MS
-      openTimer.current = window.setTimeout(async () => {
-        openTimer.current = null
-        const genes = await resolveGenes(annotationId, geneName)
-        if (token !== hoverToken.current) return
-        if (!genes.length) return
-        const rect = anchorEl.getBoundingClientRect()
-        peekKeyRef.current = key
-        setGenePeek({
-          annotationId,
-          species,
-          source,
-          localId: genes[0]?.local_id ?? null,
-          geneName,
-          anchorRect: {
-            top: rect.top,
-            left: rect.left,
-            width: rect.width,
-            height: rect.height,
-          },
-        })
-      }, delay)
-    },
-    [cancelClose, resolveGenes],
-  )
-
-  const onTileLeave = useCallback(() => {
-    if (openTimer.current != null) window.clearTimeout(openTimer.current)
-    openTimer.current = null
-    // Invalidate a lookup still in flight; an open card closes after the grace period.
-    hoverToken.current += 1
-    scheduleClose()
-  }, [scheduleClose])
-
-  // --- Pinning -------------------------------------------------------------
-  const onPinGeneCell = useCallback(
-    async (
-      annotationId: string,
-      species: string,
-      source: number,
-      geneName: string,
-    ) => {
-      const key = pinKey(annotationId, geneName)
-      // Synchronous guard: a double click must not start two pins for the same cell.
-      if (!beginPending(key)) return
-      try {
-        const result = await resolveAndTogglePin({
-          annotationId,
-          species,
-          source,
-          geneName,
-        })
-        if (result.status === "error") {
-          toast.error(result.message)
-        } else if (result.status === "pinned" && result.ambiguous > 0) {
-          const n = result.ambiguous
-          toast.message(
-            `${n} gene${n === 1 ? "" : "s"} share this name; pinned the first.`,
-          )
-        }
-      } finally {
-        endPending(key)
-      }
-    },
-    [beginPending, endPending],
-  )
-
-  const onSetPeekGene = useCallback((localId: number | null) => {
-    setGenePeek((prev) => (prev ? { ...prev, localId } : null))
-  }, [])
+  const lengthValues = useMemo(() => (points ? [...points.values()].map((p) => p.length) : null), [points])
 
   return (
-    <div
-      className={cn(
-        "relative flex min-h-0 flex-1 flex-col overflow-hidden",
-        className,
-      )}
-    >
+    <div className={cn("relative flex min-h-0 flex-1 flex-col overflow-hidden", className)}>
       <GenesAnnotationsToolbar
         search={search}
         onSearchChange={onSearchChange}
@@ -356,62 +476,73 @@ export function GenesAnnotationsView({
         taxonLabel={taxonLabel}
         onPatchListFilters={onPatchListFilters}
         showReset={showReset}
-        onReset={onReset}
-        trailing={toolbarTrailing}
+        onReset={onResetAll}
+        lengthValues={oneGene ? lengthValues : null}
+        lengthRange={lengthRange}
+        onLengthRangeChange={setLengthRange}
+        narrow={narrow}
       />
 
-      {loading && !pipeline ? (
-        <GenesTableSkeleton />
-      ) : !rows.length ? (
-        <GenesStateCard
-          icon={<FileText />}
-          title="No annotations match"
-          hint="Try clearing the source, coverage, release, keep or search filters."
-          action={
-            showReset ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onReset}
-              >
-                Reset filters
-              </Button>
-            ) : null
-          }
-        />
-      ) : (
-        <GenesAnnotationsTable
-          rows={rows}
-          geneColumns={activeTerms}
-          termCount={termCount}
-          pinnedKeys={pinnedKeySet}
-          pendingPinKeys={pendingPinKeys}
-          sort={sort}
-          sortDir={sortDir}
-          onSortColumnClick={onSortColumnClick}
-          onPinGeneCell={onPinGeneCell}
-          onTileEnter={onTileEnter}
-          onTileLeave={onTileLeave}
-          peekKey={
-            genePeek
-              ? `${genePeek.annotationId}\0${genePeek.geneName.toLowerCase()}`
-              : null
-          }
-          onScrollClosePeek={genePeek ? closeGenePeek : undefined}
-        />
-      )}
+      <div ref={rootRef} className="relative flex min-h-0 flex-1 overflow-hidden">
+        {loading && !pipeline ? (
+          <GenesTableSkeleton />
+        ) : !annotationItems.length ? (
+          <GenesStateCard
+            icon={<FileText />}
+            title="No annotations match"
+            hint="Try clearing the source, found, release, length, keep or search filters."
+            action={
+              showReset ? (
+                <Button type="button" variant="outline" size="sm" onClick={onResetAll}>
+                  Reset filters
+                </Button>
+              ) : null
+            }
+          />
+        ) : (
+          <GenesAnnotationsTable
+            className="min-w-0"
+            rows={shownRows}
+            geneColumns={geneColumns}
+            termCount={termCount}
+            pinnedKeys={pinnedKeySet}
+            sort={sort}
+            sortDir={sortDir}
+            onSortColumnClick={onSortColumnClick}
+            lengthSort={lengthSort}
+            onLengthSortClick={onLengthSortClick}
+            onOpenRow={onOpenRow}
+            openId={panel?.annotationId ?? null}
+            rowSelection={rowSelection}
+            onToggleRow={onToggleRow}
+            geneSelection={geneSelection}
+            onToggleGene={onToggleGene}
+            busyRows={busyRows}
+            points={oneGene ? points : null}
+            loci={oneGene ? loci : null}
+            lociFetching={lociFetching}
+            onVisibleIdsChange={setVisibleIds}
+            panelOpen={panelLean}
+            narrow={narrow}
+          />
+        )}
 
-      <GenesGenePeekPopover
-        peek={genePeek}
-        adapter={adapter}
-        activeNames={activeNames}
-        termCount={termCount}
-        onClose={closeGenePeek}
-        onSetGene={onSetPeekGene}
-        onPointerEnter={cancelClose}
-        onPointerLeave={scheduleClose}
-      />
+        {panel ? (
+          <GenesAnnotationPanel
+            target={panel}
+            adapter={adapter}
+            activeNames={activeNames}
+            termCount={termCount}
+            onClose={() => setPanel(null)}
+            className={cn(
+              panelDocked
+                ? "shrink-0"
+                : "absolute inset-y-0 right-0 z-30 shadow-[0_8px_24px_-8px_rgba(0,0,0,0.25)]",
+            )}
+            style={{ width: panelW }}
+          />
+        ) : null}
+      </div>
     </div>
   )
 }

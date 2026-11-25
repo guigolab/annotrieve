@@ -73,3 +73,53 @@ export function useGeneLengths(opts: {
     refetch: query.refetch,
   }
 }
+
+/** Column id of the whole-scope cell in `useScopeLengths`. */
+export const SCOPE_COLUMN_ID = "all"
+/** Eukaryota: the scope when the query has no include taxa. */
+const EUKARYOTA = 2759
+
+/**
+ * Gene length over the whole scope, for the pinned "All clades" row: one `/distributions` call
+ * with a single column, so both lenses can show it without fetching every clade.
+ */
+export function useScopeLengths(opts: {
+  enabled: boolean
+  geneNames: string[]
+  includeTaxids: number[]
+  excludeTaxids: number[]
+}) {
+  const { enabled, geneNames, includeTaxids, excludeTaxids } = opts
+  const query = useQuery({
+    queryKey: [
+      "gene-lengths-scope",
+      canonicalNameCsv(geneNames),
+      canonicalTaxidCsv(includeTaxids) ?? "",
+      canonicalTaxidCsv(excludeTaxids) ?? "",
+    ],
+    enabled: enabled && geneNames.length > 0,
+    placeholderData: keepPreviousData,
+    structuralSharing: false,
+    staleTime: 10 * 60 * 1000,
+    retry: lengthsRetry,
+    queryFn: async ({ signal }) => {
+      const res = await searchDistributions(
+        {
+          names: geneNames,
+          columns: [
+            {
+              id: SCOPE_COLUMN_ID,
+              taxids: includeTaxids.length ? includeTaxids : [EUKARYOTA],
+            },
+          ],
+          include_taxids: includeTaxids,
+          exclude_taxids: excludeTaxids,
+          alias: "off",
+        },
+        { signal },
+      )
+      return buildLengthsMatrix([res])
+    },
+  })
+  return { matrix: query.data ?? null, loading: query.isLoading }
+}

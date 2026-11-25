@@ -38,16 +38,16 @@ export function formatShare(part: number, whole: number): string {
 }
 
 /**
- * One grammar from 1 to 50 genes: a tile per gene (coloured by share of the clade) and a
- * clade bar on the right (clade total as the track, matches as the fill). Only the tile
- * size changes with the gene count, and the bar takes whatever width is left over.
+ * One grammar from 1 to 50 genes. Several genes: a tile per gene (share of the clade that has
+ * the name) and a narrow "In clade" column with the clade's size. One gene: no tiles, a
+ * full-width bar per clade instead. Tiles share the width left over, within their tier.
  */
 export type HeatmapDensity = "single" | "comfortable" | "compact" | "dense"
 
 export function heatmapDensity(geneCount: number): HeatmapDensity {
   if (geneCount <= 1) return "single"
   if (geneCount <= 6) return "comfortable"
-  if (geneCount <= 24) return "compact"
+  if (geneCount <= 12) return "compact"
   return "dense"
 }
 
@@ -57,7 +57,7 @@ export interface HeatmapLayout {
   rowH: number
   /** Space between tiles, both ways. */
   gap: number
-  /** Tile width. Tiles never grow past their tier, they only shrink to fit. */
+  /** Tile width: the width left over shared by the genes, within the tier's limits. */
   cellW: number
   /** Column pitch: `cellW + gap`. */
   stride: number
@@ -72,11 +72,11 @@ export interface HeatmapLayout {
   showRank: boolean
   /** Width of the tile columns together (0 for a single gene: the bar says it all). */
   heatW: number
-  /** Space between the tiles and the clade bar. */
+  /** Space between the tiles and the right-hand column. */
   barGap: number
-  /** Width of the clade bar column; it absorbs the leftover width. */
+  /** Right-hand column: "In clade" for several genes, the full bar for one gene. */
   barW: number
-  /** Longest a track can be (the largest clade). */
+  /** Longest a track can be (single gene only). */
   trackMax: number
 }
 
@@ -88,28 +88,35 @@ interface Tier {
   radius: number
 }
 
-const TAXON_W = 208
+const TAXON_W = 260
+/** Clade column on a phone-width matrix. */
+const TAXON_W_NARROW = 140
+/** Below this viewport width the matrix uses the narrow clade column. */
+const NARROW_VIEW_W = 640
 /** Room for the "1,068 / 2,139" label after a track. */
 export const HEATMAP_BAR_LABEL_W = 104
+/** The "In clade" column beside the tiles. */
+export const IN_CLADE_W = 120
 const BAR_PAD = 12
 const BAR_MIN = 168
 const BAR_MAX = 1400
-const BAR_GAP = 16
+const BAR_GAP = 12
+/** Counts are drawn inside a tile only from this width. */
+const COUNT_MIN_W = 56
 
 const TIERS: Record<HeatmapDensity, Tier> = {
   single: { rowH: 44, gap: 4, maxW: 0, minW: 0, radius: 4 },
-  comfortable: { rowH: 40, gap: 3, maxW: 64, minW: 40, radius: 4 },
-  compact: { rowH: 34, gap: 3, maxW: 40, minW: 20, radius: 3 },
-  dense: { rowH: 28, gap: 2, maxW: 18, minW: 14, radius: 2 },
+  comfortable: { rowH: 40, gap: 4, maxW: 200, minW: 56, radius: 4 },
+  compact: { rowH: 36, gap: 3, maxW: 120, minW: 40, radius: 3 },
+  dense: { rowH: 30, gap: 2, maxW: 74, minW: 40, radius: 2 },
 }
 
 const MONO_CHAR_W = 6.9
 const COUNT_CHAR_W = 6.6
 
 /**
- * Layout for the on-screen matrix. `viewW` is the scroll viewport's width. Tiles keep
- * their tier's size and only shrink when the matrix would not leave the clade bar its
- * minimum; the bar column takes the rest.
+ * Layout for the on-screen matrix. `viewW` is the scroll viewport's width. Without a measured
+ * width (exports, first paint) tiles use their tier's lower size.
  */
 export function heatmapLayout(input: {
   geneCount: number
@@ -123,23 +130,26 @@ export function heatmapLayout(input: {
   const tier = TIERS[density]
   const count = Math.max(1, geneCount)
   const single = density === "single"
+  const taxonW = viewW > 0 && viewW < NARROW_VIEW_W ? TAXON_W_NARROW : TAXON_W
 
-  let cellW = tier.maxW
+  let cellW = single ? 0 : tier.minW
   if (!single && viewW > 0) {
-    const room = viewW - TAXON_W - BAR_GAP - BAR_MIN
+    const room = viewW - taxonW - BAR_GAP - IN_CLADE_W
     const fit = Math.floor(room / count) - tier.gap
     // Past the tier's floor the matrix scrolls sideways instead of shrinking further.
     cellW = Math.max(tier.minW, Math.min(tier.maxW, fit))
   }
-  // Without a measured width (exports, first paint) use the tier's own size.
 
   const stride = cellW + tier.gap
   const heatW = single ? 0 : count * stride
   const barGap = single ? 0 : BAR_GAP
-  const rest = viewW > 0 ? viewW - TAXON_W - heatW - barGap : BAR_MIN
-  const barW = Math.round(Math.max(BAR_MIN, Math.min(BAR_MAX, rest)))
+  const barW = single
+    ? Math.round(
+        Math.max(BAR_MIN, Math.min(BAR_MAX, viewW > 0 ? viewW - taxonW : BAR_MIN)),
+      )
+    : IN_CLADE_W
 
-  const rotateHeaders = density === "compact" || density === "dense"
+  const rotateHeaders = density === "dense" || cellW < 56
   const headerH = single
     ? 40
     : rotateHeaders
@@ -149,16 +159,15 @@ export function heatmapLayout(input: {
             Math.min(124, Math.min(longestName, 18) * MONO_CHAR_W + 32),
           ),
         )
-      : 52
+      : 40
 
   const showCounts =
     !single &&
-    density !== "dense" &&
-    cellW >= Math.ceil(maxCountChars * COUNT_CHAR_W) + 8
+    cellW >= Math.max(COUNT_MIN_W, Math.ceil(maxCountChars * COUNT_CHAR_W) + 8)
 
   return {
     density,
-    taxonW: TAXON_W,
+    taxonW,
     rowH: tier.rowH,
     gap: tier.gap,
     cellW,

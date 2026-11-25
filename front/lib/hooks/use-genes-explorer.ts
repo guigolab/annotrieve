@@ -31,6 +31,14 @@ import {
 } from "@/lib/hooks/use-genes-url-sync"
 import { useGenesHits } from "@/lib/hooks/use-genes-hits"
 import { useFlattenedTreeStore } from "@/lib/stores/flattened-tree"
+import { useCompareStore } from "@/lib/genes/compare-store"
+import {
+  decodeSelection,
+  encodeSelection,
+  hydrateSelection,
+  selectionMatches,
+  type SelectionRef,
+} from "@/lib/genes/selection-url"
 
 /** Stable empty list so memo deps keyed on the hit terms do not churn before data arrives. */
 const EMPTY_TERMS: HitTerm[] = []
@@ -79,6 +87,10 @@ export function useGenesExplorer() {
   const excludeTaxids = useMemo(() => excludeTaxidsOf({ excludeTaxa }), [excludeTaxa])
 
   const pendingUrl = useRef<GenesHydratePayload | null>(null)
+  /** A shared link's selection, rebuilt once the hits can name the organisms. */
+  const pendingSel = useRef<SelectionRef[] | null>(null)
+  const pins = useCompareStore((s) => s.pins)
+  const selEncoded = useMemo(() => encodeSelection(pins), [pins])
 
   const flatNodes = useFlattenedTreeStore((s) => s.flatNodes)
   const fetchFlattenedTree = useFlattenedTreeStore((s) => s.fetchFlattenedTree)
@@ -121,6 +133,10 @@ export function useGenesExplorer() {
         sortDir: parsed.sortDir,
         search: parsed.search,
       })
+      const refs = decodeSelection(parsed.raw.sel)
+      if (refs.length && !selectionMatches(useCompareStore.getState().pins, refs)) {
+        pendingSel.current = refs
+      }
       setUrlReady(true)
     },
     [hydrateFromUrl, setUrlReady],
@@ -143,6 +159,17 @@ export function useGenesExplorer() {
     if (!hits || !taxonIndex.size) return null
     return createClientHitsAdapter(hits, taxonIndex, includeTaxids)
   }, [hits, taxonIndex, includeTaxids])
+
+  // Rebuild a shared selection; species names come from the hits when the annotation is there.
+  useEffect(() => {
+    const refs = pendingSel.current
+    if (!refs || (queryNames.length && !hits)) return
+    pendingSel.current = null
+    const byId = new Map(
+      (hits?.rows ?? []).map((r) => [r[0], { species: r[7] ?? "Unknown organism", source: r[2] }]),
+    )
+    void hydrateSelection(refs, (id) => byId.get(id) ?? null)
+  }, [hits, queryNames.length])
 
   const termCount = useMemo(
     () => adapter?.termCount(excluded) ?? 0,
@@ -356,6 +383,7 @@ export function useGenesExplorer() {
       sort,
       sortDir,
       search,
+      sel: selEncoded,
       ready: urlReady,
     },
     onHydrate,
@@ -448,6 +476,7 @@ export function useGenesExplorer() {
     setUnit,
     setCells,
     toggleExpanded,
+    setExpanded,
     resetViewFilters,
   }
 }

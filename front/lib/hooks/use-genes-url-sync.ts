@@ -115,6 +115,8 @@ export function useGenesUrlSync(
     sort: AnnotationsSort | null
     sortDir: AnnotationsSortDir
     search: string
+    /** Encoded selection (`sel=`). */
+    sel: string
     ready: boolean
   },
   onHydrate: (parsed: GenesHydratePayload) => void,
@@ -195,6 +197,7 @@ export function useGenesUrlSync(
     state.sort,
     state.sortDir,
     state.search,
+    state.sel,
     state.ready,
     pathname,
     router,

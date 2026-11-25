@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { createJSONStorage, persist } from "zustand/middleware"
 
 export type PinMode = "inspect" | "pin"
 
@@ -75,6 +76,12 @@ function toPin(input: PinGeneInput): TranscriptPin {
 
 interface CompareState {
   pins: TranscriptPin[]
+  /**
+   * Transcript the structure view drew for each pin (`pin.transcriptId`, or the longest it
+   * picked). Kept here so the header Download sends what was drawn from any level.
+   */
+  resolved: Record<string, string | null>
+  setResolved: (map: Record<string, string | null>) => void
   pinMode: PinMode
   pinGene: (input: PinGeneInput) => boolean
   pinMany: (inputs: PinGeneInput[]) => { added: number; truncated: boolean }
@@ -87,9 +94,24 @@ interface CompareState {
   setPinMode: (mode: PinMode) => void
 }
 
-export const useCompareStore = create<CompareState>((set, get) => ({
+export const useCompareStore = create<CompareState>()(
+  persist(
+    (set, get) => ({
   pins: [],
+  resolved: {},
   pinMode: "inspect",
+
+  setResolved: (map) => {
+    const prev = get().resolved
+    const keys = Object.keys(map)
+    if (
+      keys.length === Object.keys(prev).length &&
+      keys.every((k) => prev[k] === map[k])
+    ) {
+      return
+    }
+    set({ resolved: map })
+  },
 
   pinGene: (input) => {
     const id = pinIdFor(input.annotationId, input.localId)
@@ -158,4 +180,13 @@ export const useCompareStore = create<CompareState>((set, get) => ({
   clearPins: () => set({ pins: [] }),
 
   setPinMode: (mode) => set({ pinMode: mode }),
-}))
+    }),
+    {
+      name: "annotrieve.genes.selection",
+      version: 1,
+      storage: createJSONStorage(() => localStorage),
+      // Only the selection itself; resolved transcripts are recomputed from the GFF.
+      partialize: (state) => ({ pins: state.pins }),
+    },
+  ),
+)

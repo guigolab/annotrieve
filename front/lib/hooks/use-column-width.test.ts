@@ -4,7 +4,7 @@ import { test } from "node:test"
 import { COLUMN_MAX_W, COLUMN_MIN_W, columnWidth, SINGLE_COLUMN_MAX_W } from "@/lib/hooks/use-column-width"
 
 test("few genes share the room, up to a cap", () => {
-  assert.equal(columnWidth(900, 3), 300)
+  assert.equal(columnWidth(900, 3), COLUMN_MAX_W)
   assert.equal(columnWidth(600, 3), 200)
   assert.equal(columnWidth(5000, 2), COLUMN_MAX_W)
 })

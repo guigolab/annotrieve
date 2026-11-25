@@ -60,12 +60,13 @@ describe("sequencesDownloadReady", () => {
 })
 
 describe("buildSequencesBody", () => {
-  it("returns null when any transcript is missing", () => {
+  it("leaves the transcript to the server when none was drawn", () => {
     const pins = [pin(1), pin(2)]
-    assert.equal(
-      buildSequencesBody(pins, { [pins[0]!.id]: "t1" }, { action: "cds" }),
-      null,
-    )
+    const body = buildSequencesBody(pins, { [pins[0]!.id]: "t1" }, { action: "cds" })
+    assert.deepEqual(body?.loci, [
+      { locus_ref: `${pins[0]!.annotationId}:${pins[0]!.localId}`, transcript_id: "t1" },
+      { locus_ref: `${pins[1]!.annotationId}:${pins[1]!.localId}` },
+    ])
     assert.equal(buildSequencesBody([], {}, { action: "cds" }), null)
   })
 

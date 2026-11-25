@@ -34,8 +34,9 @@ export function clampBufferBp(raw: number | string | null | undefined): number {
 }
 
 /**
- * Build a `/downloads` body from Compare pins and the resolved transcript map.
- * Returns null when any pin lacks a resolved transcript id.
+ * Build a `/downloads` body from the selection and the transcripts the structure view drew.
+ * A pin whose transcript is not known yet (its GFF was never drawn) is sent without one, so
+ * the server picks its longest transcript. Returns null for an empty selection.
  */
 export function buildSequencesBody(
   pins: readonly TranscriptPin[],
@@ -45,12 +46,9 @@ export function buildSequencesBody(
   if (!pins.length) return null
   const loci: SequencesLocus[] = []
   for (const pin of pins) {
-    const transcriptId = resolvedTranscripts[pin.id]
-    if (!transcriptId) return null
-    loci.push({
-      locus_ref: `${pin.annotationId}:${pin.localId}`,
-      transcript_id: transcriptId,
-    })
+    const transcriptId = pin.transcriptId ?? resolvedTranscripts[pin.id]
+    const locus_ref = `${pin.annotationId}:${pin.localId}`
+    loci.push(transcriptId ? { locus_ref, transcript_id: transcriptId } : { locus_ref })
   }
   const action = params.action
   const buffer_bp =

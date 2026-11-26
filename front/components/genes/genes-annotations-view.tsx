@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { FileText } from "lucide-react"
 import { toast } from "sonner"
 
@@ -93,6 +93,8 @@ interface GenesAnnotationsViewProps {
   controls: GenesAnnotationsControls
   sorting: GenesAnnotationsSorting
   onOpenSelection: () => void
+  /** This tab's Download button (built by the page, which knows the scope). */
+  download?: ReactNode
   loading?: boolean
   className?: string
 }
@@ -116,6 +118,7 @@ export function GenesAnnotationsView({
   controls,
   sorting,
   onOpenSelection,
+  download,
   taxonIndex,
   loading,
   className,
@@ -460,6 +463,7 @@ export function GenesAnnotationsView({
   return (
     <div className={cn("relative flex min-h-0 flex-1 flex-col overflow-hidden", className)}>
       <GenesAnnotationsToolbar
+        download={download}
         search={search}
         onSearchChange={onSearchChange}
         keep={keep}

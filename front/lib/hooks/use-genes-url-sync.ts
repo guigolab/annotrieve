@@ -29,10 +29,8 @@ import {
   type GenesUrlState,
 } from "@/lib/genes/url"
 import {
-  DEFAULT_CELL_MODE,
   DEFAULT_COUNT_UNIT,
   resolveViewFromUrl,
-  type CellMode,
   type CountUnit,
   type GenesView,
 } from "@/lib/genes/view"
@@ -49,7 +47,6 @@ export type GenesHydratePayload = {
   viewRank: string | null
   view: GenesView
   unit: CountUnit
-  cells: CellMode
   keep: KeepPolicy
   group: GroupMode
   sort: AnnotationsSort | null
@@ -80,7 +77,6 @@ function payloadFromSearchParams(
     viewRank: raw.viewRank,
     view: resolveViewFromUrl({ view: raw.view }),
     unit: raw.unit ?? DEFAULT_COUNT_UNIT,
-    cells: raw.cells ?? DEFAULT_CELL_MODE,
     keep: raw.keep ?? DEFAULT_KEEP,
     group: raw.group ?? DEFAULT_GROUP,
     sort,
@@ -109,8 +105,7 @@ export function useGenesUrlSync(
     viewRank: string | null
     view: GenesView
     unit: CountUnit
-    cells: CellMode
-    keep: KeepPolicy
+      keep: KeepPolicy
     group: GroupMode
     sort: AnnotationsSort | null
     sortDir: AnnotationsSortDir
@@ -191,7 +186,6 @@ export function useGenesUrlSync(
     state.viewRank,
     state.view,
     state.unit,
-    state.cells,
     state.keep,
     state.group,
     state.sort,

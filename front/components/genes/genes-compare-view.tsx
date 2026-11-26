@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useState, type ReactNode } from "react"
 import { Pin } from "lucide-react"
 
 import {
@@ -22,11 +22,13 @@ const ZOOM_STEP = 1.5
 
 interface GenesCompareViewProps {
   onGoToAnnotations: () => void
+  /** This tab's Download button. */
+  download?: ReactNode
   className?: string
 }
 
 /** Selection: the gene models ticked in Annotations, drawn side by side ("Gene structures"). */
-export function GenesCompareView({ onGoToAnnotations, className }: GenesCompareViewProps) {
+export function GenesCompareView({ onGoToAnnotations, download, className }: GenesCompareViewProps) {
   const pins = useCompareStore((s) => s.pins)
   const unpin = useCompareStore((s) => s.unpin)
   const clearPins = useCompareStore((s) => s.clearPins)
@@ -105,6 +107,7 @@ export function GenesCompareView({ onGoToAnnotations, className }: GenesCompareV
         onZoomOut={zoomOut}
         onZoomIn={zoomIn}
         onClear={onClear}
+        download={download}
       />
 
       <GenesCompareTracks

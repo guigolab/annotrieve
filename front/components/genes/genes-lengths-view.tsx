@@ -1,21 +1,27 @@
 "use client"
 
-import { useMemo, useRef, type CSSProperties } from "react"
+import { useCallback, useMemo, useRef, useState, type CSSProperties } from "react"
 import { Ruler } from "lucide-react"
 
 import { GenesErrorAlert } from "@/components/genes/genes-error-alert"
 import { GeneAxis } from "@/components/genes/genes-gene-axis"
-import { LengthViolinCell } from "@/components/genes/genes-length-cell"
-import {
-  HeatmapFloatingTooltip,
-  TaxonCell,
-  useScrollShadows,
-  type CladeSize,
-} from "@/components/genes/genes-heatmap-parts"
+import { HeatmapFloatingTooltip, TaxonCell, useScrollShadows } from "@/components/genes/genes-heatmap-parts"
 import { cladeSize } from "@/components/genes/genes-heatmap-table"
+import { LengthViolinCell } from "@/components/genes/genes-length-cell"
+import { GenesGroupBy, GenesScaleControl, GenesScaleHint, type GroupByProps } from "@/components/genes/genes-matrix-controls"
+import { LengthHelp } from "@/components/genes/genes-matrix-help"
 import { GENES_TREE_PAGE_SIZE } from "@/components/genes/genes-overview-constants"
 import { GenesStateCard } from "@/components/genes/genes-state-card"
 import { GenesTableSkeleton } from "@/components/genes/genes-table-skeleton"
+import {
+  DownloadItem,
+  FormatButtons,
+  GenesDownloadButton,
+  GenesHelpButton,
+} from "@/components/genes/genes-view-actions"
+import { GenesViewToolbar } from "@/components/genes/genes-view-toolbar"
+import type { GenesHitsAdapter } from "@/lib/genes/adapter"
+import type { CladeCounts } from "@/lib/genes/clade-counts"
 import {
   columnCell,
   geneAxis,
@@ -25,11 +31,14 @@ import {
   type LengthColumn,
   type LengthsMatrix,
 } from "@/lib/genes/lengths"
-import type { CountUnit } from "@/lib/genes/view"
+import { renderLengthsSvg, renderLengthsTsv } from "@/lib/genes/lengths-export"
+import { downloadPng, downloadSvg, downloadTsv, exportFilename, type MatrixExportRow } from "@/lib/genes/svg-export"
+import { tsvCommentHeader } from "@/lib/genes/tsv-header"
+import { useCladeCounts } from "@/lib/hooks/use-clade-counts"
 import { useColumnWidth } from "@/lib/hooks/use-column-width"
 import { useDomTooltip } from "@/lib/hooks/use-dom-tooltip"
-import { usePhone } from "@/lib/hooks/use-media-query"
 import { SCOPE_COLUMN_ID, useGeneLengths } from "@/lib/hooks/use-gene-lengths"
+import { usePhone } from "@/lib/hooks/use-media-query"
 import type { TaxonomyRows } from "@/lib/hooks/use-taxonomy-rows"
 import { cn } from "@/lib/utils"
 
@@ -42,6 +51,7 @@ const AXIS_H = 22
 const HEADER_H = NAME_H + AXIS_H
 
 interface GenesLengthsViewProps {
+  adapter: GenesHitsAdapter | null
   rows: TaxonomyRows
   /** Columns in display order: one per term; a prefix term pools the names it covers. */
   genes: LengthColumn[]
@@ -50,26 +60,29 @@ interface GenesLengthsViewProps {
   onToggleExpand: (id: string) => void
   includeTaxids: number[]
   excludeTaxids: number[]
+  viewRank: string | null
+  groupBy: GroupByProps
   axisMode: AxisMode
-  unit: CountUnit
+  onAxisModeChange: (mode: AxisMode) => void
   /** Whole-scope lengths for the "All clades" row (`useScopeLengths`). */
   scope: LengthsMatrix | null
-  /** The number under "All clades", as in the Presence lens. */
-  scopeSize: CladeSize | null
-  /** Each clade's size in the count unit, shown under its name. */
-  cladeSizes: Map<string, number>
+  /** The scope's sizes in annotations (catalogue and gene index), under "All clades". */
+  scopeCounts: CladeCounts | null
   onOpenCell?: (nodeId: string, gene: string, opts?: { sortByLength?: boolean }) => void
   onOpenClade?: (nodeId: string) => void
   onOpenName?: (gene: string, opts?: { sortByLength?: boolean }) => void
+  onOpenAll?: () => void
   className?: string
 }
 
+type ImageFormat = "svg" | "png"
+
 /**
- * Overview, Length lens: one row per clade (the rows the Presence lens shows), one column per
- * gene, and in each cell a violin of the gene's length in that clade, on the gene's log axis.
- * A pinned "All clades" row gives the same over the whole scope.
+ * The Length tab: one row per clade (the rows Presence shows), one column per gene, and in each
+ * cell a violin of the gene's length in that clade, on the gene's log axis. "All clades" on top.
  */
 export function GenesLengthsView({
+  adapter,
   rows,
   genes: shown,
   expanded,
@@ -77,14 +90,16 @@ export function GenesLengthsView({
   onToggleExpand,
   includeTaxids,
   excludeTaxids,
+  viewRank,
+  groupBy,
   axisMode,
-  unit,
+  onAxisModeChange,
   scope,
-  scopeSize,
-  cladeSizes,
+  scopeCounts,
   onOpenCell,
   onOpenClade,
   onOpenName,
+  onOpenAll,
   className,
 }: GenesLengthsViewProps) {
   const narrow = usePhone()
@@ -93,6 +108,7 @@ export function GenesLengthsView({
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const { tipRef, onPointerMove, onPointerLeave } = useDomTooltip()
   const { scrolledX, scrolledY, onScroll } = useScrollShadows(scrollRef)
+  const [exporting, setExporting] = useState(false)
 
   const { roots, visible, remaining, loadMore } = rows
   const geneNames = useMemo(() => memberNames(shown), [shown])
@@ -105,25 +121,119 @@ export function GenesLengthsView({
     excludeTaxids,
   })
   const matrix = lengths.matrix
+  // Lengths are per annotation, so the clade sizes are in annotations whatever Presence counts.
+  const cladeCounts = useCladeCounts(adapter, nodeIds, "annotations")
 
   const cellW = useColumnWidth(rootRef, shown.length, TAXON_W)
 
   const axes = useMemo(() => {
     if (!matrix) return []
     const own = shown.map((g) =>
-      geneAxis([
-        ...visible.map((r) => columnCell(matrix, g, r.node.id)),
-        columnCell(scope, g, SCOPE_COLUMN_ID),
-      ]),
+      geneAxis([...visible.map((r) => columnCell(matrix, g, r.node.id)), columnCell(scope, g, SCOPE_COLUMN_ID)]),
     )
     return harmonizeAxes(own, axisMode)
   }, [matrix, scope, shown, visible, axisMode])
 
   const empty = !loading && (!roots.length || !shown.length)
-  const scopeTotal = scope?.clade.get(SCOPE_COLUMN_ID) ?? 0
+  const rankLabel = viewRank ?? roots[0]?.rank ?? "auto"
+
+  // What the files hold: "All clades" and the rows on screen, as shown.
+  const exportData = useMemo(() => {
+    const exportRows: MatrixExportRow[] = visible.map((r, i) => ({
+      id: r.node.id,
+      label: r.node.label,
+      rank: r.node.rank,
+      depth: r.depth,
+      counts: cladeCounts?.[i] ?? { catalogue: 0, indexed: null, named: null },
+    }))
+    const cells = visible.map((r) => shown.map((g) => columnCell(matrix, g, r.node.id)))
+    if (scopeCounts) {
+      exportRows.unshift({ id: "all", label: "All clades", rank: null, depth: 0, summary: true, counts: scopeCounts })
+      cells.unshift(shown.map((g) => columnCell(scope, g, SCOPE_COLUMN_ID)))
+    }
+    return { columns: shown, rows: exportRows, cells }
+  }, [visible, cladeCounts, shown, matrix, scope, scopeCounts])
+
+  const onImage = useCallback(
+    async (format: ImageFormat) => {
+      setExporting(true)
+      try {
+        const svg = renderLengthsSvg({
+          ...exportData,
+          axes,
+          title: `Length · ${shown.length} gene${shown.length === 1 ? "" : "s"} × ${exportData.rows.length} clades`,
+          subtitle: `Grouped by ${rankLabel} · gene length in the annotations that have the name as a gene symbol`,
+        })
+        if (format === "svg") downloadSvg(svg, exportFilename("length", "svg"))
+        else await downloadPng(svg, exportFilename("length", "png"))
+      } finally {
+        setExporting(false)
+      }
+    },
+    [exportData, axes, shown.length, rankLabel],
+  )
+
+  const onTable = useCallback(() => {
+    downloadTsv(
+      renderLengthsTsv(exportData),
+      exportFilename("length", "tsv"),
+      tsvCommentHeader({
+        what: "gene length, one row per clade and gene (bp)",
+        names: shown.map((g) => g.id),
+        includeTaxids,
+        excludeTaxids,
+        dataVersion: adapter?.hits.data_version,
+        extra: [`grouped by ${rankLabel}; rows as shown (All clades, then the clades on screen)`],
+      }),
+    )
+  }, [exportData, shown, includeTaxids, excludeTaxids, adapter, rankLabel])
+
+  const nRows = exportData.rows.length
+  const download = (
+    <GenesDownloadButton
+      label="Download lengths"
+      disabled={empty || loading || !matrix}
+      context={`${shown.length} gene${shown.length === 1 ? "" : "s"} × ${nRows.toLocaleString()} clade rows (All clades and the rows on screen), grouped by ${rankLabel}.`}
+    >
+      <DownloadItem
+        title="Violin grid image"
+        what="The grid as shown, each column on its gene's axis as the Scale sets it."
+      >
+        <FormatButtons
+          formats={[
+            { id: "svg", label: "SVG" },
+            { id: "png", label: "PNG" },
+          ]}
+          disabled={exporting}
+          onPick={(f: ImageFormat) => void onImage(f)}
+        />
+      </DownloadItem>
+      <DownloadItem
+        title="Length summary table"
+        what={`${(nRows * shown.length).toLocaleString()} rows, one per clade and gene: annotations, 5th, 25th, median, 75th, 95th percentile, min, max, mean (bp), share with several copies, two size groups.`}
+      >
+        <FormatButtons formats={[{ id: "tsv", label: "TSV" }]} onPick={() => onTable()} />
+      </DownloadItem>
+    </GenesDownloadButton>
+  )
 
   return (
     <div ref={rootRef} className={cn("relative flex min-h-0 flex-1 flex-col overflow-hidden", className)}>
+      <GenesViewToolbar
+        trailing={
+          <>
+            <GenesHelpButton>
+              <LengthHelp unit="annotations" scope={scopeCounts} />
+            </GenesHelpButton>
+            {download}
+          </>
+        }
+      >
+        <GenesGroupBy {...groupBy} />
+        <GenesScaleControl mode={axisMode} onChange={onAxisModeChange} />
+      </GenesViewToolbar>
+      <GenesScaleHint mode={axisMode} />
+
       {lengths.errorMessage ? (
         <GenesErrorAlert message={lengths.errorMessage} onRetry={() => void lengths.refetch()} />
       ) : null}
@@ -196,7 +306,7 @@ export function GenesLengthsView({
                       taxonW={TAXON_W}
                       rowH={ROW_H}
                       twoLines
-                      size={scopeSize}
+                      size={scopeCounts ? cladeSize("All clades", scopeCounts, "annotations", onOpenAll) : null}
                       summary
                     />
                   </div>
@@ -207,9 +317,8 @@ export function GenesLengthsView({
                         <LengthViolinCell
                           key={g.id}
                           gene={g.name}
-                          clade="all clades"
+                          clade="All clades"
                           cell={cell}
-                          cladeTotal={scopeTotal}
                           width={cellW}
                           height={ROW_H}
                           axis={axes[gi] ?? null}
@@ -221,51 +330,45 @@ export function GenesLengthsView({
                 </div>
               </div>
 
-              {visible.map((row) => {
-                const total = matrix?.clade.get(row.node.id) ?? 0
-                return (
-                  <div key={row.node.id} role="row" className="group/row flex border-b border-border/40 hover:bg-muted/40">
-                    <div className="sticky left-0 z-10 shrink-0 bg-background">
-                      <TaxonCell
-                        nodeId={row.node.id}
-                        label={row.node.label}
-                        rank={row.node.rank}
-                        depth={row.depth}
-                        hasKids={row.node.children.length > 0}
-                        open={expanded.has(row.node.id)}
-                        scrolledX={scrolledX}
-                        taxonW={TAXON_W}
-                        rowH={ROW_H}
-                        twoLines
-                        size={cladeSize(
-                          row.node.label,
-                          cladeSizes.get(row.node.id) ?? 0,
-                          null,
-                          unit,
-                          onOpenClade ? () => onOpenClade(row.node.id) : undefined,
-                        )}
-                        onToggleExpand={onToggleExpand}
-                      />
-                    </div>
-                    {shown.map((g, gi) => {
-                      const cell = columnCell(matrix, g, row.node.id)
-                      return (
-                        <LengthViolinCell
-                          key={g.id}
-                          gene={g.name}
-                          clade={row.node.label}
-                          cell={cell}
-                          cladeTotal={total}
-                          width={cellW}
-                          height={ROW_H}
-                          axis={axes[gi] ?? null}
-                          onOpen={cell && onOpenCell ? () => onOpenCell(row.node.id, g.name, { sortByLength: true }) : undefined}
-                        />
-                      )
-                    })}
+              {visible.map((row, ri) => (
+                <div key={row.node.id} role="row" className="group/row flex border-b border-border/40 hover:bg-muted/40">
+                  <div className="sticky left-0 z-10 shrink-0 bg-background">
+                    <TaxonCell
+                      nodeId={row.node.id}
+                      label={row.node.label}
+                      rank={row.node.rank}
+                      depth={row.depth}
+                      hasKids={row.node.children.length > 0}
+                      open={expanded.has(row.node.id)}
+                      scrolledX={scrolledX}
+                      taxonW={TAXON_W}
+                      rowH={ROW_H}
+                      twoLines
+                      size={
+                        cladeCounts?.[ri]
+                          ? cladeSize(row.node.label, cladeCounts[ri]!, "annotations", onOpenClade ? () => onOpenClade(row.node.id) : undefined)
+                          : null
+                      }
+                      onToggleExpand={onToggleExpand}
+                    />
                   </div>
-                )
-              })}
+                  {shown.map((g, gi) => {
+                    const cell = columnCell(matrix, g, row.node.id)
+                    return (
+                      <LengthViolinCell
+                        key={g.id}
+                        gene={g.name}
+                        clade={row.node.label}
+                        cell={cell}
+                        width={cellW}
+                        height={ROW_H}
+                        axis={axes[gi] ?? null}
+                        onOpen={cell && onOpenCell ? () => onOpenCell(row.node.id, g.name, { sortByLength: true }) : undefined}
+                      />
+                    )
+                  })}
+                </div>
+              ))}
               {remaining > 0 ? (
                 <div className="sticky left-0 p-3">
                   <button

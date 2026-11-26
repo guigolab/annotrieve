@@ -93,7 +93,7 @@ const TAXON_W_NARROW = 140
 /** Below this viewport width the matrix uses the narrow clade column. */
 const NARROW_VIEW_W = 640
 /** Room for the "1,068 / 2,139" label after a track. */
-export const HEATMAP_BAR_LABEL_W = 104
+const HEATMAP_BAR_LABEL_W = 104
 const BAR_PAD = 12
 const BAR_MIN = 168
 const BAR_MAX = 1400

@@ -5,7 +5,7 @@ import type { HitTerm } from "@/lib/api/xrefs-types"
 import type { DecodedHitRow } from "@/lib/genes/hits"
 import type { FlatTreeNode } from "@/lib/api/taxons"
 
-import { heatmapPngExportScale } from "./heatmap-export"
+import { pngExportScale as heatmapPngExportScale } from "./svg-export"
 import { buildTipsByNode, CELL_COLOR_FLOOR, cellColorT, foldNodeCounts, foldNodeSpeciesCounts, tipNameVectors, tipSpeciesVectors, type HeatmapColumn } from "./heatmap"
 
 function row(

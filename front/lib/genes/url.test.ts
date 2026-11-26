@@ -104,14 +104,14 @@ describe("buildGenesQueryString", () => {
     assert.equal(qs, "names=TP53%2CEGFR")
   })
 
-  it("omits view when taxonomy (default)", () => {
+  it("omits view when presence (default)", () => {
     const qs = buildGenesQueryString({
       names: ["TP53"],
       exclude: [],
       sources: new Set([1, 2, 3]),
       coverage: null,
       termCount: 1,
-      view: "taxonomy",
+      view: "presence",
     })
     assert.equal(qs, "names=TP53")
   })
@@ -126,19 +126,6 @@ describe("buildGenesQueryString", () => {
       view: "annotations",
     })
     assert.equal(qs, "names=TP53&view=annotations")
-  })
-
-  it("omits the default cell mode and writes the others", () => {
-    const base = { names: ["TP53"], exclude: [], sources: new Set([1, 2, 3]), coverage: null, termCount: 1 }
-    assert.equal(buildGenesQueryString({ ...base, cells: "presence" }), "names=TP53")
-    assert.equal(buildGenesQueryString({ ...base, cells: "length" }), "names=TP53&cells=length")
-  })
-
-  it("opens old box and distribution links in the Length lens", () => {
-    for (const old of ["box", "dist"]) {
-      const parsed = parseGenesSearchParams(new URLSearchParams(`names=TP53&cells=${old}`))
-      assert.equal(parsed.cells, "length")
-    }
   })
 
   it("omits default unit and writes species", () => {
@@ -240,14 +227,6 @@ describe("buildGenesQueryString", () => {
   })
 })
 
-describe("parseGenesSearchParams cells", () => {
-  it("reads a valid cells param and ignores a bad one", () => {
-    assert.equal(parseGenesSearchParams(new URLSearchParams("names=A&cells=length")).cells, "length")
-    assert.equal(parseGenesSearchParams(new URLSearchParams("names=A&cells=nope")).cells, null)
-    assert.equal(parseGenesSearchParams(new URLSearchParams("names=A")).cells, null)
-  })
-})
-
 describe("parseGenesSearchParams", () => {
   it("reads names, keeps valid prefix terms and drops malformed wildcards", () => {
     const usp = new URLSearchParams(
@@ -288,8 +267,8 @@ describe("parseGenesSearchParams", () => {
 
   it("reads view and rejects invalid values", () => {
     assert.equal(
-      parseGenesSearchParams(new URLSearchParams("view=compare")).view,
-      "compare",
+      parseGenesSearchParams(new URLSearchParams("view=selection")).view,
+      "selection",
     )
     assert.equal(
       parseGenesSearchParams(new URLSearchParams("view=heatmap")).view,

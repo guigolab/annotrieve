@@ -1,6 +1,5 @@
 "use client"
 
-import { useRegisterExport } from "@/lib/genes/export-registry"
 import { useCallback, useMemo, useState } from "react"
 import { Dna } from "lucide-react"
 
@@ -9,26 +8,28 @@ import {
   type HeatmapNameColumn,
   type HeatmapPinned,
 } from "@/components/genes/genes-heatmap-table"
+import { GenesCountControl, GenesGroupBy, type GroupByProps } from "@/components/genes/genes-matrix-controls"
+import { PresenceHelp } from "@/components/genes/genes-matrix-help"
 import { GenesStateCard } from "@/components/genes/genes-state-card"
 import { GenesTableSkeleton } from "@/components/genes/genes-table-skeleton"
+import {
+  DownloadItem,
+  FormatButtons,
+  GenesDownloadButton,
+  GenesHelpButton,
+} from "@/components/genes/genes-view-actions"
+import { GenesViewToolbar } from "@/components/genes/genes-view-toolbar"
 import type { GenesHitsAdapter, ResolvedTerm } from "@/lib/genes/adapter"
+import type { CladeCounts } from "@/lib/genes/clade-counts"
 import type { NodeNameCounts } from "@/lib/genes/heatmap"
 import type { GenesFilter } from "@/lib/genes/filters"
-import {
-  downloadHeatmapPng,
-  downloadHeatmapSvg,
-  downloadHeatmapTsv,
-  heatmapExportFilename,
-  renderHeatmapMatrixTsv,
-  renderHeatmapSvg,
-  renderHeatmapTsv,
-  type HeatmapExportFormat,
-} from "@/lib/genes/heatmap-export"
+import { renderHeatmapMatrixTsv, renderHeatmapSvg, renderHeatmapTsv } from "@/lib/genes/heatmap-export"
 import { reconcileTotals } from "@/lib/genes/heatmap-layout"
+import { downloadPng, downloadSvg, downloadTsv, exportFilename, type MatrixExportRow } from "@/lib/genes/svg-export"
 import { tsvCommentHeader } from "@/lib/genes/tsv-header"
-import { searchableIn, useCladeCoverage } from "@/lib/hooks/use-clade-coverage"
+import { type CountUnit, unitNoun } from "@/lib/genes/view"
+import { useCladeCounts } from "@/lib/hooks/use-clade-counts"
 import type { TaxonomyRows } from "@/lib/hooks/use-taxonomy-rows"
-import type { CountUnit } from "@/lib/genes/view"
 import { cn } from "@/lib/utils"
 
 interface GenesOverviewSectionProps {
@@ -39,11 +40,15 @@ interface GenesOverviewSectionProps {
   loading?: boolean
   onToggleExpand: (id: string) => void
   unit: CountUnit
+  onUnitChange: (unit: CountUnit) => void
   viewRank: string | null
-  /** The columns in display order (the Genes sort); same terms as `adapter.activeTerms`. */
+  groupBy: GroupByProps
+  /** The columns in display order (the typed order); same terms as `adapter.activeTerms`. */
   orderedTerms: ResolvedTerm[]
   /** Pinned "All clades" row, in `orderedTerms` order. */
   pinned?: HeatmapPinned | null
+  includeTaxids: number[]
+  excludeTaxids: number[]
   onOpenCell?: (nodeId: string, gene: string) => void
   onOpenClade?: (nodeId: string) => void
   onOpenName?: (gene: string) => void
@@ -59,7 +64,10 @@ function permute(counts: NodeNameCounts, order: number[]): NodeNameCounts {
   }
 }
 
-/** Taxonomy, presence: how many annotations of each clade have each gene, as a tile heatmap. */
+type ImageFormat = "svg" | "png"
+type TableFormat = "long" | "matrix"
+
+/** The Presence tab: Group by and Count, then the clade × gene heatmap under "All clades". */
 export function GenesOverviewSection({
   adapter,
   filter,
@@ -68,9 +76,13 @@ export function GenesOverviewSection({
   loading,
   onToggleExpand,
   unit,
+  onUnitChange,
   viewRank,
+  groupBy,
   orderedTerms,
   pinned = null,
+  includeTaxids,
+  excludeTaxids,
   onOpenCell,
   onOpenClade,
   onOpenName,
@@ -82,7 +94,6 @@ export function GenesOverviewSection({
     () => (adapter ? adapter.activeTerms(filter.excludeTerms) : []),
     [adapter, filter.excludeTerms],
   )
-
   const order = useMemo(
     () =>
       orderedTerms
@@ -90,190 +101,170 @@ export function GenesOverviewSection({
         .filter((i) => i >= 0),
     [orderedTerms, activeTerms],
   )
+  // `orderedTerms` carries the names as typed; `order` maps them back to the adapter's counts.
+  const columns = useMemo(
+    (): HeatmapNameColumn[] => orderedTerms.map((t) => ({ name: t.name, id: t.id, count: t.count })),
+    [orderedTerms],
+  )
 
-  const columns = useMemo((): HeatmapNameColumn[] => {
-    return order.map((i) => {
-      const t = activeTerms[i]!
-      return { name: t.name, id: t.id, count: t.count }
-    })
-  }, [order, activeTerms])
-
-  const { roots, visible, remaining, total: allRows, loadMore: onLoadMore } = rows
+  const { roots, visible, remaining, loadMore: onLoadMore } = rows
+  const visibleIds = useMemo(() => visible.map((r) => r.node.id), [visible])
 
   const rowCounts = useMemo(() => {
-    if (!adapter || !visible.length) return []
+    if (!adapter || !visibleIds.length) return []
     return adapter
-      .overviewRowCounts(
-        filter.excludeTerms,
-        visible.map((r) => r.node.id),
-        viewRank,
-        unit,
-      )
+      .overviewRowCounts(filter.excludeTerms, visibleIds, viewRank, unit)
       .map((c) => permute(c, order))
-  }, [adapter, filter.excludeTerms, visible, viewRank, unit, order])
+  }, [adapter, filter.excludeTerms, visibleIds, viewRank, unit, order])
 
-  /** Every annotation (or species) of each clade, named or not. */
-  const cladeSizes = useMemo(() => {
-    if (!adapter || !visible.length) return []
-    return reconcileTotals(
-      rowCounts,
-      adapter.cladeTotals(
-        visible.map((r) => r.node.id),
-        unit,
-      ),
-    )
-  }, [adapter, rowCounts, visible, unit])
-
-  // With `/coverage`, a tile is a share of the clade's annotations that carry gene names;
-  // older indexes fall back to the whole clade.
-  const coverage = useCladeCoverage(visible.map((r) => r.node.id), Boolean(adapter))
-  const searchable = useMemo(
-    () => (coverage ? visible.map((r) => searchableIn(coverage.get(r.node.id), unit)) : null),
-    [coverage, visible, unit],
-  )
+  // Sizes from the Annotrieve catalogue and the gene index; tiles are a share of the named ones.
+  const cladeCounts = useCladeCounts(adapter, visibleIds, unit)
   const rowTotals = useMemo(
     () =>
-      searchable
-        ? reconcileTotals(rowCounts, searchable.map((v, i) => v ?? cladeSizes[i] ?? 0))
-        : cladeSizes,
-    [searchable, rowCounts, cladeSizes],
-  )
-  const unsearchable = useMemo(
-    () => (searchable ? searchable.map((v) => v === 0) : null),
-    [searchable],
+      reconcileTotals(
+        rowCounts,
+        visibleIds.map((_, i) => {
+          const c = cladeCounts?.[i]
+          return c ? (c.named ?? c.catalogue) : 0
+        }),
+      ),
+    [rowCounts, visibleIds, cladeCounts],
   )
 
-  const onExportHeatmap = useCallback(
-    async (format: HeatmapExportFormat) => {
-      if (!adapter || !roots.length || !columns.length) return
+  const empty = !loading && (!roots.length || !columns.length)
+  const rankLabel = viewRank ?? roots[0]?.rank ?? "auto"
+  const u = unitNoun(unit)
+
+  // What the files hold: "All clades" and the rows on screen, as shown.
+  const exportData = useMemo(() => {
+    const exportRows: MatrixExportRow[] = visible.map((r, i) => ({
+      id: r.node.id,
+      label: r.node.label,
+      rank: r.node.rank,
+      depth: r.depth,
+      counts: cladeCounts?.[i] ?? { catalogue: rowTotals[i] ?? 0, indexed: null, named: null },
+    }))
+    const exportCounts = [...rowCounts]
+    const bases = [...rowTotals]
+    if (pinned) {
+      exportRows.unshift({ id: "all", label: "All clades", rank: null, depth: 0, summary: true, counts: pinned.counts })
+      exportCounts.unshift({
+        n: pinned.base,
+        byName: pinned.totals.map((t) => t.found),
+        aliasByName: pinned.totals.map((t) => t.aliasOnly),
+      })
+      bases.unshift(pinned.base)
+    }
+    return { columns, rows: exportRows, rowCounts: exportCounts, bases, unit }
+  }, [visible, cladeCounts, rowTotals, rowCounts, pinned, columns, unit])
+
+  const header = useCallback(
+    (what: string) =>
+      tsvCommentHeader({
+        what,
+        names: columns.map((c) => c.id),
+        includeTaxids,
+        excludeTaxids,
+        dataVersion: adapter?.hits.data_version,
+        extra: [`grouped by ${rankLabel}; counted in ${u}; rows as shown (All clades, then the clades on screen)`],
+      }),
+    [columns, includeTaxids, excludeTaxids, adapter, rankLabel, u],
+  )
+
+  const onImage = useCallback(
+    async (format: ImageFormat) => {
       setExporting(true)
       try {
-        const cladeRows = roots.map((node) => ({
-          id: node.id,
-          label: node.label,
-          rank: node.rank,
-        }))
-        const cladeCounts = adapter
-          .overviewRowCounts(
-            filter.excludeTerms,
-            roots.map((r) => r.id),
-            viewRank,
-            unit,
-          )
-          .map((c) => permute(c, order))
-        const cladeTotals = reconcileTotals(
-          cladeCounts,
-          adapter.cladeTotals(
-            roots.map((r) => r.id),
-            unit,
-          ),
-        )
-        // The pinned "All clades" row goes first, as on screen.
-        const exportRows = pinned
-          ? [{ id: "all", label: "All clades", rank: null }, ...cladeRows]
-          : cladeRows
-        const exportCounts = pinned
-          ? [{ n: pinned.base, byName: pinned.totals.map((t) => t.found) }, ...cladeCounts]
-          : cladeCounts
-        const exportTotals = pinned ? [pinned.base, ...cladeTotals] : cladeTotals
-        const truncatedNote =
-          allRows > roots.length
-            ? ` · top ${roots.length} of ${allRows} taxa`
-            : ""
-        if (format === "tsv" || format === "matrix") {
-          const render =
-            format === "matrix" ? renderHeatmapMatrixTsv : renderHeatmapTsv
-          downloadHeatmapTsv(
-            render({
-              columns,
-              rows: exportRows,
-              rowCounts: exportCounts,
-              rowTotals: exportTotals,
-              unit,
-            }),
-            heatmapExportFilename(format),
-            tsvCommentHeader({
-              what: `clades × genes, ${unit} (${format === "matrix" ? "matrix" : "long"})`,
-              names: columns.map((c) => c.id),
-              dataVersion: adapter.hits.data_version,
-              extra: [`grouped by ${viewRank ?? roots[0]?.rank ?? "auto"}`],
-            }),
-          )
-          return
-        }
         const svg = renderHeatmapSvg({
-          columns,
-          activeColumnCount: activeTerms.length,
-          rows: exportRows,
-          rowCounts: exportCounts,
-          rowTotals: exportTotals,
-          unit,
-          shade: "clade",
-          title: `Genes heatmap · ${columns.length} gene${columns.length === 1 ? "" : "s"} across ${roots.length} taxa`,
-          subtitle: `Grouped by ${viewRank ?? roots[0]?.rank ?? "auto"} rank · ${unit} · ${columns.length === 1 ? "bars: share of the clade with the name as a gene symbol" : "tiles: share of the clade with the name as a gene symbol"} · name match, not orthology${truncatedNote}`,
+          ...exportData,
+          title: `Presence · ${columns.length} gene${columns.length === 1 ? "" : "s"} × ${exportData.rows.length} clades`,
+          subtitle: `Grouped by ${rankLabel} · counted in ${u} · name match, not orthology`,
         })
-        const filename = heatmapExportFilename(format)
-        if (format === "svg") {
-          downloadHeatmapSvg(svg, filename)
-          return
-        }
-        await downloadHeatmapPng(svg, filename)
+        if (format === "svg") downloadSvg(svg, exportFilename("presence", "svg"))
+        else await downloadPng(svg, exportFilename("presence", "png"))
       } finally {
         setExporting(false)
       }
     },
-    [
-      adapter,
-      roots,
-      columns,
-      filter.excludeTerms,
-      viewRank,
-      unit,
-      order,
-      pinned,
-      activeTerms.length,
-      allRows,
-    ],
+    [exportData, columns.length, rankLabel, u],
   )
 
-  const empty = !loading && (!roots.length || !columns.length)
-
-  const heatmapExport = useMemo(
-    () =>
-      empty || loading
-        ? null
-        : {
-            formats: ["svg", "png", "tsv", "matrix"],
-            labels: { matrix: "TSV matrix" },
-            run: (format: string) => onExportHeatmap(format as HeatmapExportFormat),
-            busy: exporting,
-          },
-    [empty, loading, exporting, onExportHeatmap],
+  const onTable = useCallback(
+    (format: TableFormat) => {
+      if (format === "long") {
+        downloadTsv(renderHeatmapTsv(exportData), exportFilename("presence", "tsv"), header("presence, one row per clade and gene"))
+      } else {
+        downloadTsv(renderHeatmapMatrixTsv(exportData), exportFilename("presence-matrix", "tsv"), header("presence, clades × genes"))
+      }
+    },
+    [exportData, header],
   )
-  useRegisterExport("heatmap", heatmapExport)
+
+  const nRows = exportData.rows.length
+  const download = (
+    <GenesDownloadButton
+      label="Download heatmap"
+      disabled={empty || loading || !adapter}
+      context={`${columns.length} gene${columns.length === 1 ? "" : "s"} × ${nRows.toLocaleString()} clade rows (All clades and the rows on screen), grouped by ${rankLabel}, counted in ${u}.`}
+    >
+      <DownloadItem
+        title="Heatmap image"
+        what="The matrix as shown, with each tile's share printed and the clade sizes under the names."
+      >
+        <FormatButtons
+          formats={[
+            { id: "svg", label: "SVG" },
+            { id: "png", label: "PNG" },
+          ]}
+          disabled={exporting}
+          onPick={(f: ImageFormat) => void onImage(f)}
+        />
+      </DownloadItem>
+      <DownloadItem
+        title="Table, one row per clade and gene"
+        what={`${(nRows * columns.length).toLocaleString()} rows: clade, rank, gene, found, alias only, with gene names, in Annotrieve, share.`}
+      >
+        <FormatButtons formats={[{ id: "long", label: "TSV" }]} onPick={(f: TableFormat) => onTable(f)} />
+      </DownloadItem>
+      <DownloadItem
+        title="Table as a matrix"
+        what={`${nRows.toLocaleString()} rows, one per clade: with gene names, in Annotrieve, then one column per gene (found).`}
+      >
+        <FormatButtons formats={[{ id: "matrix", label: "TSV" }]} onPick={(f: TableFormat) => onTable(f)} />
+      </DownloadItem>
+    </GenesDownloadButton>
+  )
+
+  const scope: CladeCounts | null = pinned?.counts ?? null
 
   return (
-    <div
-      className={cn(
-        "relative flex min-h-0 flex-1 flex-col overflow-hidden",
-        className,
-      )}
-    >
+    <div className={cn("relative flex min-h-0 flex-1 flex-col overflow-hidden", className)}>
+      <GenesViewToolbar
+        trailing={
+          <>
+            <GenesHelpButton>
+              <PresenceHelp
+                unit={unit}
+                singleGene={columns.length === 1}
+                scope={scope}
+                coverage={scope?.named != null}
+              />
+            </GenesHelpButton>
+            {download}
+          </>
+        }
+      >
+        <GenesGroupBy {...groupBy} />
+        <GenesCountControl unit={unit} onChange={onUnitChange} />
+      </GenesViewToolbar>
+
       {loading ? (
         <GenesTableSkeleton />
       ) : empty ? (
         <GenesStateCard
           icon={<Dna />}
-          title={
-            !roots.length
-              ? "No eukaryotic lineages in these hits."
-              : "No gene names to show."
-          }
-          hint={
-            !roots.length
-              ? "Try broadening the taxonomic scope."
-              : "Add genes in the query bar."
-          }
+          title={!roots.length ? "No eukaryotic lineages in these hits." : "No gene names to show."}
+          hint={!roots.length ? "Try broadening the taxonomic scope." : "Add genes in the query bar."}
         />
       ) : adapter ? (
         <GenesHeatmapTable
@@ -282,8 +273,7 @@ export function GenesOverviewSection({
           rows={visible}
           rowCounts={rowCounts}
           rowTotals={rowTotals}
-          cladeSizes={cladeSizes}
-          unsearchable={unsearchable}
+          cladeCounts={cladeCounts}
           expanded={expanded}
           unit={unit}
           onToggleExpand={onToggleExpand}

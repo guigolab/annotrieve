@@ -37,13 +37,10 @@ import {
 } from "@/lib/genes/release"
 import { GENES_VIEW_RANKS } from "@/lib/genes/tree"
 import {
-  DEFAULT_CELL_MODE,
   DEFAULT_COUNT_UNIT,
   DEFAULT_VIEW,
-  parseCellMode,
   parseCountUnit,
   parseView,
-  type CellMode,
   type CountUnit,
   type GenesView,
 } from "@/lib/genes/view"
@@ -73,8 +70,6 @@ export interface GenesUrlState {
   view: GenesView | null
   /** Count unit; null when missing or invalid. */
   unit: CountUnit | null
-  /** What the Taxonomy cells show; null when missing or invalid. */
-  cells: CellMode | null
   keep: KeepPolicy | null
   group: GroupMode | null
   /**
@@ -155,7 +150,6 @@ export function parseGenesSearchParams(
 
   const view = parseView(searchParams.get("view"))
   const unit = parseCountUnit(searchParams.get("unit"))
-  const cells = parseCellMode(searchParams.get("cells"))
   const keep = parseKeepPolicy(searchParams.get("keep"))
   const group = parseGroupMode(searchParams.get("group"))
   const sort = parseAnnotationsSort(searchParams.get("sort"))
@@ -179,7 +173,6 @@ export function parseGenesSearchParams(
     viewRank,
     view,
     unit,
-    cells,
     keep,
     group,
     sort,
@@ -212,7 +205,6 @@ export function buildGenesQueryString(state: {
   viewRank?: string | null
   view?: GenesView | null
   unit?: CountUnit | null
-  cells?: CellMode | null
   keep?: KeepPolicy | null
   group?: GroupMode | null
   sort?: AnnotationsSort | null
@@ -270,9 +262,6 @@ export function buildGenesQueryString(state: {
     usp.set("view", state.view)
   }
 
-  if (state.cells && state.cells !== DEFAULT_CELL_MODE) {
-    usp.set("cells", state.cells)
-  }
 
   if (state.unit && state.unit !== DEFAULT_COUNT_UNIT) {
     usp.set("unit", state.unit)

@@ -2,18 +2,16 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
 import {
-  DEFAULT_CELL_MODE,
   DEFAULT_VIEW,
-  parseCellMode,
+  GENES_VIEWS,
+  isMatrixView,
   parseView,
   resolveViewFromUrl,
 } from "./view"
 
 describe("parseView", () => {
   it("accepts the allow-listed values", () => {
-    assert.equal(parseView("taxonomy"), "taxonomy")
-    assert.equal(parseView("annotations"), "annotations")
-    assert.equal(parseView("compare"), "compare")
+    for (const v of GENES_VIEWS) assert.equal(parseView(v), v)
   })
 
   it("is case-insensitive and trims", () => {
@@ -25,7 +23,9 @@ describe("parseView", () => {
     assert.equal(parseView(undefined), null)
     assert.equal(parseView(""), null)
     assert.equal(parseView("heatmap"), null)
-    // Links from before the views were merged are not mapped: they open the default view.
+    // Old ids are not mapped: they open the default tab.
+    assert.equal(parseView("taxonomy"), null)
+    assert.equal(parseView("compare"), null)
     assert.equal(parseView("distribution"), null)
     assert.equal(parseView("lengths"), null)
     assert.equal(parseView("grid"), null)
@@ -34,29 +34,17 @@ describe("parseView", () => {
 
 describe("resolveViewFromUrl", () => {
   it("prefers an explicit valid view", () => {
-    assert.equal(resolveViewFromUrl({ view: "compare" }), "compare")
+    assert.equal(resolveViewFromUrl({ view: "selection" }), "selection")
   })
 
-  it("defaults to taxonomy", () => {
+  it("defaults to presence", () => {
+    assert.equal(DEFAULT_VIEW, "presence")
     assert.equal(resolveViewFromUrl({ view: null }), DEFAULT_VIEW)
   })
 })
 
-describe("parseCellMode", () => {
-  it("accepts the two lenses, case-insensitively, and opens old modes in Length", () => {
-    assert.equal(parseCellMode("presence"), "presence")
-    assert.equal(parseCellMode(" Length "), "length")
-    assert.equal(parseCellMode(" Box "), "length")
-    assert.equal(parseCellMode("dist"), "length")
-  })
-
-  it("returns null for missing or unknown values", () => {
-    assert.equal(parseCellMode(null), null)
-    assert.equal(parseCellMode(""), null)
-    assert.equal(parseCellMode("ridge"), null)
-  })
-
-  it("defaults to presence", () => {
-    assert.equal(DEFAULT_CELL_MODE, "presence")
+describe("isMatrixView", () => {
+  it("is true for the two clade × gene tabs only", () => {
+    assert.deepEqual(GENES_VIEWS.filter(isMatrixView), ["presence", "length"])
   })
 })

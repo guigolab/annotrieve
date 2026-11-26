@@ -80,7 +80,7 @@ export const HeatmapFloatingTooltip = forwardRef<HeatmapTooltipHandle>(
     return (
       <div
         role="tooltip"
-        className="pointer-events-none fixed z-50 max-w-xs rounded-md border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md"
+        className="pointer-events-none fixed z-50 max-w-sm rounded-md border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md"
         style={{
           left: tip.x + 12,
           top: tip.y + 12,
@@ -88,7 +88,7 @@ export const HeatmapFloatingTooltip = forwardRef<HeatmapTooltipHandle>(
       >
         <div className="font-medium leading-snug">{tip.primary}</div>
         {tip.secondary ? (
-          <div className="mt-0.5 text-xs text-muted-foreground">
+          <div className="mt-0.5 whitespace-pre-line text-xs text-muted-foreground">
             {tip.secondary}
           </div>
         ) : null}
@@ -149,10 +149,9 @@ export const ColumnHeader = memo(function ColumnHeader({
   )
 })
 
-/** The clade's size under its name, and what clicking it does. */
+/** The clade's size under its name ("5,696 / 8,956"), its tooltip, and what clicking it does. */
 export interface CladeSize {
-  value: number
-  /** Tooltip: what the number counts. */
+  text: string
   primary: string
   secondary?: string
   /** Lists every annotation of the clade. */
@@ -205,14 +204,14 @@ export const TaxonCell = memo(function TaxonCell({
         onClick={size.onOpen}
         data-tip-primary={size.primary}
         data-tip-secondary={size.secondary}
-        aria-label={`${size.primary}. List them`}
+        aria-label={`${size.primary}: ${size.text}. List them`}
         className="rounded-sm tabular-nums underline decoration-dotted decoration-muted-foreground/60 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        {size.value.toLocaleString()}
+        {size.text}
       </button>
     ) : (
       <span className="tabular-nums" data-tip-primary={size.primary} data-tip-secondary={size.secondary}>
-        {size.value.toLocaleString()}
+        {size.text}
       </span>
     )
   ) : null

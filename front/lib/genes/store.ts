@@ -28,9 +28,7 @@ import { taxidsOf } from "@/lib/genes/taxa"
 import { uniqueTerms } from "@/lib/genes/tokenize"
 import {
   DEFAULT_COUNT_UNIT,
-  DEFAULT_CELL_MODE,
   DEFAULT_VIEW,
-  type CellMode,
   type CountUnit,
   type GenesView,
 } from "@/lib/genes/view"
@@ -69,10 +67,8 @@ export interface GenesState {
    * null = auto roots (include taxids / children of Eukaryota).
    */
   viewRank: string | null
-  /** Active lens: distribution | annotations | compare. */
+  /** Active tab. */
   view: GenesView
-  /** What the Taxonomy cells show. */
-  cells: CellMode
   /** Heatmap count unit. */
   unit: CountUnit
   /** Hydrated from URL once. */
@@ -95,7 +91,6 @@ export interface GenesState {
   relabelTaxa: (labelFor: (taxid: number) => string | undefined) => void
   setViewRank: (rank: string | null) => void
   setView: (view: GenesView) => void
-  setCells: (cells: CellMode) => void
   setUnit: (unit: CountUnit) => void
   /**
    * Annotations list Reset: clears list filters, sources, coverage, keep,
@@ -116,7 +111,6 @@ export interface GenesState {
     viewRank: string | null
     view: GenesView
     unit: CountUnit
-    cells: CellMode
     keep: KeepPolicy
     group: GroupMode
     sort: AnnotationsSort | null
@@ -154,7 +148,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
   viewRank: null,
   view: DEFAULT_VIEW,
   unit: DEFAULT_COUNT_UNIT,
-  cells: DEFAULT_CELL_MODE,
   urlReady: false,
 
   setQueryText: (text) => set({ queryText: text }),
@@ -239,7 +232,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
       expanded: new Set(),
     }),
   setView: (view) => set({ view }),
-  setCells: (cells) => set({ cells }),
   setUnit: (unit) => set({ unit }),
   resetViewFilters: () =>
     set({
@@ -271,8 +263,7 @@ export const useGenesStore = create<GenesState>((set, get) => ({
       expanded: new Set(),
       view: DEFAULT_VIEW,
       unit: DEFAULT_COUNT_UNIT,
-      cells: DEFAULT_CELL_MODE,
-    }),
+        }),
 
   hydrateFromUrl: (partial) => {
     const cappedNames =
@@ -299,7 +290,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
       ...(partial.viewRank !== undefined ? { viewRank: partial.viewRank } : {}),
       ...(partial.view !== undefined ? { view: partial.view } : {}),
       ...(partial.unit !== undefined ? { unit: partial.unit } : {}),
-      ...(partial.cells !== undefined ? { cells: partial.cells } : {}),
       ...(partial.keep !== undefined ? { keep: partial.keep } : {}),
       ...(partial.group !== undefined ? { group: partial.group } : {}),
       ...(partial.sort !== undefined ? { sort: partial.sort } : {}),

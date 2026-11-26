@@ -3,7 +3,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 
 import { getCoverage, type CladeCoverage } from "@/lib/api/xrefs"
-import type { CountUnit } from "@/lib/genes/view"
 
 /** The server answers at most this many taxids per call. */
 const CHUNK = 500
@@ -31,21 +30,4 @@ export function useCladeCoverage(nodeIds: string[], enabled = true) {
     },
   })
   return query.data ?? null
-}
-
-/** Searchable count of a clade in the chosen unit (organisms stand in for species). */
-export function searchableIn(c: CladeCoverage | undefined, unit: CountUnit): number | null {
-  if (!c) return null
-  return unit === "species" ? c.n_organisms_with_names : c.n_annotations_with_names
-}
-
-/** Whether the published index records which annotations carry names (one cheap call). */
-export function useCoverageAvailable(): boolean {
-  const query = useQuery({
-    queryKey: ["genes-coverage-available"],
-    staleTime: 60 * 60 * 1000,
-    retry: false,
-    queryFn: ({ signal }) => getCoverage([2759], { signal }),
-  })
-  return query.data?.available === true
 }

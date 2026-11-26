@@ -1,32 +1,24 @@
-export const GENES_VIEWS = ["taxonomy", "annotations", "compare"] as const
+/** The page's tabs, in order. */
+export const GENES_VIEWS = ["presence", "length", "annotations", "selection"] as const
 
 export type GenesView = (typeof GENES_VIEWS)[number]
 
-export const DEFAULT_VIEW: GenesView = "taxonomy"
+export const DEFAULT_VIEW: GenesView = "presence"
 
-/** The Overview lens: share of the clade with the name (presence), or how long it is (length). */
-export const CELL_MODES = ["presence", "length"] as const
-
-export type CellMode = (typeof CELL_MODES)[number]
-
-export const DEFAULT_CELL_MODE: CellMode = "presence"
-
-/** Allow-list parse; returns null when missing or invalid. Old `box` / `dist` links open Length. */
-export function parseCellMode(raw: string | null | undefined): CellMode | null {
-  if (!raw) return null
-  const value = raw.trim().toLowerCase()
-  if (value === "box" || value === "dist") return "length"
-  return (CELL_MODES as readonly string[]).includes(value) ? (value as CellMode) : null
-}
-
-/** What each level is called on the page (the ids stay for old links). */
+/** What each tab is called on the page. */
 export const VIEW_LABELS: Record<GenesView, string> = {
-  taxonomy: "Overview",
+  presence: "Presence",
+  length: "Length",
   annotations: "Annotations",
-  compare: "Selection",
+  selection: "Selection",
 }
 
-/** Heatmap / distribution count unit. */
+/** The two tabs that draw the clade × gene matrix (they share its rows). */
+export function isMatrixView(view: GenesView): view is "presence" | "length" {
+  return view === "presence" || view === "length"
+}
+
+/** Heatmap count unit. */
 export const COUNT_UNITS = ["annotations", "species"] as const
 
 export type CountUnit = (typeof COUNT_UNITS)[number]

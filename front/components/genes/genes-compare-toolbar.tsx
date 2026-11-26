@@ -1,5 +1,6 @@
 "use client"
 
+import type { ReactNode } from "react"
 import { Minus, Plus, SlidersHorizontal } from "lucide-react"
 
 import type { CompareFeatureMode, CompareGrouping } from "@/components/genes/genes-compare-tracks"
@@ -56,6 +57,8 @@ interface GenesCompareToolbarProps {
   onZoomOut: () => void
   onZoomIn: () => void
   onClear: () => void
+  /** Right-aligned: this tab's Download. */
+  download?: ReactNode
   className?: string
 }
 
@@ -79,6 +82,7 @@ export function GenesCompareToolbar({
   onZoomOut,
   onZoomIn,
   onClear,
+  download,
   className,
 }: GenesCompareToolbarProps) {
   // On a phone, Group, Show and View fold into the Display popover.
@@ -93,7 +97,7 @@ export function GenesCompareToolbar({
     </>
   )
   return (
-    <GenesViewToolbar className={className}>
+    <GenesViewToolbar className={className} trailing={download}>
       <p className="mr-1 text-sm">
         <span className="font-medium">Gene structures</span>
         <span className="tabular-nums text-muted-foreground"> · {pinCount.toLocaleString()} model{pinCount === 1 ? "" : "s"}</span>
@@ -156,7 +160,7 @@ export function GenesCompareToolbar({
           </PopoverContent>
         </Popover>
       ) : null}
-      <Button type="button" variant="ghost" size="sm" className="ml-auto h-8 px-2 text-xs text-muted-foreground" onClick={onClear}>
+      <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs text-muted-foreground" onClick={onClear}>
         Clear selection
       </Button>
     </GenesViewToolbar>

@@ -3,28 +3,22 @@
 import { memo, useMemo } from "react"
 
 import { AXIS_PAD } from "@/components/genes/genes-gene-axis"
+import { describeViolin } from "@/lib/genes/clade-counts"
 import {
   axisTicks,
-  binCoord,
-  describeCell,
-  formatBp,
   isBimodal,
   logPosition,
-  ridgeHeights,
+  violinPath,
+  VIOLIN_MIN_N,
   type LengthCell,
 } from "@/lib/genes/lengths"
 import { cn } from "@/lib/utils"
 
-/** Under this many annotations a violin would invent a shape: draw the median and range only. */
-export const VIOLIN_MIN_N = 5
-/** Share of annotations with several copies past which the tooltip calls it out. */
-export const MULTI_COPY_FLAG = 0.1
 
 interface CellProps {
   gene: string
   clade: string
   cell: LengthCell | undefined
-  cladeTotal: number
   width: number
   height: number
   /** The gene's axis, shared by its whole column. */
@@ -47,27 +41,6 @@ function Empty({ gene, clade, width, height }: Pick<CellProps, "gene" | "clade" 
   )
 }
 
-/** Mirrored outline of the histogram between the axis ends, as an SVG path. */
-function violinPath(
-  hist: number[],
-  axis: { lo: number; hi: number },
-  left: number,
-  plotW: number,
-  mid: number,
-  half: number,
-): string {
-  const from = binCoord(axis.lo)
-  const to = binCoord(axis.hi)
-  const heights = ridgeHeights(hist, from, to, 3, 0.9)
-  if (heights.length < 2) return ""
-  const step = plotW / (heights.length - 1)
-  const top = heights.map((h, i) => `${(left + i * step).toFixed(1)},${(mid - h * half).toFixed(1)}`)
-  const bottom = heights
-    .map((h, i) => `${(left + i * step).toFixed(1)},${(mid + h * half).toFixed(1)}`)
-    .reverse()
-  return `M${top.join("L")}L${bottom.join("L")}Z`
-}
-
 /**
  * A violin on the gene's log axis: the length histogram mirrored around a centre line, the middle
  * half (p25–p75) as a dark bar, the median as a light tick, p5–p95 as a thin whisker. Amber when
@@ -82,20 +55,12 @@ export const LengthViolinCell = memo(function LengthViolinCell(p: CellProps) {
   }, [cell, axis, width, height])
 
   if (!cell || !axis) return <Empty {...p} />
-  const tip = describeCell(p.gene, p.clade, cell, p.cladeTotal)
+  const mid = height / 2
   const w = width - AXIS_PAD * 2
   const x = (v: number) => AXIS_PAD + logPosition(v, axis.lo, axis.hi) * w
-  const mid = height / 2
   const bimodal = isBimodal(cell.hist)
-  const manyCopies = cell.n > 0 && cell.nMulti / cell.n > MULTI_COPY_FLAG
   const few = cell.n < VIOLIN_MIN_N
-  const flags = [
-    bimodal ? "two size groups" : null,
-    manyCopies ? `${Math.round((cell.nMulti / cell.n) * 100)}% with several copies` : null,
-    few ? `only ${cell.n}, so median and range` : null,
-  ].filter(Boolean)
-  const primary = flags.length ? `${tip.primary} · ${flags.join(" · ")}` : tip.primary
-  const secondary = onOpen ? `${tip.secondary} · Click to list them` : tip.secondary
+  const tip = describeViolin({ clade: p.clade, gene: p.gene, cell, bimodal, few, canOpen: Boolean(onOpen) })
 
   const svg = (
     <svg width={width} height={height} aria-hidden className="block">
@@ -137,15 +102,15 @@ export const LengthViolinCell = memo(function LengthViolinCell(p: CellProps) {
     bimodal ? "text-amber-600 dark:text-amber-400" : "text-primary",
     onOpen && "cursor-pointer hover:bg-muted/50",
   )
-  const label = `${primary}. ${secondary}. Median ${formatBp(cell.median)}`
+  const label = `${tip.primary}. ${tip.secondary.replace(/\n/g, ". ")}`
 
   if (onOpen) {
     return (
       <button
         type="button"
         role="gridcell"
-        data-tip-primary={primary}
-        data-tip-secondary={secondary}
+        data-tip-primary={tip.primary}
+        data-tip-secondary={tip.secondary}
         aria-label={label}
         onClick={onOpen}
         className={className}
@@ -158,8 +123,8 @@ export const LengthViolinCell = memo(function LengthViolinCell(p: CellProps) {
   return (
     <div
       role="gridcell"
-      data-tip-primary={primary}
-      data-tip-secondary={secondary}
+      data-tip-primary={tip.primary}
+      data-tip-secondary={tip.secondary}
       tabIndex={0}
       aria-label={label}
       className={className}

@@ -56,7 +56,6 @@ export function useGenesExplorer() {
   const viewRank = useGenesStore((s) => s.viewRank)
   const view = useGenesStore((s) => s.view)
   const unit = useGenesStore((s) => s.unit)
-  const cells = useGenesStore((s) => s.cells)
   const keep = useGenesStore((s) => s.keep)
   const group = useGenesStore((s) => s.group)
   const sort = useGenesStore((s) => s.sort)
@@ -78,7 +77,6 @@ export function useGenesExplorer() {
   const setViewRank = useGenesStore((s) => s.setViewRank)
   const setView = useGenesStore((s) => s.setView)
   const setUnit = useGenesStore((s) => s.setUnit)
-  const setCells = useGenesStore((s) => s.setCells)
   const resetViewFilters = useGenesStore((s) => s.resetViewFilters)
   const hydrateFromUrl = useGenesStore((s) => s.hydrateFromUrl)
   const setUrlReady = useGenesStore((s) => s.setUrlReady)
@@ -125,7 +123,6 @@ export function useGenesExplorer() {
         viewRank: parsed.viewRank,
         view: parsed.view,
         unit: parsed.unit,
-        cells: parsed.cells,
         release: parsed.release,
         keep: parsed.keep,
         group: parsed.group,
@@ -361,7 +358,6 @@ export function useGenesExplorer() {
       viewRank,
       view,
       unit,
-      cells,
       keep,
       group,
       sort,
@@ -438,7 +434,6 @@ export function useGenesExplorer() {
     effectiveViewRank: effectiveRank,
     view,
     unit,
-    cells,
     rankOptions,
     hideAutoRank: includeTaxids.length === 0,
     rankSelectDisabled: rankAllowance.mixed,
@@ -457,7 +452,6 @@ export function useGenesExplorer() {
     setViewRank,
     setView,
     setUnit,
-    setCells,
     toggleExpanded,
     setExpanded,
     resetViewFilters,

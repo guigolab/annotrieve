@@ -84,7 +84,7 @@ describe("useGenesStore selection", () => {
 describe("view", () => {
   beforeEach(() => {
     useGenesStore.setState({
-      view: "taxonomy",
+      view: "presence",
       queryNames: ["TP53"],
       queryText: "",
     })
@@ -101,15 +101,15 @@ describe("view", () => {
   })
 
   it("hydrateFromUrl accepts view", () => {
-    useGenesStore.getState().hydrateFromUrl({ view: "compare" })
-    assert.equal(useGenesStore.getState().view, "compare")
+    useGenesStore.getState().hydrateFromUrl({ view: "selection" })
+    assert.equal(useGenesStore.getState().view, "selection")
   })
 
-  it("clearGeneSet resets view to taxonomy", () => {
-    useGenesStore.getState().setView("compare")
+  it("clearGeneSet resets view to presence", () => {
+    useGenesStore.getState().setView("selection")
     useGenesStore.getState().clearGeneSet()
     const st = useGenesStore.getState()
-    assert.equal(st.view, "taxonomy")
+    assert.equal(st.view, "presence")
     assert.deepEqual(st.queryNames, [])
   })
 })

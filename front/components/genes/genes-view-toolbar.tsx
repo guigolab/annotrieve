@@ -6,12 +6,15 @@ import { cn } from "@/lib/utils"
 
 interface GenesViewToolbarProps {
   children: ReactNode
+  /** Right-aligned: the tab's "How to read" and Download. */
+  trailing?: ReactNode
   className?: string
 }
 
-/** Slim single-row toolbar wrapper shared by Genes views. */
+/** The one toolbar row every tab draws: its own controls, then help and download on the right. */
 export function GenesViewToolbar({
   children,
+  trailing,
   className,
 }: GenesViewToolbarProps) {
   return (
@@ -22,6 +25,7 @@ export function GenesViewToolbar({
       )}
     >
       {children}
+      {trailing ? <div className="ml-auto flex shrink-0 items-center gap-1">{trailing}</div> : null}
     </div>
   )
 }

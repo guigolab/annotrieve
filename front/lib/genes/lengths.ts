@@ -179,20 +179,29 @@ export function isBimodal(hist: number[], minTotal = 10): boolean {
 }
 
 /** Plain-language summary of a cell for tooltips. */
-export function describeCell(
-  gene: string,
-  cladeLabel: string,
-  cell: LengthCell,
-  cladeTotal: number,
-): { primary: string; secondary: string } {
-  const share = cladeTotal > 0 ? ` of ${cladeTotal.toLocaleString()}` : ""
-  const multi = cell.nMulti > 0 ? ` · ${cell.nMulti.toLocaleString()} with several copies` : ""
-  return {
-    primary: `${gene} in ${cladeLabel} · median ${formatBp(cell.median)}`,
-    secondary:
-      `${cell.n.toLocaleString()}${share} annotations${multi} · ` +
-      `${formatBp(cell.min)} – ${formatBp(cell.max)}, middle half ${formatBp(cell.p25)} – ${formatBp(cell.p75)}, mean ${formatBp(cell.mean)}`,
-  }
+/** Under this many annotations a violin would invent a shape: draw the median and range only. */
+export const VIOLIN_MIN_N = 5
+
+/**
+ * The outline of a violin: the smoothed histogram between the axis ends, mirrored around `mid`,
+ * as an SVG path (empty when there is nothing to draw). Shared by the screen and the image export.
+ */
+export function violinPath(
+  hist: number[],
+  axis: { lo: number; hi: number },
+  left: number,
+  plotW: number,
+  mid: number,
+  half: number,
+): string {
+  const heights = ridgeHeights(hist, binCoord(axis.lo), binCoord(axis.hi), 3, 0.9)
+  if (heights.length < 2) return ""
+  const step = plotW / (heights.length - 1)
+  const top = heights.map((h, i) => `${(left + i * step).toFixed(1)},${(mid - h * half).toFixed(1)}`)
+  const bottom = heights
+    .map((h, i) => `${(left + i * step).toFixed(1)},${(mid + h * half).toFixed(1)}`)
+    .reverse()
+  return `M${top.join("L")}L${bottom.join("L")}Z`
 }
 
 // --- gene × clade grid ------------------------------------------------------------------------
@@ -274,7 +283,7 @@ export const AXIS_MODES = ["span", "own", "common"] as const
 export type AxisMode = (typeof AXIS_MODES)[number]
 export const DEFAULT_AXIS_MODE: AxisMode = "span"
 
-/** One line of help per axis mode, shown in the Overview's Display popover. */
+/** One line of help per axis mode, shown under the Length tab's toolbar. */
 export const AXIS_MODE_HINT: Record<AxisMode, string> = {
   span: "Every gene's log scale is as wide as the widest one, so equal widths mean equal spread. Positions still differ between genes: read each scale under the name.",
   own: "Each gene's log scale is fitted to its own lengths, so every violin uses its full column.",

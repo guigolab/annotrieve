@@ -2,22 +2,24 @@
 
 import { useCallback, useState } from "react"
 
-import { GenesCaveatLine } from "@/components/genes/genes-caveat"
+import { GenesAnnotationsDownload } from "@/components/genes/genes-annotations-download"
+import { GenesCaveatLine, GenesCaveatPill } from "@/components/genes/genes-caveat"
 import { GenesCopyLink } from "@/components/genes/genes-copy-link"
 import { GenesCompareView } from "@/components/genes/genes-compare-view"
-import { GenesDownloadMenu } from "@/components/genes/genes-download-menu"
 import { GenesEmptyState } from "@/components/genes/genes-empty-state"
 import { GenesErrorAlert } from "@/components/genes/genes-error-alert"
 import { GenesAnnotationsView } from "@/components/genes/genes-annotations-view"
 import { GenesTaxonomyView } from "@/components/genes/genes-taxonomy-view"
 import { GenesPrefixSheet } from "@/components/genes/genes-prefix-sheet"
 import { GenesQueryBarConnected } from "@/components/genes/genes-query-bar"
-import { GenesStepNav } from "@/components/genes/genes-step-nav"
+import { GenesSelectionDownload } from "@/components/genes/genes-selection-download"
+import { GenesTabs } from "@/components/genes/genes-tabs"
 import { GenesZeroHitsBanner } from "@/components/genes/genes-zero-hits-banner"
 import { useCompareStore } from "@/lib/genes/compare-store"
 import { SCOPE_CELL_TAXID } from "@/lib/genes/filters"
 import { useListIntent } from "@/lib/genes/list-intent"
 import { useGeneSetActions } from "@/lib/hooks/use-gene-set-input"
+import { isMatrixView } from "@/lib/genes/view"
 import { useGenesExplorer } from "@/lib/hooks/use-genes-explorer"
 import { cn } from "@/lib/utils"
 
@@ -28,8 +30,8 @@ const IDLE_SUMMARY =
  * Client entry of the Genes page. It reads the URL (`useSearchParams`), so the route's
  * `page.tsx` renders it inside a Suspense boundary.
  *
- * Three levels, one funnel: Overview (clades × genes) → Annotations (the GFFs behind a tile)
- * → Selection (the gene models ticked there). The header is the same on every level.
+ * Four tabs under one query: Presence and Length (clades × genes), Annotations (the GFFs) and
+ * Selection (the gene models ticked there). Each tab has its own toolbar, help and download.
  */
 export function GenesPageContent() {
   const explorer = useGenesExplorer()
@@ -131,7 +133,12 @@ export function GenesPageContent() {
       </p>
 
       <header className="z-10 shrink-0 border-b border-border/60 bg-background/95 supports-[backdrop-filter]:bg-background/75 backdrop-blur-sm">
-        <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-2 px-3 py-2 sm:px-4 lg:px-6">
+        <div
+          className={cn(
+            "mx-auto flex w-full max-w-[1400px] flex-col gap-2 px-3 pt-2 sm:px-4 lg:px-6",
+            explorer.showResults ? "pb-0" : "pb-2",
+          )}
+        >
           <h1 className="sr-only">Genes</h1>
           {!explorer.showResults ? (
             <p className="text-sm text-muted-foreground">{IDLE_SUMMARY}</p>
@@ -170,7 +177,7 @@ export function GenesPageContent() {
           ) : null}
 
           {explorer.showResults ? (
-            <GenesStepNav
+            <GenesTabs
               view={explorer.view}
               onViewChange={setView}
               counts={{
@@ -181,18 +188,8 @@ export function GenesPageContent() {
               }}
               trailing={
                 <>
+                  <GenesCaveatPill />
                   <GenesCopyLink />
-                  <GenesDownloadMenu
-                    view={explorer.view}
-                    onViewChange={setView}
-                    adapter={explorer.adapter}
-                    pipeline={explorer.annotationsPipeline}
-                    activeTerms={explorer.adapterTerms}
-                    includeTaxids={explorer.includeTaxids}
-                    excludeTaxids={explorer.excludeTaxids}
-                    scopeTotal={explorer.overviewAnnotationTotal}
-                    onKeepBestPerSpecies={onKeepBest}
-                  />
                 </>
               }
             />
@@ -228,8 +225,9 @@ export function GenesPageContent() {
             className="mx-auto flex min-h-0 w-full max-w-[1400px] flex-1 flex-col overflow-hidden px-3 sm:px-4 lg:px-6"
           >
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              {explorer.view === "taxonomy" ? (
+              {isMatrixView(explorer.view) ? (
                 <GenesTaxonomyView
+                  view={explorer.view}
                   className="h-full min-h-0"
                   adapter={explorer.adapter}
                   filter={explorer.filter}
@@ -238,8 +236,6 @@ export function GenesPageContent() {
                   setExpanded={explorer.setExpanded}
                   loading={explorer.isLoading}
                   onToggleExpand={explorer.toggleExpanded}
-                  mode={explorer.cells}
-                  onModeChange={explorer.setCells}
                   unit={explorer.unit}
                   onUnitChange={explorer.setUnit}
                   includeTaxids={explorer.includeTaxids}
@@ -293,14 +289,26 @@ export function GenesPageContent() {
                     sortDir: explorer.sortDir,
                     onSortChange: explorer.setSort,
                   }}
-                  onOpenSelection={() => setView("compare")}
+                  onOpenSelection={() => setView("selection")}
+                  download={
+                    <GenesAnnotationsDownload
+                      adapter={explorer.adapter}
+                      pipeline={explorer.annotationsPipeline}
+                      activeTerms={explorer.adapterTerms}
+                      includeTaxids={explorer.includeTaxids}
+                      excludeTaxids={explorer.excludeTaxids}
+                      scopeTotal={explorer.overviewAnnotationTotal}
+                      onKeepBestPerSpecies={onKeepBest}
+                    />
+                  }
                 />
               ) : null}
 
-              {explorer.view === "compare" ? (
+              {explorer.view === "selection" ? (
                 <GenesCompareView
                   className="h-full min-h-0"
                   onGoToAnnotations={onGoToAnnotations}
+                  download={<GenesSelectionDownload />}
                 />
               ) : null}
             </div>

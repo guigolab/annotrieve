@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type PointerEvent } from "react"
 
 import type { GeneTotal } from "@/lib/genes/gene-set-totals"
+import { cladeSizeText, describeCladeSize, describeTile, type CladeCounts } from "@/lib/genes/clade-counts"
 import { cellBackground, cellTextIsDark, type NodeNameCounts } from "@/lib/genes/heatmap"
 import { formatShare, heatmapLayout } from "@/lib/genes/heatmap-layout"
 import type { FlatHitTreeRow } from "@/lib/genes/tree"
@@ -23,8 +24,10 @@ export interface HeatmapPinned {
   totals: GeneTotal[]
   /** What a tile is a share of: the scope's annotations (or species) with gene names. */
   base: number
-  /** The number under "All clades". */
-  size: CladeSize | null
+  /** The scope's sizes (catalogue and gene index). */
+  counts: CladeCounts
+  /** Lists every annotation of the scope. */
+  onOpen?: () => void
 }
 
 interface GenesHeatmapTableProps {
@@ -34,10 +37,8 @@ interface GenesHeatmapTableProps {
   rowCounts: NodeNameCounts[]
   /** Each row's denominator: annotations (or species) with gene names, or the whole clade. */
   rowTotals: number[]
-  /** Every annotation (or species) of each clade, named or not; shown under its name. */
-  cladeSizes?: number[]
-  /** Per row, true when no annotation of the clade carries gene names (null: not known). */
-  unsearchable?: boolean[] | null
+  /** Per row: the clade's sizes in the catalogue and the gene index (null while unknown). */
+  cladeCounts?: (CladeCounts | null)[] | null
   expanded: Set<string>
   unit: CountUnit
   onToggleExpand: (id: string) => void
@@ -59,8 +60,7 @@ export function GenesHeatmapTable({
   rows,
   rowCounts,
   rowTotals,
-  cladeSizes,
-  unsearchable = null,
+  cladeCounts = null,
   expanded,
   unit,
   onToggleExpand,
@@ -113,6 +113,10 @@ export function GenesHeatmapTable({
   const colWin = useVirtualColumns(scrollRef, columns.length, stride, taxonW, 4)
 
   const pinnedH = pinned ? rowH : 0
+  const unsearchable = useMemo(
+    () => (cladeCounts ? cladeCounts.map((c) => c?.named === 0) : null),
+    [cladeCounts],
+  )
 
   const maxTotal = useMemo(
     () =>
@@ -338,8 +342,7 @@ export function GenesHeatmapTable({
                 {rows.map((item, index) => {
                   const { node, depth } = item
                   const counts = rowCounts[index] ?? EMPTY_COUNTS
-                  const searchable = Math.max(rowTotals[index] ?? 0, counts.n)
-                  const size = Math.max(cladeSizes?.[index] ?? searchable, searchable)
+                  const sizes = cladeCounts?.[index] ?? { catalogue: Math.max(rowTotals[index] ?? 0, counts.n), indexed: null, named: null }
                   return (
                     <div
                       key={`${node.id}-${depth}`}
@@ -357,7 +360,7 @@ export function GenesHeatmapTable({
                         taxonW={taxonW}
                         rowH={rowH}
                         twoLines={layout.showRank}
-                        size={cladeSize(node.label, size, unsearchable ? searchable : null, unit, onOpenClade ? () => onOpenClade(node.id) : undefined)}
+                        size={cladeSize(node.label, sizes, unit, onOpenClade ? () => onOpenClade(node.id) : undefined)}
                         onToggleExpand={onToggleExpand}
                       />
                     </div>
@@ -376,6 +379,7 @@ export function GenesHeatmapTable({
                     rowCounts={rowCounts}
                     rowTotals={rowTotals}
                     unsearchable={unsearchable}
+                    cladeCounts={cladeCounts}
                     layout={layout}
                     colStart={colWin.start}
                     colEnd={colWin.end}
@@ -444,28 +448,10 @@ export function GenesHeatmapTable({
   )
 }
 
-/** Tooltip and click of the number under a clade's name. */
-export function cladeSize(
-  label: string,
-  value: number,
-  /** With `/coverage`: how many carry gene names (the tiles' denominator). */
-  searchable: number | null,
-  unit: CountUnit,
-  onOpen?: () => void,
-): CladeSize {
-  const unitLabel = unitNoun(unit)
-  const what =
-    searchable == null
-      ? null
-      : searchable === 0
-        ? "None carry gene names: not found here says nothing"
-        : `${searchable.toLocaleString()} carry gene names; tiles are a share of these`
-  return {
-    value,
-    primary: `${value.toLocaleString()} ${unitLabel} in ${label}`,
-    secondary: [what, onOpen ? "Click to list every annotation" : null].filter(Boolean).join(" · ") || undefined,
-    onOpen,
-  }
+/** The number under a clade's name ("5,696 / 8,956"), its tooltip and its click. */
+export function cladeSize(label: string, counts: CladeCounts, unit: CountUnit, onOpen?: () => void): CladeSize {
+  const d = describeCladeSize(label, counts, unit, Boolean(onOpen))
+  return { text: cladeSizeText(counts), ...d, onOpen }
 }
 
 interface SummaryRowProps {
@@ -487,21 +473,10 @@ interface SummaryRowProps {
 function SummaryRow({ pinned, columns, layout, tableWidth, visibleIndexes, offsetX, unit, scrolledX, onOpenName }: SummaryRowProps) {
   const { taxonW, rowH, stride, cellW, tileH, gap, radius, showCounts, barW, trackMax } = layout
   const single = layout.density === "single"
-  const unitLabel = unitNoun(unit)
   const base = Math.max(1, pinned.base)
 
-  const describe = (name: string, t: GeneTotal) => ({
-    primary: `All clades · ${name}`,
-    secondary: [
-      t.found > 0
-        ? `${t.found.toLocaleString()} of ${pinned.base.toLocaleString()} ${unitLabel} (${formatShare(t.found, base)}) have it as a gene symbol`
-        : `Not found as a gene symbol`,
-      t.aliasOnly ? `+${t.aliasOnly.toLocaleString()} only through an alias` : null,
-      onOpenName && (t.found > 0 || t.aliasOnly > 0) ? "Click to list them" : null,
-    ]
-      .filter(Boolean)
-      .join(" · "),
-  })
+  const describe = (name: string, t: GeneTotal) =>
+    describeTile({ clade: "All clades", gene: name, found: t.found, alias: t.aliasOnly, base: pinned.base, counts: pinned.counts, unit })
 
   const tile = (ci: number) => {
     const col = columns[ci]
@@ -572,7 +547,7 @@ function SummaryRow({ pinned, columns, layout, tableWidth, visibleIndexes, offse
           taxonW={taxonW}
           rowH={rowH}
           twoLines={layout.showRank}
-          size={pinned.size}
+          size={cladeSize("All clades", pinned.counts, unit, pinned.onOpen)}
           summary
         />
       </div>

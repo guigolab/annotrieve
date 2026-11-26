@@ -159,7 +159,8 @@ export function GenesCaveatPill({ className }: { className?: string }) {
           )}
         >
           <Info className="h-3.5 w-3.5" aria-hidden />
-          Name match
+          <span className="hidden sm:inline">Name match</span>
+          <span className="sr-only sm:hidden">Name match, not orthology</span>
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-80 space-y-3 p-3">

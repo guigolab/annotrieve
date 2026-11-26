@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Search, SlidersHorizontal, X } from "lucide-react"
 
 import { GenesCoverageHistogram } from "@/components/genes/genes-coverage-popover"
@@ -48,6 +48,8 @@ function coverageLabel(range: CoverageRange): string {
 }
 
 interface GenesAnnotationsToolbarProps {
+  /** Right-aligned: this tab's Download. */
+  download?: ReactNode
   search: string
   onSearchChange: (q: string) => void
   keep: KeepPolicy
@@ -171,6 +173,7 @@ function LengthFilter({
  * the overview (clade, gene, cell) get their own line only when present.
  */
 export function GenesAnnotationsToolbar({
+  download,
   search,
   onSearchChange,
   keep,
@@ -405,7 +408,10 @@ export function GenesAnnotationsToolbar({
         ) : (
           filters
         )}
-        <div className="ml-auto flex items-center">{reset}</div>
+        <div className="ml-auto flex items-center gap-1">
+          {reset}
+          {download}
+        </div>
       </GenesViewToolbar>
     </>
   )

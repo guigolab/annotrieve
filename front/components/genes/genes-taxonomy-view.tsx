@@ -1,18 +1,16 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Dna } from "lucide-react"
 
+import type { HeatmapPinned } from "@/components/genes/genes-heatmap-table"
 import { GenesLengthsView } from "@/components/genes/genes-lengths-view"
+import type { GroupByProps } from "@/components/genes/genes-matrix-controls"
 import { GenesOverviewSection } from "@/components/genes/genes-overview"
 import type { GenesRankOption } from "@/components/genes/genes-rank-select"
-import { GenesStateCard } from "@/components/genes/genes-state-card"
-import { GenesTaxonomyToolbar, type GeneOrder } from "@/components/genes/genes-taxonomy-toolbar"
-import { cladeSize, type HeatmapPinned } from "@/components/genes/genes-heatmap-table"
 import type { FlatTreeNode } from "@/lib/api/taxons"
 import type { GenesHitsAdapter, ResolvedTerm } from "@/lib/genes/adapter"
 import type { GenesFilter } from "@/lib/genes/filters"
-import { geneSetTotals, scopeTotal, type GeneTotal } from "@/lib/genes/gene-set-totals"
+import { geneSetTotals } from "@/lib/genes/gene-set-totals"
 import {
   DEFAULT_AXIS_MODE,
   lengthColumnsOfTerms,
@@ -21,20 +19,19 @@ import {
   type AxisMode,
 } from "@/lib/genes/lengths"
 import type { HitTree, HitTreeNode } from "@/lib/genes/tree"
-import type { CellMode, CountUnit } from "@/lib/genes/view"
-import { searchableIn, useCladeCoverage } from "@/lib/hooks/use-clade-coverage"
+import type { CountUnit } from "@/lib/genes/view"
+import { useScopeCounts } from "@/lib/hooks/use-clade-counts"
 import { useScopeLengths } from "@/lib/hooks/use-gene-lengths"
 import { useTaxonomyRows } from "@/lib/hooks/use-taxonomy-rows"
-import { cn } from "@/lib/utils"
 
 /** A grouping with fewer rows than this opens its largest clades on its own. */
 const AUTO_OPEN_BELOW = 8
 /** …until about this many rows show. */
 const AUTO_OPEN_TARGET = 15
-/** Eukaryota: the scope when the query names no include taxa. */
-const EUKARYOTA = "2759"
 
 interface GenesTaxonomyViewProps {
+  /** Which of the two clade × gene tabs to draw. */
+  view: "presence" | "length"
   adapter: GenesHitsAdapter | null
   filter: GenesFilter
   tree: HitTree | null
@@ -42,8 +39,6 @@ interface GenesTaxonomyViewProps {
   setExpanded: (next: Set<string>) => void
   loading?: boolean
   onToggleExpand: (id: string) => void
-  mode: CellMode
-  onModeChange: (mode: CellMode) => void
   unit: CountUnit
   onUnitChange: (unit: CountUnit) => void
   includeTaxids: number[]
@@ -63,20 +58,13 @@ interface GenesTaxonomyViewProps {
   onOpenName: (gene: string, opts?: { sortByLength?: boolean }) => void
   /** Open every annotation of the scope. */
   onOpenAll: () => void
-  /** The names as typed, for "Set order". */
+  /** The names as typed: the column order. */
   queryNames: string[]
   className?: string
 }
 
-/** Spread of the per-clade shares of one column: high when the name is patchy across clades. */
-function spread(shares: number[]): number {
-  if (shares.length < 2) return 0
-  const mean = shares.reduce((a, b) => a + b, 0) / shares.length
-  return shares.reduce((a, b) => a + (b - mean) ** 2, 0) / shares.length
-}
-
 /** Which clades to open so a short grouping fills the screen: the largest first, one level each. */
-export function autoOpenIds(roots: HitTreeNode[], below = AUTO_OPEN_BELOW, target = AUTO_OPEN_TARGET): string[] {
+function autoOpenIds(roots: HitTreeNode[], below = AUTO_OPEN_BELOW, target = AUTO_OPEN_TARGET): string[] {
   if (roots.length >= below) return []
   const open: string[] = []
   let rows = roots.length
@@ -93,12 +81,11 @@ export function autoOpenIds(roots: HitTreeNode[], below = AUTO_OPEN_BELOW, targe
 }
 
 /**
- * Overview: one clade × gene matrix under a pinned "All clades" row, seen through two lenses.
- * Presence shows the share of each clade with the name; Length shows a violin of how long it is.
- * Each lens shows only its own measure; both share the rows, the gene order, the clade sizes
- * under the names and the click: a tile or violin lists its annotations.
+ * What Presence and Length share: the clade rows (Group by, open clades), the gene columns in
+ * the order they were typed, and the scope's "All clades" numbers. Each tab draws its own toolbar.
  */
 export function GenesTaxonomyView({
+  view,
   adapter,
   filter,
   tree,
@@ -106,8 +93,6 @@ export function GenesTaxonomyView({
   setExpanded,
   loading,
   onToggleExpand,
-  mode,
-  onModeChange,
   unit,
   onUnitChange,
   includeTaxids,
@@ -126,10 +111,8 @@ export function GenesTaxonomyView({
   queryNames,
   className,
 }: GenesTaxonomyViewProps) {
-  // Kept here so switching lenses and back does not lose them.
+  // Kept here so switching tabs and back does not lose it.
   const [axisMode, setAxisMode] = useState<AxisMode>(DEFAULT_AXIS_MODE)
-  const [order, setOrder] = useState<GeneOrder>("set")
-  const [autoOpen, setAutoOpen] = useState(true)
 
   const rows = useTaxonomyRows(tree, expanded, viewRank)
 
@@ -138,193 +121,120 @@ export function GenesTaxonomyView({
     [adapter, filter.excludeTerms],
   )
 
-  const totals = useMemo(
-    () =>
-      adapter
-        ? geneSetTotals(adapter.rows, activeTerms.map((t) => t.termIndex), unit, taxonIndex)
-        : [],
-    [adapter, activeTerms, unit, taxonIndex],
-  )
-  const scope = useMemo(
-    () => (adapter ? scopeTotal(adapter.rows, unit, taxonIndex) : 0),
-    [adapter, unit, taxonIndex],
-  )
-
-  // Per-clade shares of each term over the rows on screen, for "Most uneven".
-  const shares = useMemo(() => {
-    if (!adapter || order !== "uneven" || !rows.visible.length) return null
-    const counts = adapter.overviewRowCounts(
-      filter.excludeTerms,
-      rows.visible.map((r) => r.node.id),
-      viewRank,
-      "annotations",
-    )
-    return activeTerms.map((_, i) =>
-      counts.map((c) => (c.n > 0 ? (c.byName[i] ?? 0) / c.n : 0)),
-    )
-  }, [adapter, order, rows.visible, filter.excludeTerms, viewRank, activeTerms])
-
+  // Columns follow the order the names were typed (the server may answer in another), and
+  // show as typed ("TP53"): requests are case-folded, so the server echoes "tp53".
   const orderedTerms = useMemo((): ResolvedTerm[] => {
-    // Set order: the order the names were typed in (the server may answer in another).
-    const typed = queryNames.map((n) => n.trim().toLowerCase())
-    const rank = (t: ResolvedTerm) => {
+    const typed = queryNames.map((n) => n.trim())
+    const lower = typed.map((n) => n.toLowerCase())
+    const indexOf = (t: ResolvedTerm) => {
       const input = adapter?.terms[t.termIndex]?.input?.trim().toLowerCase()
-      const i = typed.indexOf(input ?? t.id)
-      return i < 0 ? typed.length : i
+      return lower.indexOf(input ?? t.id)
     }
-    const idx = activeTerms.map((_, i) => i).sort((a, b) => rank(activeTerms[a]!) - rank(activeTerms[b]!))
-    if (order === "found") idx.sort((a, b) => (totals[b]?.found ?? 0) - (totals[a]?.found ?? 0))
-    else if (order === "uneven" && shares) idx.sort((a, b) => spread(shares[b]!) - spread(shares[a]!))
-    return idx.map((i) => activeTerms[i]!)
-  }, [activeTerms, order, totals, shares, queryNames, adapter])
+    return [...activeTerms]
+      .sort((a, b) => {
+        const ia = indexOf(a)
+        const ib = indexOf(b)
+        return (ia < 0 ? lower.length : ia) - (ib < 0 ? lower.length : ib)
+      })
+      .map((t) => {
+        const i = indexOf(t)
+        return !t.isPrefix && i >= 0 && lower[i] === t.name.toLowerCase() ? { ...t, name: typed[i]! } : t
+      })
+  }, [activeTerms, queryNames, adapter])
 
-  const totalByTerm = useMemo(() => {
-    const m = new Map<number, GeneTotal>()
-    activeTerms.forEach((t, i) => m.set(t.termIndex, totals[i]!))
-    return m
-  }, [activeTerms, totals])
-
-  // A prefix term stays one column in both lenses; its Length cell pools the names it covers.
+  // A prefix term stays one column in both tabs; its Length cell pools the names it covers.
   const lengthGenes = useMemo(
     () => lengthColumnsOfTerms(orderedTerms).slice(0, LENGTHS_MAX_COLUMNS),
     [orderedTerms],
   )
 
-  // Whole-scope lengths for the Length lens's "All clades" row.
   const scopeLengths = useScopeLengths({
-    enabled: !loading && mode === "length" && lengthGenes.length > 0,
+    enabled: !loading && view === "length" && lengthGenes.length > 0,
     geneNames: memberNames(lengthGenes),
     includeTaxids,
     excludeTaxids,
   })
 
-  // The scope's size and, with `/coverage`, how much of it carries gene names: "All clades"
-  // is then a share of the same kind of denominator as every clade row.
-  const scopeIds = useMemo(
-    () => (includeTaxids.length ? includeTaxids.map(String) : [EUKARYOTA]),
-    [includeTaxids],
-  )
-  const excludeIds = useMemo(() => excludeTaxids.map(String), [excludeTaxids])
-  const scopeCoverage = useCladeCoverage([...scopeIds, ...excludeIds], Boolean(adapter))
-  const scopeCounts = useMemo(() => {
-    if (!adapter) return null
-    const sum = (ids: string[], of: (id: string, i: number) => number) => ids.reduce((a, id, i) => a + of(id, i), 0)
-    const inc = adapter.cladeTotals(scopeIds, unit)
-    const exc = adapter.cladeTotals(excludeIds, unit)
-    const size = Math.max(scope, sum(scopeIds, (_, i) => inc[i] ?? 0) - sum(excludeIds, (_, i) => exc[i] ?? 0))
-    const named = (id: string) => (scopeCoverage ? searchableIn(scopeCoverage.get(id), unit) : null)
-    const searchable = scopeCoverage
-      ? Math.max(scope, sum(scopeIds, (id) => named(id) ?? 0) - sum(excludeIds, (id) => named(id) ?? 0))
-      : null
-    return { size, searchable }
-  }, [adapter, scopeIds, excludeIds, unit, scope, scopeCoverage])
-
-  const scopeSize = useMemo(
-    () => (scopeCounts ? cladeSize("all clades", scopeCounts.size, scopeCounts.searchable, unit, onOpenAll) : null),
-    [scopeCounts, unit, onOpenAll],
-  )
+  // "All clades": the scope's sizes; Length always counts annotations.
+  const scopeUnit: CountUnit = view === "length" ? "annotations" : unit
+  const scopeCounts = useScopeCounts(adapter, includeTaxids, excludeTaxids, scopeUnit)
 
   const pinned = useMemo((): HeatmapPinned | null => {
-    if (!orderedTerms.length || !scopeCounts) return null
+    if (!adapter || !orderedTerms.length || !scopeCounts) return null
+    const totals = geneSetTotals(adapter.rows, orderedTerms.map((t) => t.termIndex), unit, taxonIndex)
+    const found = totals.reduce((m, t) => Math.max(m, t.found), 0)
     return {
-      totals: orderedTerms.map((t) => totalByTerm.get(t.termIndex) ?? { found: 0, aliasOnly: 0 }),
-      base: scopeCounts.searchable ?? scopeCounts.size,
-      size: scopeSize,
+      totals,
+      base: Math.max(scopeCounts.named ?? scopeCounts.catalogue, found),
+      counts: scopeCounts,
+      onOpen: onOpenAll,
     }
-  }, [orderedTerms, totalByTerm, scopeCounts, scopeSize])
-
-  // Clade sizes under the names in the Length lens, in the Presence lens's unit.
-  const cladeSizes = useMemo(() => {
-    const m = new Map<string, number>()
-    if (!adapter || mode !== "length") return m
-    const ids = rows.visible.map((r) => r.node.id)
-    adapter.cladeTotals(ids, unit).forEach((n, i) => m.set(ids[i]!, n))
-    return m
-  }, [adapter, mode, rows.visible, unit])
+  }, [adapter, orderedTerms, unit, taxonIndex, scopeCounts, onOpenAll])
 
   // Open the largest clades when a grouping gives only a handful of rows (once per tree).
   const autoKeyRef = useRef("")
   useEffect(() => {
-    if (!tree || !autoOpen) return
+    if (!tree) return
     const key = `${viewRank ?? ""}|${tree.roots.map((r) => r.id).join(",")}`
     if (key === autoKeyRef.current) return
     autoKeyRef.current = key
     if (expanded.size > 0) return
     const ids = autoOpenIds(tree.roots)
     if (ids.length) setExpanded(new Set(ids))
-  }, [tree, autoOpen, viewRank, expanded.size, setExpanded])
+  }, [tree, viewRank, expanded.size, setExpanded])
 
-  const geneCount = mode === "presence" ? activeTerms.length : lengthGenes.length
-  const empty = !loading && (!rows.roots.length || !geneCount)
+  const groupBy: GroupByProps = {
+    viewRank,
+    rankOptions,
+    hideAutoRank,
+    disabled: rankSelectDisabled,
+    disabledReason: rankSelectDisabledReason,
+    onViewRankChange,
+    autoRank: rows.roots[0]?.rank ?? null,
+  }
 
-  return (
-    <div className={cn("relative flex min-h-0 flex-1 flex-col overflow-hidden", className)}>
-      {!loading && !empty ? (
-        <GenesTaxonomyToolbar
-          lens={mode}
-          onLensChange={onModeChange}
-          viewRank={viewRank}
-          rankOptions={rankOptions}
-          hideAutoRank={hideAutoRank}
-          rankSelectDisabled={rankSelectDisabled}
-          rankSelectDisabledReason={rankSelectDisabledReason}
-          onViewRankChange={onViewRankChange}
-          autoRank={rows.roots[0]?.rank ?? null}
-          geneCount={geneCount}
-          unit={unit}
-          onUnitChange={onUnitChange}
-          order={order}
-          onOrderChange={setOrder}
-          axisMode={axisMode}
-          onAxisModeChange={setAxisMode}
-          autoOpen={autoOpen}
-          onAutoOpenChange={setAutoOpen}
-        />
-      ) : null}
-
-      {empty ? (
-        <GenesStateCard
-          icon={<Dna />}
-          title={!rows.roots.length ? "No eukaryotic lineages in these hits." : "No gene names to show."}
-          hint={!rows.roots.length ? "Try broadening the taxonomic scope." : "Add genes in the query bar."}
-        />
-      ) : mode === "presence" ? (
-        <GenesOverviewSection
-          className="min-h-0 flex-1"
-          adapter={adapter}
-          filter={filter}
-          rows={rows}
-          expanded={expanded}
-          loading={loading}
-          onToggleExpand={onToggleExpand}
-          unit={unit}
-          viewRank={viewRank}
-          orderedTerms={orderedTerms}
-          pinned={pinned}
-          onOpenCell={onOpenCell}
-          onOpenClade={onOpenClade}
-          onOpenName={onOpenName}
-        />
-      ) : (
-        <GenesLengthsView
-          className="min-h-0 flex-1"
-          rows={rows}
-          genes={lengthGenes}
-          expanded={expanded}
-          loading={loading}
-          onToggleExpand={onToggleExpand}
-          includeTaxids={includeTaxids}
-          excludeTaxids={excludeTaxids}
-          axisMode={axisMode}
-          unit={unit}
-          scope={scopeLengths.matrix}
-          scopeSize={scopeSize}
-          cladeSizes={cladeSizes}
-          onOpenCell={onOpenCell}
-          onOpenClade={onOpenClade}
-          onOpenName={onOpenName}
-        />
-      )}
-    </div>
+  return view === "presence" ? (
+    <GenesOverviewSection
+      className={className}
+      adapter={adapter}
+      filter={filter}
+      rows={rows}
+      expanded={expanded}
+      loading={loading}
+      onToggleExpand={onToggleExpand}
+      unit={unit}
+      onUnitChange={onUnitChange}
+      viewRank={viewRank}
+      groupBy={groupBy}
+      orderedTerms={orderedTerms}
+      pinned={pinned}
+      includeTaxids={includeTaxids}
+      excludeTaxids={excludeTaxids}
+      onOpenCell={onOpenCell}
+      onOpenClade={onOpenClade}
+      onOpenName={onOpenName}
+    />
+  ) : (
+    <GenesLengthsView
+      className={className}
+      adapter={adapter}
+      rows={rows}
+      genes={lengthGenes}
+      expanded={expanded}
+      loading={loading}
+      onToggleExpand={onToggleExpand}
+      includeTaxids={includeTaxids}
+      excludeTaxids={excludeTaxids}
+      viewRank={viewRank}
+      groupBy={groupBy}
+      axisMode={axisMode}
+      onAxisModeChange={setAxisMode}
+      scope={scopeLengths.matrix}
+      scopeCounts={scopeCounts}
+      onOpenCell={onOpenCell}
+      onOpenClade={onOpenClade}
+      onOpenName={onOpenName}
+      onOpenAll={onOpenAll}
+    />
   )
 }

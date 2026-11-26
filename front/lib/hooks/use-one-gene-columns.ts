@@ -4,18 +4,13 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query"
 
 import { getDistributionPoints, searchLoci } from "@/lib/api/xrefs"
 import type { LocusRow } from "@/lib/api/xrefs-types"
+import { parsePoints, type RawPoint } from "@/lib/genes/points"
 
 /** Eukaryota: the scope when the query has no include taxa. */
 const EUKARYOTA = 2759
 
 /** One annotation's value for the one-gene list: from `/distributions/{taxid}/points`. */
-export interface OneGenePoint {
-  /** Gene span in bp (mean of the copies when there are several). */
-  length: number
-  copies: number
-  /** 0 = gene symbol, 1 = alias only. */
-  via: number
-}
+export type OneGenePoint = RawPoint
 
 /**
  * Length, copies and via for every annotation that has the one gene shown: one points call per
@@ -34,23 +29,10 @@ export function useOneGenePoints(opts: {
     staleTime: 10 * 60 * 1000,
     retry: false,
     queryFn: async ({ signal }) => {
-      const out = new Map<string, OneGenePoint>()
       const responses = await Promise.all(
         taxids.map((taxid) => getDistributionPoints(taxid, { name: gene!, alias: "suggest" }, { signal })),
       )
-      for (const res of responses) {
-        const at = (f: string) => res.fields.indexOf(f)
-        const [iId, iLen, iCopies, iVia] = [at("annotation_id"), at("length"), at("copies"), at("via")]
-        for (const row of res.rows) {
-          const id = String(row[iId])
-          out.set(id, {
-            length: Number(row[iLen]),
-            copies: Number(row[iCopies] ?? 1),
-            via: Number(row[iVia] ?? 0),
-          })
-        }
-      }
-      return out
+      return parsePoints(responses)
     },
   })
   return { points: query.data ?? null, loading: query.isLoading, error: query.error }

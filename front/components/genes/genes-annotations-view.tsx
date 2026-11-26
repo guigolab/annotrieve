@@ -172,13 +172,13 @@ export function GenesAnnotationsView({
     gene: oneGene?.name ?? null,
     annotationIds: settledIds,
   })
-  // A violin click in the Overview opens the list sorted by length: read the request when the
-  // view mounts (no side effect in render), and clear it once it has been applied.
+  // The points card opens the list sorted by length, optionally on a picked length range: read
+  // the request when the view mounts (no side effect in render), and clear it once applied.
   const [lengthSort, setLengthSort] = useState<"asc" | "desc" | null>(() => useListIntent.getState().lengthSort)
   useEffect(() => {
     useListIntent.getState().clear()
   }, [])
-  const [lengthRange, setLengthRange] = useState<LengthRange | null>(null)
+  const [lengthRange, setLengthRange] = useState<LengthRange | null>(() => useListIntent.getState().lengthRange)
   useEffect(() => {
     if (!oneGene) {
       setLengthSort(null)

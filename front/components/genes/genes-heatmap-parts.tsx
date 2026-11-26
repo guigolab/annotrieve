@@ -314,7 +314,7 @@ export const CladeBarCell = memo(function CladeBarCell({
   const primary = `${label ? `${label} · ` : ""}${n.toLocaleString()} of ${total.toLocaleString()} ${unitLabel} (${formatShare(n, total)}) have it as a gene symbol`
   const secondary = [
     alias > 0 ? `+${alias.toLocaleString()} only through an alias` : null,
-    onOpen ? "Click to list them" : null,
+    onOpen ? "Click to see them one by one, by length" : null,
   ]
     .filter(Boolean)
     .join(" · ")

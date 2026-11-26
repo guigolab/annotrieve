@@ -115,7 +115,7 @@ export function describeTile(opts: {
     `out of ${fmt(base)} ${clade} ${n.named} (${formatShare(found, base)})`,
     counts && rest ? `${clade} has ${fmt(counts.catalogue)} ${n.plural} in Annotrieve: ${rest}` : null,
     alias > 0 ? `+${fmt(alias)} more only as an alias (not counted)` : null,
-    found > 0 && alias === 0 ? `Click to list the ${fmt(found)}` : found > 0 || alias > 0 ? "Click to list them" : null,
+    found > 0 ? `Click to see the ${fmt(found)} one by one, by length` : null,
   ].filter((l): l is string => l != null)
   return { primary, secondary: lines.join("\n") }
 }
@@ -139,7 +139,7 @@ export function describeViolin(opts: {
       : null,
     bimodal ? "The lengths form two size groups" : null,
     few ? `Only ${fmt(cell.n)}: median and range drawn, no shape` : null,
-    canOpen ? "Click to list them, longest first" : null,
+    canOpen ? "Click to see each annotation's length" : null,
   ].filter((l): l is string => l != null)
   return { primary: `${clade} × ${gene} · median ${formatBp(cell.median)}`, secondary: lines.join("\n") }
 }

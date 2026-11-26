@@ -1,11 +1,12 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import type { HeatmapPinned } from "@/components/genes/genes-heatmap-table"
 import { GenesLengthsView } from "@/components/genes/genes-lengths-view"
 import type { GroupByProps } from "@/components/genes/genes-matrix-controls"
 import { GenesOverviewSection } from "@/components/genes/genes-overview"
+import { GenesPointsCard, type PointsTarget } from "@/components/genes/genes-points-card"
 import type { GenesRankOption } from "@/components/genes/genes-rank-select"
 import type { FlatTreeNode } from "@/lib/api/taxons"
 import type { GenesHitsAdapter, ResolvedTerm } from "@/lib/genes/adapter"
@@ -22,7 +23,10 @@ import type { CountUnit } from "@/lib/genes/view"
 import { useScopeCounts } from "@/lib/hooks/use-clade-counts"
 import { useScopeLengths } from "@/lib/hooks/use-gene-lengths"
 import { useTaxonomyRows } from "@/lib/hooks/use-taxonomy-rows"
+import { cn } from "@/lib/utils"
 
+/** Eukaryota: the scope when the query names no include taxa. */
+const EUKARYOTA = 2759
 /** A grouping with fewer rows than this opens its largest clades on its own. */
 const AUTO_OPEN_BELOW = 8
 /** …until about this many rows show. */
@@ -49,12 +53,12 @@ interface GenesTaxonomyViewProps {
   rankSelectDisabled?: boolean
   rankSelectDisabledReason?: string | null
   onViewRankChange: (rank: string | null) => void
-  /** Open the annotations behind a tile or violin (clade × gene); a violin sorts them by length. */
-  onOpenCell: (nodeId: string, gene: string, opts?: { sortByLength?: boolean }) => void
+  /** List the annotations behind a tile or violin (clade × gene), optionally in a length range. */
+  onOpenCell: (nodeId: string, gene: string, opts?: { lengthRange?: { min: number; max: number } | null }) => void
   /** Open every annotation of a clade. */
   onOpenClade: (nodeId: string) => void
-  /** Open the annotations that have a name, over the whole scope. */
-  onOpenName: (gene: string, opts?: { sortByLength?: boolean }) => void
+  /** List the annotations that have a name, over the whole scope. */
+  onOpenName: (gene: string, opts?: { lengthRange?: { min: number; max: number } | null }) => void
   /** Open every annotation of the scope. */
   onOpenAll: () => void
   /** The names as typed: the column order. */
@@ -187,6 +191,36 @@ export function GenesTaxonomyView({
     if (ids.length) setExpanded(new Set(ids))
   }, [tree, expanded.size, setExpanded, resetKey])
 
+  // The points card: a click on a tile or violin opens it over the bottom of the matrix; its
+  // "List these" opens Annotations. It closes when the gene set, scope or grouping changes.
+  const [card, setCard] = useState<PointsTarget | null>(null)
+  const [cardH, setCardH] = useState(0)
+  useEffect(() => setCard(null), [resetKey])
+  const scopeTaxids = useMemo(() => (includeTaxids.length ? includeTaxids : [EUKARYOTA]), [includeTaxids])
+  const labelOf = useCallback(
+    (id: string) => rows.visible.find((r) => r.node.id === id)?.node.label ?? `taxid ${id}`,
+    [rows.visible],
+  )
+  const openCellCard = useCallback(
+    (nodeId: string, gene: string) =>
+      setCard({ cladeId: nodeId, cladeLabel: labelOf(nodeId), gene, taxids: [Number(nodeId)] }),
+    [labelOf],
+  )
+  const openScopeCard = useCallback(
+    (gene: string) => setCard({ cladeId: "all", cladeLabel: "All clades", gene, taxids: scopeTaxids }),
+    [scopeTaxids],
+  )
+  const closeCard = useCallback(() => setCard(null), [])
+  const listCard = useCallback(
+    (range: { min: number; max: number } | null) => {
+      if (!card) return
+      if (card.cladeId === "all") onOpenName(card.gene, { lengthRange: range })
+      else onOpenCell(card.cladeId, card.gene, { lengthRange: range })
+    },
+    [card, onOpenCell, onOpenName],
+  )
+  const bottomInset = card ? cardH : 0
+
   const groupBy: GroupByProps = {
     viewRank,
     rankOptions,
@@ -197,9 +231,9 @@ export function GenesTaxonomyView({
     autoRank: rows.roots[0]?.rank ?? null,
   }
 
-  return view === "presence" ? (
+  const tab = view === "presence" ? (
     <GenesOverviewSection
-      className={className}
+      className="min-h-0 flex-1"
       adapter={adapter}
       filter={filter}
       rows={rows}
@@ -214,13 +248,14 @@ export function GenesTaxonomyView({
       pinned={pinned}
       includeTaxids={includeTaxids}
       excludeTaxids={excludeTaxids}
-      onOpenCell={onOpenCell}
+      onOpenCell={openCellCard}
       onOpenClade={onOpenClade}
-      onOpenName={onOpenName}
+      onOpenName={openScopeCard}
+      bottomInset={bottomInset}
     />
   ) : (
     <GenesLengthsView
-      className={className}
+      className="min-h-0 flex-1"
       adapter={adapter}
       rows={rows}
       genes={lengthGenes}
@@ -235,10 +270,20 @@ export function GenesTaxonomyView({
       onAxisModeChange={setAxisMode}
       scope={scopeLengths.matrix}
       scopeCounts={scopeCounts}
-      onOpenCell={onOpenCell}
+      onOpenCell={openCellCard}
       onOpenClade={onOpenClade}
-      onOpenName={onOpenName}
+      onOpenName={openScopeCard}
       onOpenAll={onOpenAll}
+      bottomInset={bottomInset}
     />
+  )
+
+  return (
+    <div className={cn("relative flex min-h-0 flex-1 flex-col overflow-hidden", className)}>
+      {tab}
+      {card ? (
+        <GenesPointsCard target={card} adapter={adapter} onClose={closeCard} onList={listCard} onHeight={setCardH} />
+      ) : null}
+    </div>
   )
 }

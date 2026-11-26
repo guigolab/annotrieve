@@ -73,7 +73,7 @@ describe("describeTile", () => {
       "out of 5,696 Metazoa annotations whose GFF carries gene names (72%)",
       "Metazoa has 8,956 annotations in Annotrieve: 1,194 in the gene index without gene names · 2,066 not in the gene index",
       "+12 more only as an alias (not counted)",
-      "Click to list them",
+      "Click to see the 4,102 one by one, by length",
     ])
   })
 
@@ -90,7 +90,7 @@ describe("describeTile", () => {
     assert.deepEqual(d.secondary.split("\n"), [
       "3,000 species have TP53 as a gene symbol",
       "out of 3,619 Metazoa species with a GFF carrying gene names (83%)",
-      "Click to list the 3,000",
+      "Click to see the 3,000 one by one, by length",
     ])
   })
 })
@@ -107,7 +107,7 @@ describe("describeViolin", () => {
       "Range 1.2 kb – 90 kb · mean 21 kb",
       "From 4,102 annotations with TP53 as a gene symbol",
       "8% (330) carry several copies; each counts with their mean length",
-      "Click to list them, longest first",
+      "Click to see each annotation's length",
     ])
   })
 })

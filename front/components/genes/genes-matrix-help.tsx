@@ -82,7 +82,8 @@ export function PresenceHelp({
       </HelpSection>
       <HelpSection title="Clicks">
         <p className="text-muted-foreground">
-          A {singleGene ? "bar" : "tile"} opens Annotations with the {u} behind it.
+          A {singleGene ? "bar" : "tile"} opens a card at the bottom with one dot per annotation behind it, by
+          length; hover a dot to see whose it is. From the card, list them in Annotations.
         </p>
       </HelpSection>
     </>
@@ -113,7 +114,10 @@ export function LengthHelp({ unit, scope }: { unit: CountUnit; scope: CladeCount
       </HelpSection>
       <SizesSection unit={unit} scope={scope} />
       <HelpSection title="Clicks">
-        <p className="text-muted-foreground">A violin opens Annotations with those annotations, longest first.</p>
+        <p className="text-muted-foreground">
+          A violin opens a card at the bottom with one dot per annotation; drag across the dots to pick a length
+          range, then list those in Annotations.
+        </p>
       </HelpSection>
     </>
   )

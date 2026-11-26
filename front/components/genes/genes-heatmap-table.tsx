@@ -51,6 +51,8 @@ interface GenesHeatmapTableProps {
   /** Open the annotations that have a name, over the whole scope (an "All clades" tile). */
   onOpenName?: (gene: string) => void
   pinned?: HeatmapPinned | null
+  /** Room to leave under the last row (the points card floats over the bottom). */
+  bottomInset?: number
   className?: string
 }
 
@@ -70,6 +72,7 @@ export function GenesHeatmapTable({
   onOpenClade,
   onOpenName,
   pinned = null,
+  bottomInset = 0,
   className,
 }: GenesHeatmapTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -421,6 +424,7 @@ export function GenesHeatmapTable({
                 </div>
               ) : null}
             </div>
+            {bottomInset > 0 ? <div aria-hidden style={{ height: bottomInset }} /> : null}
           </div>
         </div>
 

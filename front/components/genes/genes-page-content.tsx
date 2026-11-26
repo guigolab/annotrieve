@@ -23,6 +23,9 @@ import { isMatrixView } from "@/lib/genes/view"
 import { useGenesExplorer } from "@/lib/hooks/use-genes-explorer"
 import { cn } from "@/lib/utils"
 
+/** What the points card adds when it opens the list. */
+type ListOpts = { lengthRange?: { min: number; max: number } | null }
+
 const IDLE_SUMMARY =
   "Find where gene names appear across the annotations, then list them and compare gene models."
 
@@ -65,10 +68,10 @@ export function GenesPageContent() {
     setView("annotations")
   }, [setView])
 
-  /** A tile or violin: the annotations of that clade that have that name. */
+  /** "List these" in the points card: the annotations of that clade that have that name. */
   const onOpenCell = useCallback(
-    (nodeId: string, gene: string, opts?: { sortByLength?: boolean }) => {
-      if (opts?.sortByLength) useListIntent.getState().request("desc")
+    (nodeId: string, gene: string, opts?: ListOpts) => {
+      useListIntent.getState().request({ lengthSort: "desc", lengthRange: opts?.lengthRange ?? null })
       patchListFilters({
         includeCells: [{ taxid: nodeId, gene }],
         includeTaxids: [],
@@ -88,10 +91,10 @@ export function GenesPageContent() {
     [patchListFilters, setView],
   )
 
-  /** An "All clades" tile or violin: the annotations with that name, over the whole scope. */
+  /** "List these" in the "All clades" card: the annotations with that name, over the whole scope. */
   const onOpenName = useCallback(
-    (gene: string, opts?: { sortByLength?: boolean }) => {
-      if (opts?.sortByLength) useListIntent.getState().request("desc")
+    (gene: string, opts?: ListOpts) => {
+      useListIntent.getState().request({ lengthSort: "desc", lengthRange: opts?.lengthRange ?? null })
       patchListFilters({
         includeCells: [{ taxid: SCOPE_CELL_TAXID, gene }],
         includeTaxids: [],

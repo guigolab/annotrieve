@@ -71,6 +71,8 @@ interface GenesLengthsViewProps {
   onOpenClade?: (nodeId: string) => void
   onOpenName?: (gene: string, opts?: { sortByLength?: boolean }) => void
   onOpenAll?: () => void
+  /** Room to leave under the last row (the points card floats over the bottom). */
+  bottomInset?: number
   className?: string
 }
 
@@ -99,6 +101,7 @@ export function GenesLengthsView({
   onOpenClade,
   onOpenName,
   onOpenAll,
+  bottomInset = 0,
   className,
 }: GenesLengthsViewProps) {
   const narrow = usePhone()
@@ -378,6 +381,7 @@ export function GenesLengthsView({
                   </button>
                 </div>
               ) : null}
+              {bottomInset > 0 ? <div aria-hidden style={{ height: bottomInset }} /> : null}
             </div>
           </div>
         </div>

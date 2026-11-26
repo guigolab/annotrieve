@@ -52,6 +52,8 @@ interface GenesOverviewSectionProps {
   onOpenCell?: (nodeId: string, gene: string) => void
   onOpenClade?: (nodeId: string) => void
   onOpenName?: (gene: string) => void
+  /** Room to leave under the last row (the points card floats over the bottom). */
+  bottomInset?: number
   className?: string
 }
 
@@ -86,6 +88,7 @@ export function GenesOverviewSection({
   onOpenCell,
   onOpenClade,
   onOpenName,
+  bottomInset = 0,
   className,
 }: GenesOverviewSectionProps) {
   const [exporting, setExporting] = useState(false)
@@ -283,6 +286,7 @@ export function GenesOverviewSection({
           onOpenClade={onOpenClade}
           onOpenName={onOpenName}
           pinned={pinned}
+          bottomInset={bottomInset}
           className="min-h-0 flex-1 border-0"
         />
       ) : null}

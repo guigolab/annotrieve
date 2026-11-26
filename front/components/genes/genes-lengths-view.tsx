@@ -26,7 +26,6 @@ import {
   columnCell,
   geneAxis,
   harmonizeAxes,
-  memberNames,
   type AxisMode,
   type LengthColumn,
   type LengthsMatrix,
@@ -53,7 +52,7 @@ const HEADER_H = NAME_H + AXIS_H
 interface GenesLengthsViewProps {
   adapter: GenesHitsAdapter | null
   rows: TaxonomyRows
-  /** Columns in display order: one per term; a prefix term pools the names it covers. */
+  /** Columns in display order: one per gene. */
   genes: LengthColumn[]
   expanded: Set<string>
   loading?: boolean
@@ -111,7 +110,7 @@ export function GenesLengthsView({
   const [exporting, setExporting] = useState(false)
 
   const { roots, visible, remaining, loadMore } = rows
-  const geneNames = useMemo(() => memberNames(shown), [shown])
+  const geneNames = useMemo(() => shown.map((g) => g.id), [shown])
   const nodeIds = useMemo(() => visible.map((r) => r.node.id), [visible])
   const lengths = useGeneLengths({
     enabled: !loading && shown.length > 0,
@@ -275,7 +274,6 @@ export function GenesLengthsView({
                       key={g.id}
                       role="columnheader"
                       data-tip-primary={g.name}
-                      data-tip-secondary={g.members.length > 1 ? `Pools ${g.members.length} names: ${g.members.join(", ")}` : undefined}
                       className={cn(
                         "flex shrink-0 flex-col items-center justify-end bg-background shadow-[0_1px_0_0_var(--border)]",
                         scrolledY && "shadow-[0_4px_8px_-4px_rgba(0,0,0,0.12)]",

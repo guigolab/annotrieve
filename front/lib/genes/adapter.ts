@@ -20,7 +20,7 @@ import { speciesForTaxid } from "@/lib/genes/species"
 import { buildHitTree, hitRankStats, type HitRankStat, type HitTree } from "@/lib/genes/tree"
 import type { FlatTreeNode } from "@/lib/api/taxons"
 import type { CountUnit } from "@/lib/genes/view"
-import { isPrefixHitTerm, termId, termLabel } from "@/lib/genes/term-id"
+import { termId, termLabel } from "@/lib/genes/term-id"
 
 export interface ResolvedTerm {
   /** Display name (accession). */
@@ -33,10 +33,6 @@ export interface ResolvedTerm {
   viaAlias: boolean
   /** Annotation count under current (non-coverage) scope. */
   count: number
-  /** Prefix term (`seleno*`): matches if any of `names` does. */
-  isPrefix?: boolean
-  /** What a prefix term expanded to (server-side). */
-  names?: string[]
 }
 
 export interface CoverageResult {
@@ -425,9 +421,6 @@ export function createClientHitsAdapter(
         termIndex: ti,
         viaAlias: term.namespaces.includes("alias"),
         count: counts.get(ti) ?? 0,
-        ...(isPrefixHitTerm(term)
-          ? { isPrefix: true, names: term.names ?? [] }
-          : {}),
       }
     })
     resolved.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))

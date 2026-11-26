@@ -1,9 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
-import type { HitTerm } from "@/lib/api/xrefs-types"
-import { buildGeneSetEditorRows } from "@/lib/genes/gene-set"
-import { termId, termLabel } from "@/lib/genes/term-id"
 import {
   isPrefixTerm,
   mergeGeneNames,
@@ -12,25 +9,8 @@ import {
 } from "@/lib/genes/tokenize"
 import { parseGenesSearchParams } from "@/lib/genes/url"
 
-const prefixTerm: HitTerm = {
-  input: "seleno*",
-  name: "seleno",
-  kind: "prefix",
-  names: ["seleno1", "selenow"],
-  n_names: 2,
-  namespaces: ["symbol"],
-  n_hits: 3,
-}
-const exactTerm: HitTerm = {
-  input: "TP53",
-  name: "tp53",
-  kind: "exact",
-  namespaces: ["symbol"],
-  n_hits: 5,
-}
-
-describe("prefix terms", () => {
-  it("accepts only the server's prefix shape", () => {
+describe("prefixes are picked, never kept", () => {
+  it("recognises the server's prefix shape (for the preview and the sheet)", () => {
     assert.equal(isPrefixTerm("seleno*"), true)
     assert.equal(isPrefixTerm("se*"), false)
     assert.equal(isPrefixTerm("sel*no"), false)
@@ -38,37 +18,15 @@ describe("prefix terms", () => {
     assert.equal(isPrefixTerm("seleno"), false)
   })
 
-  it("uniqueTerms keeps valid prefixes as one entry each; uniqueNames still drops them", () => {
-    const input = ["TP53", "Seleno*", "seleno*", "se*", "BRCA1"]
-    assert.deepEqual(uniqueTerms(input), ["TP53", "Seleno*", "BRCA1"])
+  it("keeps wildcards out of the gene set", () => {
+    const input = ["TP53", "Seleno*", "se*", "BRCA1", "tp53"]
+    assert.deepEqual(uniqueTerms(input), ["TP53", "BRCA1"])
     assert.deepEqual(uniqueNames(input), ["TP53", "BRCA1"])
-    assert.deepEqual(mergeGeneNames(["TP53"], ["seleno*"]), ["TP53", "seleno*"])
+    assert.deepEqual(mergeGeneNames(["TP53"], ["seleno*", "MYC"]), ["TP53", "MYC"])
   })
 
-  it("a prefix counts once toward the cap", () => {
-    const many = Array.from({ length: 49 }, (_, i) => `gene${i}`)
-    assert.equal(mergeGeneNames(many, ["seleno*"]).length, 50)
-  })
-
-  it("is identified by what was typed, not by the stem", () => {
-    assert.equal(termId(prefixTerm), "seleno*")
-    assert.equal(termLabel(prefixTerm), "seleno*")
-    assert.equal(termId(exactTerm), "tp53")
-    // an exact gene literally named "seleno" must not collide with the prefix
-    assert.notEqual(termId(prefixTerm), termId({ ...exactTerm, name: "seleno", input: "seleno" }))
-  })
-
-  it("survives the URL round trip", () => {
+  it("drops wildcards from links", () => {
     const state = parseGenesSearchParams(new URLSearchParams("names=TP53,seleno*,se*"))
-    assert.deepEqual(state.names, ["TP53", "seleno*"])
-  })
-
-  it("shows the expansion in the gene-set editor", () => {
-    const rows = buildGeneSetEditorRows(["TP53", "seleno*"], [exactTerm, prefixTerm], [])
-    const prefix = rows.find((r) => r.id === "seleno*")!
-    assert.equal(prefix.isPrefix, true)
-    assert.deepEqual(prefix.expandedNames, ["seleno1", "selenow"])
-    assert.equal(prefix.count, 3)
-    assert.equal(rows.find((r) => r.id === "tp53")!.isPrefix, false)
+    assert.deepEqual(state.names, ["TP53"])
   })
 })

@@ -26,7 +26,6 @@ import {
 } from "@/lib/genes/gene-set"
 import { MAX_NAMES_GET } from "@/lib/genes/prefix"
 import {
-  isPrefixTerm,
   tokenizeGeneQuery,
   uniqueTerms,
 } from "@/lib/genes/tokenize"
@@ -83,11 +82,10 @@ function EditorBody({
 
   const applyText = () => {
     const tokens = tokenizeGeneQuery(draft)
-    // A valid prefix term (seleno*) is a set entry like any name; only a malformed
-    // wildcard (se*, sel*no) goes through the prefix sheet to be fixed.
-    const malformed = tokens.filter((t) => t.includes("*") && !isPrefixTerm(t))
-    if (malformed.length) {
-      onPreparePrefixDraft(malformed.join(", "))
+    // A wildcard (seleno*) never enters the set: it opens the prefix sheet to pick names.
+    const wildcards = tokens.filter((t) => t.includes("*"))
+    if (wildcards.length) {
+      onPreparePrefixDraft(wildcards.join(", "))
       onOpenPrefix()
       return
     }
@@ -157,23 +155,9 @@ function EditorBody({
             >
               <span
                 className="min-w-0 flex-1 truncate font-mono"
-                title={
-                  row.isPrefix && row.expandedNames.length
-                    ? `${row.name} → ${row.expandedNames.join(", ")}`
-                    : row.name
-                }
+                title={row.name}
               >
                 {row.name}
-                {row.isPrefix ? (
-                  <Badge
-                    variant="secondary"
-                    className="ml-1.5 align-middle text-xs font-normal"
-                  >
-                    {row.expandedNames.length
-                      ? `prefix · ${row.expandedNames.length.toLocaleString()} names`
-                      : "prefix"}
-                  </Badge>
-                ) : null}
                 {row.viaAlias ? (
                   <Badge
                     variant="outline"

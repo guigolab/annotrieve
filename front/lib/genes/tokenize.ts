@@ -27,8 +27,8 @@ export function isPrefixTerm(token: string): boolean {
 }
 
 /**
- * Deduplicate exact names and valid prefix terms (case-insensitive) up to the gene-set cap.
- * A prefix term counts as one entry; the server expands it.
+ * Deduplicate exact names (case-insensitive) up to the gene-set cap. Wildcards never enter the
+ * set: a prefix is resolved to exact names in the prefix sheet.
  */
 export function uniqueTerms(names: string[], limit = MAX_NAMES_GET): string[] {
   const next: string[] = []
@@ -36,7 +36,7 @@ export function uniqueTerms(names: string[], limit = MAX_NAMES_GET): string[] {
   for (const raw of names) {
     const name = raw.trim()
     if (!name) continue
-    if (name.includes("*") && !isPrefixTerm(name)) continue
+    if (name.includes("*")) continue
     const id = name.toLowerCase()
     if (seen.has(id)) continue
     seen.add(id)

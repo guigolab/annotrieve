@@ -228,12 +228,12 @@ describe("buildGenesQueryString", () => {
 })
 
 describe("parseGenesSearchParams", () => {
-  it("reads names, keeps valid prefix terms and drops malformed wildcards", () => {
+  it("reads names and drops every wildcard", () => {
     const usp = new URLSearchParams(
       "names=TP53,BRCA1,foo*,fo*,a*b&exclude=EGFR&t=9606&g=TP53",
     )
     const parsed = parseGenesSearchParams(usp)
-    assert.deepEqual(parsed.names, ["TP53", "BRCA1", "foo*"])
+    assert.deepEqual(parsed.names, ["TP53", "BRCA1"])
     assert.equal(parsed.t, "9606")
     assert.equal(parsed.g, "TP53")
     assert.deepEqual(parsed.exclude, ["EGFR"])

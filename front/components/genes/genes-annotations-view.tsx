@@ -160,7 +160,7 @@ export function GenesAnnotationsView({
 
   // --- One gene: lengths for every row, loci for the rows on screen ---------------------
   const { points } = useOneGenePoints({
-    enabled: Boolean(oneGene) && !oneGene?.isPrefix,
+    enabled: Boolean(oneGene),
     gene: oneGene?.name ?? null,
     includeTaxids,
   })

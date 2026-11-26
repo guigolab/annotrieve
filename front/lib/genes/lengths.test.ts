@@ -13,8 +13,6 @@ import {
   isBimodal,
   lengthColumnsOfTerms,
   logPosition,
-  memberNames,
-  mergeLengthCells,
 } from "@/lib/genes/lengths"
 
 const hist = (pairs: [number, number][]) => {
@@ -166,28 +164,13 @@ test("harmonizeAxes span keeps its width when a window would dip below 10 bp", (
   assert.ok(out[1]!.lo >= 10 - 1e-9)
 })
 
-describe("prefix columns", () => {
-  it("keeps a prefix as one column with its names as members", () => {
+describe("length columns", () => {
+  it("is one column per gene, in order, each once", () => {
     const cols = lengthColumnsOfTerms([
       { id: "tp53", name: "TP53" },
-      { id: "seleno*", name: "seleno*", isPrefix: true, names: ["SELENOP", "SELENOW"] },
+      { id: "brca1", name: "BRCA1" },
+      { id: "tp53", name: "TP53" },
     ])
-    assert.deepEqual(cols.map((c) => [c.name, c.members]), [["TP53", ["tp53"]], ["seleno*", ["selenop", "selenow"]]])
-    assert.deepEqual(memberNames(cols), ["tp53", "selenop", "selenow"])
-  })
-
-  it("pools cells: counts and histograms add, quantiles come from the pooled histogram", () => {
-    const at = (i: number, n: number) => Array.from({ length: 40 }, (_, j) => (j === i ? n : 0))
-    const a = { n: 3, nMulti: 1, mean: 1000, min: 900, p25: 1000, median: 1000, p75: 1000, max: 1100, p5: 900, p95: 1100, hist: at(8, 3) }
-    const b = { n: 1, nMulti: 0, mean: 5000, min: 5000, p25: 5000, median: 5000, p75: 5000, max: 5000, p5: 5000, p95: 5000, hist: at(14, 1) }
-    const m = mergeLengthCells([a, b, undefined])!
-    assert.equal(m.n, 4)
-    assert.equal(m.nMulti, 1)
-    assert.equal(m.mean, 2000)
-    assert.equal(m.min, 900)
-    assert.equal(m.max, 5000)
-    assert.equal(m.hist[8], 3)
-    assert.equal(m.hist[14], 1)
-    assert.ok(m.median > 900 && m.median < 1300)
+    assert.deepEqual(cols, [{ id: "tp53", name: "TP53" }, { id: "brca1", name: "BRCA1" }])
   })
 })

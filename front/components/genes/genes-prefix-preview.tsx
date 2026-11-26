@@ -17,21 +17,17 @@ interface GenesPrefixPreviewProps {
   token: string
   includeTaxids: number[]
   excludeTaxids: number[]
-  alreadyInSet: boolean
-  onKeep: (prefix: string) => void
   onPick: () => void
 }
 
 /**
- * Shown under the add-genes field while a prefix is typed: what it expands to, and the two ways
- * to use it. Nothing is added until the user chooses.
+ * Shown under the add-genes field while a prefix is typed: what it would match. Enter (or Pick
+ * names…) opens the prefix sheet to choose exact names; nothing is added before that.
  */
 export function GenesPrefixPreview({
   token,
   includeTaxids,
   excludeTaxids,
-  alreadyInSet,
-  onKeep,
   onPick,
 }: GenesPrefixPreviewProps) {
   const valid = isPrefixTerm(token)
@@ -85,7 +81,7 @@ export function GenesPrefixPreview({
       ) : (
         <div className="space-y-2">
           <p className="text-xs">
-            <span className="font-mono font-semibold">{stem}*</span> expands to{" "}
+            <span className="font-mono font-semibold">{stem}*</span> matches{" "}
             <span className="tabular-nums font-medium">
               {results.length.toLocaleString()}
             </span>{" "}
@@ -98,28 +94,15 @@ export function GenesPrefixPreview({
               {results.length > 6 ? ` +${results.length - 6}` : ""}
             </span>
           </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="sm"
-              className="h-8"
-              disabled={alreadyInSet}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onKeep(stem)}
-            >
-              {alreadyInSet ? "Already in set" : `Keep as one term (Enter)`}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-8"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={onPick}
-            >
-              Pick names…
-            </Button>
-          </div>
+          <Button
+            type="button"
+            size="sm"
+            className="h-8"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onPick}
+          >
+            Pick names (Enter)
+          </Button>
         </div>
       )}
     </div>

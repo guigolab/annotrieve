@@ -311,98 +311,29 @@ export function harmonizeAxes(axes: (Axis | null)[], mode: AxisMode): (Axis | nu
   })
 }
 
-/** A query term as the length views need it: a plain name, or a prefix spelled out into names. */
-export interface GeneTermLike {
-  id: string
-  name: string
-  isPrefix?: boolean
-  names?: string[]
-}
-
-/** A Length column: one name, or a prefix term (`seleno*`) pooling the names it covers. */
+/** A Length column: one gene (its lowercase id, and its name as shown). */
 export interface LengthColumn {
   id: string
   name: string
-  /** Names whose lengths the column pools (lowercased); a plain name is its own member. */
-  members: string[]
 }
 
-/** One column per term, in term order: a prefix stays one column, pooling its names. */
-export function lengthColumnsOfTerms(terms: readonly GeneTermLike[]): LengthColumn[] {
+/** One column per term, in term order, each gene once. */
+export function lengthColumnsOfTerms(terms: readonly LengthColumn[]): LengthColumn[] {
   const seen = new Set<string>()
   const out: LengthColumn[] = []
   for (const t of terms) {
     if (seen.has(t.id)) continue
     seen.add(t.id)
-    const members = t.isPrefix ? (t.names ?? []).map((n) => n.toLowerCase()) : [t.id]
-    if (members.length) out.push({ id: t.id, name: t.name, members })
+    out.push({ id: t.id, name: t.name })
   }
   return out
 }
 
-/** Every name the columns need from `/distributions`, once each. */
-export function memberNames(columns: readonly LengthColumn[]): string[] {
-  return [...new Set(columns.flatMap((c) => c.members))]
-}
-
-/** The value below which a share `q` of the histogram falls, at the bucket's log-midpoint. */
-function histQuantile(hist: number[], q: number, bins: DistributionBins): number {
-  const total = hist.reduce((a, b) => a + b, 0)
-  if (total <= 0) return 0
-  const target = q * total
-  let cum = 0
-  for (let i = 0; i < hist.length; i++) {
-    cum += hist[i]!
-    if (cum >= target) return Math.sqrt(binStart(i, bins) * binStart(i + 1, bins))
-  }
-  return binStart(hist.length, bins)
-}
-
-/**
- * Pool several cells (the names of a prefix term) into one. Counts and histograms add, exactly
- * (every cell uses the same buckets); quantiles are read off the pooled histogram, so they are
- * good to one bucket (40 per 5 decades), and min, max and mean stay exact.
- */
-export function mergeLengthCells(
-  cells: readonly (LengthCell | undefined)[],
-  bins: DistributionBins = DEFAULT_BINS,
-): LengthCell | undefined {
-  const present = cells.filter((c): c is LengthCell => c != null && c.n > 0)
-  if (!present.length) return undefined
-  if (present.length === 1) return present[0]
-  const hist = new Array(present[0]!.hist.length).fill(0)
-  let n = 0
-  let nMulti = 0
-  let sum = 0
-  for (const c of present) {
-    n += c.n
-    nMulti += c.nMulti
-    sum += c.mean * c.n
-    c.hist.forEach((v, i) => (hist[i] += v))
-  }
-  const q = (p: number) => histQuantile(hist, p, bins)
-  return {
-    n,
-    nMulti,
-    mean: sum / n,
-    min: Math.min(...present.map((c) => c.min)),
-    max: Math.max(...present.map((c) => c.max)),
-    p5: q(0.05),
-    p25: q(0.25),
-    median: q(0.5),
-    p75: q(0.75),
-    p95: q(0.95),
-    hist,
-  }
-}
-
-/** The cell of a Length column in one clade: its own cell, or its members pooled. */
+/** The cell of a Length column in one clade. */
 export function columnCell(
   matrix: LengthsMatrix | null | undefined,
   column: LengthColumn,
   cladeId: string,
 ): LengthCell | undefined {
-  if (!matrix) return undefined
-  if (column.members.length === 1) return matrix.cells.get(cellKey(column.members[0]!, cladeId))
-  return mergeLengthCells(column.members.map((m) => matrix.cells.get(cellKey(m, cladeId))), matrix.bins)
+  return matrix?.cells.get(cellKey(column.id, cladeId))
 }

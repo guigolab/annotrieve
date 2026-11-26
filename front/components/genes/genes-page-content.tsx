@@ -147,7 +147,6 @@ export function GenesPageContent() {
           <GenesQueryBarConnected
             onQueryTextChange={geneSet.setQueryText}
             onCommitDraft={geneSet.commitDraft}
-            onKeepPrefix={geneSet.applyPrefixTerm}
             onOpenPrefix={onOpenPrefix}
             onPasteCommit={geneSet.commitPaste}
             queryNames={geneSet.queryNames}
@@ -322,7 +321,6 @@ export function GenesPageContent() {
         open={geneSet.prefixSheet.open}
         onClose={geneSet.cancelPrefix}
         onApply={geneSet.applyPrefix}
-        onApplyTerm={geneSet.applyPrefixTerm}
         names={geneSet.prefixSheet.names}
         committedNames={geneSet.queryNames}
         includeTaxids={explorer.includeTaxids}

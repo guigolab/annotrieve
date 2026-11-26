@@ -1,5 +1,4 @@
 import type { CoverageRange } from "@/lib/genes/coverage"
-import { isPrefixTerm } from "@/lib/genes/tokenize"
 import {
   clampCoverageRange,
   defaultCoverageRange,
@@ -105,7 +104,8 @@ export function parseGenesSearchParams(
     ? namesRaw
         .split(",")
         .map((n) => n.trim())
-        .filter((n) => Boolean(n) && (!n.includes("*") || isPrefixTerm(n)))
+        // A prefix is picked into exact names in the sheet; a wildcard in a link is dropped.
+        .filter((n) => Boolean(n) && !n.includes("*"))
     : []
   const excludeRaw = searchParams.get("exclude") ?? ""
   const exclude = excludeRaw

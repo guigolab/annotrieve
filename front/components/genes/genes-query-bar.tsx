@@ -12,7 +12,7 @@ import type { ResolvedTerm } from "@/lib/genes/adapter";
 import { buildGeneSetEditorRows } from "@/lib/genes/gene-set";
 import { MAX_NAMES_GET } from "@/lib/genes/prefix";
 import type { SelectedTaxon } from "@/lib/genes/taxa";
-import { isPrefixTerm, tokenizeGeneQuery } from "@/lib/genes/tokenize";
+import { tokenizeGeneQuery } from "@/lib/genes/tokenize";
 import { useGeneDraft } from "@/lib/hooks/use-gene-set-input";
 import { cn } from "@/lib/utils";
 
@@ -26,8 +26,6 @@ export interface GenesQueryBarProps {
   onQueryTextChange: (text: string) => void;
   /** Enter: add what was typed (exact names and valid prefixes). */
   onCommitDraft: () => void;
-  /** Keep a prefix as one term (`seleno` -> `seleno*`). */
-  onKeepPrefix: (stem: string) => void;
   /** Open the prefix sheet to pick individual names. */
   onOpenPrefix: () => void;
   onPasteCommit: (pasted: string) => boolean;
@@ -58,7 +56,6 @@ export function GenesQueryBar({
   queryText,
   onQueryTextChange,
   onCommitDraft,
-  onKeepPrefix,
   onOpenPrefix,
   onPasteCommit,
   queryNames,
@@ -109,8 +106,6 @@ export function GenesQueryBar({
   const wildcard = tokens.find((t) => t.includes("*")) ?? null;
   const previewToken =
     focused && wildcard && tokens.length === 1 ? wildcard : null;
-  const previewStem =
-    previewToken?.replace(/\*+$/, "").trim().toLowerCase() ?? "";
 
   return (
     <div className={cn("relative min-w-0", className)}>
@@ -151,9 +146,7 @@ export function GenesQueryBar({
                     isArmed && "ring-2 ring-primary/60",
                   )}
                   title={
-                    row?.isPrefix && row.expandedNames.length
-                      ? `${name} → ${row.expandedNames.join(", ")}`
-                      : zero
+                    zero
                         ? `${name}: no annotations`
                         : row
                           ? `${name}: ${row.count.toLocaleString()} annotations`
@@ -170,11 +163,6 @@ export function GenesQueryBar({
                     </>
                   ) : null}
                   <span className="truncate font-mono">{name}</span>
-                  {row?.isPrefix && row.expandedNames.length ? (
-                    <span className="text-muted-foreground tabular-nums">
-                      {row.expandedNames.length}
-                    </span>
-                  ) : null}
                   <button
                     type="button"
                     className="rounded-full text-muted-foreground hover:text-foreground"
@@ -257,7 +245,7 @@ export function GenesQueryBar({
               placeholder={
                 queryNames.length
                   ? "Add genes…"
-                  : "Type a gene (BRCA1) or prefix (seleno*) and press Enter"
+                  : "Type a gene (BRCA1), or a prefix (seleno*) to pick genes, and press Enter"
               }
               aria-label="Add gene names"
               className="min-w-[8rem] flex-1 bg-transparent py-0.5 text-sm outline-none placeholder:text-muted-foreground"
@@ -330,11 +318,6 @@ export function GenesQueryBar({
             token={previewToken}
             includeTaxids={includeTaxids}
             excludeTaxids={excludeTaxids}
-            alreadyInSet={
-              isPrefixTerm(previewToken) &&
-              queryNames.some((n) => n.toLowerCase() === `${previewStem}*`)
-            }
-            onKeep={onKeepPrefix}
             onPick={onOpenPrefix}
           />
         ) : null}

@@ -15,7 +15,6 @@ import {
   DEFAULT_AXIS_MODE,
   lengthColumnsOfTerms,
   LENGTHS_MAX_COLUMNS,
-  memberNames,
   type AxisMode,
 } from "@/lib/genes/lengths"
 import type { HitTree, HitTreeNode } from "@/lib/genes/tree"
@@ -138,11 +137,10 @@ export function GenesTaxonomyView({
       })
       .map((t) => {
         const i = indexOf(t)
-        return !t.isPrefix && i >= 0 && lower[i] === t.name.toLowerCase() ? { ...t, name: typed[i]! } : t
+        return i >= 0 && lower[i] === t.name.toLowerCase() ? { ...t, name: typed[i]! } : t
       })
   }, [activeTerms, queryNames, adapter])
 
-  // A prefix term stays one column in both tabs; its Length cell pools the names it covers.
   const lengthGenes = useMemo(
     () => lengthColumnsOfTerms(orderedTerms).slice(0, LENGTHS_MAX_COLUMNS),
     [orderedTerms],
@@ -150,7 +148,7 @@ export function GenesTaxonomyView({
 
   const scopeLengths = useScopeLengths({
     enabled: !loading && view === "length" && lengthGenes.length > 0,
-    geneNames: memberNames(lengthGenes),
+    geneNames: lengthGenes.map((g) => g.id),
     includeTaxids,
     excludeTaxids,
   })
@@ -171,17 +169,23 @@ export function GenesTaxonomyView({
     }
   }, [adapter, orderedTerms, unit, taxonIndex, scopeCounts, onOpenAll])
 
-  // Open the largest clades when a grouping gives only a handful of rows (once per tree).
-  const autoKeyRef = useRef("")
+  // Open the largest clades when a grouping gives only a handful of rows. It runs after the
+  // changes that clear the open clades (gene set, scope, grouping: see useGenesExplorer), once
+  // that clear has landed, so a manual collapse is never undone.
+  const resetKey = `${viewRank ?? ""}|${queryNames.join(",")}|${includeTaxids.join(",")}|${excludeTaxids.join(",")}`
+  const lastResetRef = useRef<string | null>(null)
+  const pendingRef = useRef(false)
   useEffect(() => {
-    if (!tree) return
-    const key = `${viewRank ?? ""}|${tree.roots.map((r) => r.id).join(",")}`
-    if (key === autoKeyRef.current) return
-    autoKeyRef.current = key
-    if (expanded.size > 0) return
+    if (resetKey === lastResetRef.current) return
+    lastResetRef.current = resetKey
+    pendingRef.current = true
+  }, [resetKey])
+  useEffect(() => {
+    if (!pendingRef.current || !tree || expanded.size > 0) return
+    pendingRef.current = false
     const ids = autoOpenIds(tree.roots)
     if (ids.length) setExpanded(new Set(ids))
-  }, [tree, viewRank, expanded.size, setExpanded])
+  }, [tree, expanded.size, setExpanded, resetKey])
 
   const groupBy: GroupByProps = {
     viewRank,

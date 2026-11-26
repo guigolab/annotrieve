@@ -17,7 +17,6 @@ import {
   pruneExcludedToNames,
   tokenizeGeneQuery,
   uniqueNames,
-  isPrefixTerm,
   uniqueTerms,
 } from "@/lib/genes/tokenize"
 import { MAX_NAMES_GET } from "@/lib/genes/prefix"
@@ -121,23 +120,12 @@ export function useGeneSetActions() {
   }, [commitNames, setQueryText])
 
   /**
-   * Enter in the add-genes field: add exact names and valid prefix terms (`seleno*`) as typed.
-   * Only a malformed wildcard (`se*`, `sel*no`) goes to the prefix sheet to be fixed.
+   * Enter in the add-genes field: exact names are added; any wildcard (`seleno*`) opens the
+   * prefix sheet, seeded with its stem, to pick exact names. Nothing else is added for it.
    */
   const commitDraft = useCallback(() => {
-    const text = useGenesStore.getState().queryText
-    const tokens = tokenizeGeneQuery(text)
-    const bad = tokens.filter((t) => t.includes("*") && !isPrefixTerm(t))
-    const good = tokens.filter((t) => !bad.includes(t))
-    if (good.length) {
-      commitNames(good, { leaveQueryText: bad.join(", ") })
-    } else if (bad.length) {
-      setQueryText(bad.join(", "))
-    }
-    if (bad.length) {
-      dispatch({ type: "open", seed: bad[0]!.replace(/\*+$/, "").trim() })
-    }
-  }, [commitNames, setQueryText])
+    runSearch()
+  }, [runSearch])
 
   const openPrefix = useCallback(
     (explicitSeed?: string) => {
@@ -194,24 +182,6 @@ export function useGeneSetActions() {
       }
     },
     [sheet.removed, commitNames, setQueryText],
-  )
-
-  /**
-   * Keep the prefix as ONE term (`seleno*`): the server expands it on every search, so
-   * the set stays short and follows the index. Counts as one entry toward the cap.
-   */
-  const applyPrefixTerm = useCallback(
-    (prefix: string) => {
-      const term = `${prefix.replace(/\*+$/, "").trim().toLowerCase()}*`
-      dispatch({ type: "close" })
-      if (!isPrefixTerm(term)) return
-      const before = useGenesStore.getState().queryNames.length
-      commitNames([term])
-      const after = useGenesStore.getState().queryNames.length
-      if (after > before) toast.success(`Added prefix ${term} to the gene set`)
-      else toast.message(`${term} is already in the set`)
-    },
-    [commitNames],
   )
 
   const addSheetNames = useCallback((names: string[]) => {
@@ -299,9 +269,18 @@ export function useGeneSetActions() {
     [removeNames],
   )
 
-  /** Paste handler: 2+ exact tokens commit immediately with Undo. */
+  /**
+   * Paste handler: a wildcard opens the prefix sheet (as typing does); otherwise 2+ exact
+   * tokens commit immediately with Undo.
+   */
   const commitPaste = useCallback(
     (pasted: string) => {
+      if (pasted.includes("*")) {
+        const current = useGenesStore.getState().queryText
+        setQueryText(current ? `${current}, ${pasted}` : pasted)
+        runSearch()
+        return true
+      }
       const exact = uniqueNames(
         partitionTokens(tokenizeGeneQuery(pasted)).exact,
         MAX_NAMES_GET,
@@ -319,7 +298,7 @@ export function useGeneSetActions() {
       }
       return true
     },
-    [commitNames, restoreGeneSet],
+    [commitNames, restoreGeneSet, runSearch, setQueryText],
   )
 
   return {
@@ -330,7 +309,6 @@ export function useGeneSetActions() {
     openPrefix,
     cancelPrefix,
     applyPrefix,
-    applyPrefixTerm,
     applyExample,
     removeName,
     removeNames,

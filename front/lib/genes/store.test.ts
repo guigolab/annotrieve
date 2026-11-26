@@ -95,9 +95,9 @@ describe("view", () => {
     assert.equal(useGenesStore.getState().view, "annotations")
   })
 
-  it("hydrateFromUrl keeps valid prefix terms and drops malformed wildcards", () => {
+  it("hydrateFromUrl drops every wildcard (prefixes are picked in the sheet)", () => {
     useGenesStore.getState().hydrateFromUrl({ queryNames: ["tp53", "seleno*", "se*", "sel*no"] })
-    assert.deepEqual(useGenesStore.getState().queryNames, ["tp53", "seleno*"])
+    assert.deepEqual(useGenesStore.getState().queryNames, ["tp53"])
   })
 
   it("hydrateFromUrl accepts view", () => {

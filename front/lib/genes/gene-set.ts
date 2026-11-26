@@ -5,7 +5,6 @@ import type { SelectedTaxon } from "@/lib/genes/taxa"
 import {
   partitionTokens,
   prefixTokensOnly,
-  isPrefixTerm,
   tokenizeGeneQuery,
   uniqueNames,
 } from "@/lib/genes/tokenize"
@@ -78,9 +77,6 @@ export interface GeneSetEditorRow {
   count: number
   viaAlias: boolean
   zeroHits: boolean
-  /** Prefix term (`seleno*`) and the names the server expanded it to. */
-  isPrefix: boolean
-  expandedNames: string[]
 }
 
 /**
@@ -105,12 +101,10 @@ export function buildGeneSetEditorRows(
     const resolved = byResolved.get(id)
     const hit = byHit.get(id) ?? byInput.get(id)
     const count = resolved?.count ?? hit?.n_hits ?? 0
-    const isPrefix = isPrefixTerm(name)
     return {
-      name: isPrefix ? name : (resolved?.name ?? hit?.name ?? name),
+      // As typed: the server's names are case-folded.
+      name,
       id,
-      isPrefix,
-      expandedNames: isPrefix ? (hit?.names ?? resolved?.names ?? []) : [],
       count,
       viaAlias: resolved?.viaAlias ?? hit?.namespaces.includes("alias") ?? false,
       zeroHits: count <= 0,

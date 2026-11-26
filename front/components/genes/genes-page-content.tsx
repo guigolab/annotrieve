@@ -273,6 +273,7 @@ export function GenesPageContent() {
                   taxonIndex={explorer.taxonIndex}
                   pipeline={explorer.annotationsPipeline}
                   activeTerms={explorer.adapterTerms}
+                  queryNames={explorer.queryNames}
                   activeNames={explorer.active}
                   termCount={explorer.termCount}
                   loading={explorer.isLoading}

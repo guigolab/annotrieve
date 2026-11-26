@@ -9,9 +9,10 @@ import { GenesOverviewSection } from "@/components/genes/genes-overview"
 import { GenesPointsCard, type PointsTarget } from "@/components/genes/genes-points-card"
 import type { GenesRankOption } from "@/components/genes/genes-rank-select"
 import type { FlatTreeNode } from "@/lib/api/taxons"
-import type { GenesHitsAdapter, ResolvedTerm } from "@/lib/genes/adapter"
+import type { GenesHitsAdapter } from "@/lib/genes/adapter"
 import type { GenesFilter } from "@/lib/genes/filters"
 import { geneSetTotals } from "@/lib/genes/gene-set-totals"
+import { orderTermsAsTyped } from "@/lib/genes/typed-order"
 import {
   DEFAULT_AXIS_MODE,
   lengthColumnsOfTerms,
@@ -124,26 +125,11 @@ export function GenesTaxonomyView({
     [adapter, filter.excludeTerms],
   )
 
-  // Columns follow the order the names were typed (the server may answer in another), and
-  // show as typed ("TP53"): requests are case-folded, so the server echoes "tp53".
-  const orderedTerms = useMemo((): ResolvedTerm[] => {
-    const typed = queryNames.map((n) => n.trim())
-    const lower = typed.map((n) => n.toLowerCase())
-    const indexOf = (t: ResolvedTerm) => {
-      const input = adapter?.terms[t.termIndex]?.input?.trim().toLowerCase()
-      return lower.indexOf(input ?? t.id)
-    }
-    return [...activeTerms]
-      .sort((a, b) => {
-        const ia = indexOf(a)
-        const ib = indexOf(b)
-        return (ia < 0 ? lower.length : ia) - (ib < 0 ? lower.length : ib)
-      })
-      .map((t) => {
-        const i = indexOf(t)
-        return i >= 0 && lower[i] === t.name.toLowerCase() ? { ...t, name: typed[i]! } : t
-      })
-  }, [activeTerms, queryNames, adapter])
+  // Columns follow the order the names were typed, each shown as typed.
+  const orderedTerms = useMemo(
+    () => orderTermsAsTyped(activeTerms, queryNames, adapter?.terms),
+    [activeTerms, queryNames, adapter],
+  )
 
   const lengthGenes = useMemo(
     () => lengthColumnsOfTerms(orderedTerms).slice(0, LENGTHS_MAX_COLUMNS),

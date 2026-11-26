@@ -36,6 +36,7 @@ import type { ScoredAnnotation } from "@/lib/genes/keep"
 import type { GenesListFilters } from "@/lib/genes/list-filters"
 import type { ReleaseYears } from "@/lib/genes/release"
 import { useListIntent } from "@/lib/genes/list-intent"
+import { orderTermsAsTyped } from "@/lib/genes/typed-order"
 import { usePhone } from "@/lib/hooks/use-media-query"
 import { useOneGenePoints } from "@/lib/hooks/use-one-gene-columns"
 import { cn } from "@/lib/utils"
@@ -81,6 +82,8 @@ interface GenesAnnotationsViewProps {
   taxonIndex: Map<string, FlatTreeNode>
   pipeline: AnnotationsPipelineResult | null
   activeTerms: ResolvedTerm[]
+  /** The names as typed: the gene columns follow this order, as in Presence and Length. */
+  queryNames: string[]
   activeNames: string[]
   termCount: number
   includeTaxids: number[]
@@ -105,7 +108,8 @@ export function GenesAnnotationsView({
   adapter,
   hasExcludedNames,
   pipeline,
-  activeTerms,
+  activeTerms: serverTerms,
+  queryNames,
   activeNames,
   termCount,
   includeTaxids,
@@ -138,6 +142,10 @@ export function GenesAnnotationsView({
   const narrow = usePhone()
   const pins = useCompareStore((s) => s.pins)
   const pinnedKeySet = useMemo(() => pinnedKeysFn(pins), [pins])
+  const activeTerms = useMemo(
+    () => orderTermsAsTyped(serverTerms, queryNames, adapter?.terms),
+    [serverTerms, queryNames, adapter],
+  )
   const listed = pipeline?.annotations ?? NO_ITEMS
   const releaseBins = pipeline?.releaseBins ?? NO_BINS
 

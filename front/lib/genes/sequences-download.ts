@@ -62,30 +62,6 @@ export function buildSequencesBody(
   }
 }
 
-export function sequencesDownloadReady(
-  pins: readonly TranscriptPin[],
-  resolvedTranscripts: Record<string, string | null | undefined>,
-): boolean {
-  return (
-    pins.length > 0 &&
-    pins.every((pin) => Boolean(resolvedTranscripts[pin.id]))
-  )
-}
-
-/** One line for a waiting or running download, from its status. */
-export function downloadProgressText(status: DownloadStatus): string {
-  if (status.state === "queued") {
-    const ahead = Math.max((status.queue_position ?? 1) - 1, 0)
-    return ahead
-      ? `Waiting in the queue, ${ahead} download${ahead === 1 ? "" : "s"} ahead…`
-      : "Next in the queue…"
-  }
-  const { genes_done, genes_total } = status.progress
-  return genes_total
-    ? `Extracting sequences… ${genes_done}/${genes_total} genes`
-    : "Extracting sequences…"
-}
-
 /** Whole-number percent of genes done, or null while unknown. */
 export function downloadPercent(status: DownloadStatus | null): number | null {
   const total = status?.progress.genes_total

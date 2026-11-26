@@ -6,23 +6,7 @@ import type { DecodedHitRow } from "@/lib/genes/hits"
 import type { FlatTreeNode } from "@/lib/api/taxons"
 
 import { heatmapPngExportScale } from "./heatmap-export"
-import {
-  buildTipsByNode,
-  CELL_COLOR_FLOOR,
-  cellColorT,
-  cellFraction,
-  filterVaryingColumns,
-  foldNodeCounts,
-  foldNodeSpeciesCounts,
-  heatmapColumnLayout,
-  heatmapHeaderHeight,
-  HEATMAP_ROTATE_HEADER_AT,
-  orderHeatmapColumns,
-  tipNameVectors,
-  tipSpeciesVectors,
-  type HeatmapColumn,
-  type NodeNameCounts,
-} from "./heatmap"
+import { buildTipsByNode, CELL_COLOR_FLOOR, cellColorT, foldNodeCounts, foldNodeSpeciesCounts, tipNameVectors, tipSpeciesVectors, type HeatmapColumn } from "./heatmap"
 
 function row(
   id: string,
@@ -44,40 +28,6 @@ const terms: HitTerm[] = [
   { input: "BRCA1", name: "brca1", namespaces: ["symbol"], n_hits: 1 },
   { input: "EGFR", name: "egfr", namespaces: ["symbol"], n_hits: 1 },
 ]
-
-describe("orderHeatmapColumns", () => {
-  it("orders by prevalence descending by default", () => {
-    const rows = [
-      row("a", 1, [0]),
-      row("b", 1, [0]),
-      row("c", 2, [1]),
-      row("d", 2, [0, 1]),
-    ]
-    const cols = orderHeatmapColumns(
-      ["EGFR", "TP53", "BRCA1"],
-      rows,
-      terms,
-      "prevalence",
-    )
-    assert.deepEqual(
-      cols.map((c) => c.name),
-      ["TP53", "BRCA1", "EGFR"],
-    )
-  })
-
-  it("keeps typed order when requested", () => {
-    const cols = orderHeatmapColumns(
-      ["EGFR", "TP53", "BRCA1"],
-      [],
-      terms,
-      "typed",
-    )
-    assert.deepEqual(
-      cols.map((c) => c.name),
-      ["EGFR", "TP53", "BRCA1"],
-    )
-  })
-})
 
 describe("tipNameVectors + foldNodeCounts", () => {
   it("aggregates per-name counts under a node", () => {
@@ -156,57 +106,6 @@ describe("tipSpeciesVectors + foldNodeSpeciesCounts", () => {
   })
 })
 
-describe("filterVaryingColumns", () => {
-  const columns: HeatmapColumn[] = [
-    { name: "A", id: "a", prevalence: 1 },
-    { name: "B", id: "b", prevalence: 1 },
-    { name: "C", id: "c", prevalence: 1 },
-  ]
-
-  it("hides columns that are all 0% or all 100%", () => {
-    const rows: NodeNameCounts[] = [
-      { n: 10, byName: [10, 0, 5] },
-      { n: 4, byName: [4, 0, 0] },
-    ]
-    const kept = filterVaryingColumns(columns, rows)
-    assert.deepEqual(
-      kept.map((c) => c.name),
-      ["C"],
-    )
-  })
-
-  it("keeps columns with a mix of 0% and 100%", () => {
-    const rows: NodeNameCounts[] = [
-      { n: 10, byName: [10] },
-      { n: 4, byName: [0] },
-    ]
-    const kept = filterVaryingColumns(
-      [{ name: "A", id: "a", prevalence: 1 }],
-      rows,
-    )
-    assert.equal(kept.length, 1)
-  })
-})
-
-describe("heatmapColumnLayout", () => {
-  it("uses wide cells for few columns", () => {
-    const layout = heatmapColumnLayout(3)
-    assert.equal(layout.cellW, 64)
-    assert.equal(layout.rotateHeaders, false)
-  })
-
-  it("rotates headers past the threshold", () => {
-    const layout = heatmapColumnLayout(HEATMAP_ROTATE_HEADER_AT + 1)
-    assert.equal(layout.cellW, 64)
-    assert.equal(layout.rotateHeaders, true)
-  })
-
-  it("narrows cells as columns grow", () => {
-    assert.equal(heatmapColumnLayout(15).cellW, 40)
-    assert.equal(heatmapColumnLayout(40).cellW, 28)
-  })
-})
-
 describe("heatmapPngExportScale", () => {
   it("keeps the requested scale for modest canvases", () => {
     assert.equal(heatmapPngExportScale(800, 600, 2), 2)
@@ -214,13 +113,6 @@ describe("heatmapPngExportScale", () => {
 
   it("drops to scale 1 when the base area already exceeds the pixel cap", () => {
     assert.equal(heatmapPngExportScale(8000, 8000, 2), 1)
-  })
-})
-
-describe("cellFraction", () => {
-  it("returns 0 for empty nodes", () => {
-    assert.equal(cellFraction(0, 0), 0)
-    assert.equal(cellFraction(3, 10), 0.3)
   })
 })
 
@@ -249,28 +141,6 @@ describe("cellColorT", () => {
       prev = next
     }
     assert.equal(cellColorT(n, n), 1)
-  })
-})
-
-describe("heatmapHeaderHeight", () => {
-  it("uses a short height for horizontal headers", () => {
-    assert.equal(heatmapHeaderHeight(false, ["TP53", "BRCA1"]), 40)
-  })
-
-  it("keeps a compact rotated strip from cell width", () => {
-    const narrow = heatmapHeaderHeight(true, ["SELENOK"], 28)
-    const mid = heatmapHeaderHeight(true, ["SELENOK"], 44)
-    const wide = heatmapHeaderHeight(true, ["SELENOK"], 64)
-    assert.ok(narrow >= 56)
-    assert.ok(narrow <= 72)
-    assert.ok(mid <= 72)
-    assert.ok(wide <= 72)
-    assert.ok(wide >= narrow)
-    // Longest name must not inflate the strip.
-    assert.equal(
-      heatmapHeaderHeight(true, ["A"], 44),
-      heatmapHeaderHeight(true, ["A".repeat(40)], 44),
-    )
   })
 })
 

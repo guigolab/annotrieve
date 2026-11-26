@@ -33,21 +33,6 @@ export function listFiltersIsEmpty(f: GenesListFilters): boolean {
   )
 }
 
-/**
- * Single subject gene for list-row pin (§7.2): genes filter narrowed to one,
- * else exactly one active gene.
- */
-export function subjectGeneName(
-  listFilters: GenesListFilters,
-  activeNames: string[],
-): string | null {
-  if (listFilters.includeNames.length === 1) {
-    return listFilters.includeNames[0]!
-  }
-  if (activeNames.length === 1) return activeNames[0]!
-  return null
-}
-
 export function parseNameMatch(
   raw: string | null | undefined,
 ): NameMatchMode {

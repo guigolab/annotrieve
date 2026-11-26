@@ -27,7 +27,6 @@ describe("compare-store", () => {
   beforeEach(() => {
     useCompareStore.setState({
       pins: [],
-      pinMode: "inspect",
     })
   })
 
@@ -104,9 +103,4 @@ describe("compare-store", () => {
     assert.equal(useCompareStore.getState().pins[0]!.geneName, "GENE2")
   })
 
-  it("setPinMode updates session pinMode", () => {
-    assert.equal(useCompareStore.getState().pinMode, "inspect")
-    useCompareStore.getState().setPinMode("pin")
-    assert.equal(useCompareStore.getState().pinMode, "pin")
-  })
 })

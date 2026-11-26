@@ -6,7 +6,6 @@ import {
   buildSequencesBody,
   clampBufferBp,
   MAX_SEQUENCES_BUFFER_BP,
-  sequencesDownloadReady,
 } from "./sequences-download"
 
 function pin(n: number, overrides: Partial<TranscriptPin> = {}): TranscriptPin {
@@ -35,27 +34,6 @@ describe("clampBufferBp", () => {
     assert.equal(clampBufferBp(MAX_SEQUENCES_BUFFER_BP + 1), MAX_SEQUENCES_BUFFER_BP)
     assert.equal(clampBufferBp("50"), 50)
     assert.equal(clampBufferBp("nope"), 0)
-  })
-})
-
-describe("sequencesDownloadReady", () => {
-  it("requires every pin to have a resolved transcript id", () => {
-    const pins = [pin(1), pin(2)]
-    assert.equal(sequencesDownloadReady(pins, {}), false)
-    assert.equal(
-      sequencesDownloadReady(pins, {
-        [pins[0]!.id]: "t1",
-        [pins[1]!.id]: null,
-      }),
-      false,
-    )
-    assert.equal(
-      sequencesDownloadReady(pins, {
-        [pins[0]!.id]: "t1",
-        [pins[1]!.id]: "t2",
-      }),
-      true,
-    )
   })
 })
 

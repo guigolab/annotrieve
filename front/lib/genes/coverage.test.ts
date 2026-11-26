@@ -1,39 +1,13 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
-import type { DecodedHitRow } from "@/lib/genes/hits"
 import {
   buildCoverageBins,
   clampCoverageRange,
-  coverageChipLabel,
   defaultCoverageRange,
   isDefaultCoverageRange,
-  matchedActiveTerms,
-  namesMatchedChipLabel,
 } from "./coverage"
 
-function row(id: string, matched: number[]): DecodedHitRow {
-  return {
-    annotationId: id,
-    taxid: 9606,
-    source: 1,
-    matchedTerms: matched,
-    releaseDate: null,
-    assemblyName: null,
-  }
-}
-
-describe("matchedActiveTerms", () => {
-  it("counts active term indexes on the row", () => {
-    const active = new Set([0, 1])
-    assert.equal(matchedActiveTerms(row("a", [0, 1, 2]), active), 2)
-  })
-
-  it("ignores inactive terms", () => {
-    const active = new Set([2])
-    assert.equal(matchedActiveTerms(row("a", [0, 1, 2]), active), 1)
-  })
-})
 
 describe("buildCoverageBins", () => {
   it("uses one bin per k when N <= 40", () => {
@@ -82,51 +56,5 @@ describe("clampCoverageRange", () => {
       min: 2,
       max: 5,
     })
-  })
-})
-
-describe("coverageChipLabel", () => {
-  it("formats single and range labels", () => {
-    assert.equal(coverageChipLabel({ min: 3, max: 3 }), "Best matches: 3")
-    assert.equal(coverageChipLabel({ min: 1, max: 4 }), "Best matches: 1–4")
-  })
-
-  it("formats multi-selected segments", () => {
-    assert.equal(
-      coverageChipLabel({
-        min: 1,
-        max: 5,
-        segments: [
-          { min: 1, max: 1 },
-          { min: 5, max: 5 },
-        ],
-      }),
-      "Best matches: 1, 5",
-    )
-  })
-})
-
-describe("namesMatchedChipLabel", () => {
-  it("shows idle prompt for null/default", () => {
-    assert.equal(namesMatchedChipLabel(null, 99), "Best matches")
-    assert.equal(namesMatchedChipLabel({ min: 1, max: 99 }, 99), "Best matches")
-  })
-
-  it("lists multi-selected bins without of-N", () => {
-    assert.equal(
-      namesMatchedChipLabel(
-        {
-          min: 1,
-          max: 5,
-          segments: [
-            { min: 1, max: 1 },
-            { min: 3, max: 3 },
-            { min: 5, max: 5 },
-          ],
-        },
-        99,
-      ),
-      "Best matches: 1, 3, 5",
-    )
   })
 })

@@ -35,7 +35,6 @@ import {
   type GenesView,
 } from "@/lib/genes/view"
 
-export type PopoverId = "coverage" | null
 
 export interface GenesState {
   /** Raw query text in the search input. */
@@ -61,7 +60,6 @@ export interface GenesState {
   /** Species / assembly search (URL `q`). */
   search: string
   expanded: Set<string>
-  openPopover: PopoverId
   /** Include-scope taxa (labels + taxids). */
   includeTaxa: SelectedTaxon[]
   /** Exclude-scope taxa (labels + taxids). */
@@ -84,18 +82,14 @@ export interface GenesState {
   setQueryNames: (names: string[]) => void
   setExcluded: (excluded: Set<string>) => void
   toggleSource: (code: number) => void
-  setSources: (sources: Set<number>) => void
   setCoverage: (range: CoverageRange | null, termCount: number) => void
-  setListFilters: (filters: GenesListFilters) => void
   patchListFilters: (patch: Partial<GenesListFilters>) => void
   setRelease: (range: ReleaseYears | null) => void
   setKeep: (keep: KeepPolicy) => void
-  setGroup: (group: GroupMode) => void
   setSort: (sort: AnnotationsSort | null, sortDir?: AnnotationsSortDir) => void
   setSearch: (search: string) => void
   toggleExpanded: (id: string) => void
   setExpanded: (ids: Set<string>) => void
-  setPopover: (id: PopoverId) => void
   setTaxa: (include: SelectedTaxon[], exclude: SelectedTaxon[]) => void
   /** Refresh labels once the flattened taxon tree is available. */
   relabelTaxa: (labelFor: (taxid: number) => string | undefined) => void
@@ -155,7 +149,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
   sortDir: DEFAULT_SORT_DIR,
   search: "",
   expanded: new Set(),
-  openPopover: null,
   includeTaxa: [],
   excludeTaxa: [],
   viewRank: null,
@@ -179,7 +172,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
     else next.add(code)
     set({ sources: next })
   },
-  setSources: (sources) => set({ sources }),
 
   setCoverage: (range, termCount) => {
     if (!range || isDefaultCoverageRange(range, termCount)) {
@@ -190,10 +182,7 @@ export const useGenesStore = create<GenesState>((set, get) => ({
       coverage: clampCoverageRange(range, termCount),
     })
   },
-  setListFilters: (filters) =>
-    set({
-      listFilters: filters,
-    }),
+
   patchListFilters: (patch) => {
     const listFilters = { ...get().listFilters, ...patch }
     set({
@@ -203,7 +192,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
 
   setRelease: (release) => set({ release }),
   setKeep: (keep) => set({ keep }),
-  setGroup: (group) => set({ group }),
   setSort: (sort, sortDir) =>
     set({
       sort,
@@ -223,7 +211,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
   },
   setExpanded: (ids) => set({ expanded: ids }),
 
-  setPopover: (id) => set({ openPopover: id }),
   setTaxa: (include, exclude) =>
     set({
       includeTaxa: include,

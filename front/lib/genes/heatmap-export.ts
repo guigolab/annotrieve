@@ -82,10 +82,6 @@ function fmt(n: number): string {
   return n.toLocaleString("en-US")
 }
 
-function round(n: number): number {
-  return Math.round(n * 100) / 100
-}
-
 function triggerDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob)
   const a = document.createElement("a")

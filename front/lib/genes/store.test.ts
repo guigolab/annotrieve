@@ -26,8 +26,8 @@ describe("useGenesStore selection", () => {
     })
   })
 
-  it("setListFilters stores include taxids", () => {
-    useGenesStore.getState().setListFilters({
+  it("patchListFilters stores include taxids", () => {
+    useGenesStore.getState().patchListFilters({
       ...EMPTY_LIST_FILTERS,
       includeTaxids: ["9606"],
     })
@@ -36,8 +36,8 @@ describe("useGenesStore selection", () => {
     ])
   })
 
-  it("setListFilters stores include cells", () => {
-    useGenesStore.getState().setListFilters({
+  it("patchListFilters stores include cells", () => {
+    useGenesStore.getState().patchListFilters({
       ...EMPTY_LIST_FILTERS,
       includeCells: [{ taxid: "7742", gene: "TP53" }],
     })
@@ -48,7 +48,7 @@ describe("useGenesStore selection", () => {
   })
 
   it("setTaxa stores labels and clears list taxid filters", () => {
-    useGenesStore.getState().setListFilters({
+    useGenesStore.getState().patchListFilters({
       ...EMPTY_LIST_FILTERS,
       includeTaxids: ["9606"],
     })

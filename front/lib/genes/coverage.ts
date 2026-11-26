@@ -1,8 +1,6 @@
 import type { HitTerm } from "@/lib/api/xrefs-types"
 import type { DecodedHitRow } from "@/lib/genes/hits"
-import { termId, termLabel } from "@/lib/genes/term-id"
-
-export const ANNOTATION_PAGE_SIZE = 50
+import { termLabel } from "@/lib/genes/term-id"
 
 /** Inclusive interval of matched-term counts (one histogram bin or span). */
 export interface CoverageSegment {
@@ -30,21 +28,6 @@ export interface CoverageBin {
   count: number
 }
 
-/**
- * Count distinct input terms among active term indexes that this row matched.
- */
-export function matchedActiveTerms(
-  row: DecodedHitRow,
-  activeTermIndexes: Set<number>,
-): number {
-  if (!activeTermIndexes.size) return 0
-  let k = 0
-  for (const ti of row.matchedTerms) {
-    if (activeTermIndexes.has(ti)) k += 1
-  }
-  return k
-}
-
 /** Default open range: at least one match up through N. */
 export function defaultCoverageRange(termCount: number): CoverageRange {
   const n = Math.max(0, termCount)
@@ -66,19 +49,6 @@ export function isDefaultCoverageRange(
   return range.min === def.min && range.max === def.max
 }
 
-export function coverageRangesEqual(
-  a: CoverageRange | null,
-  b: CoverageRange | null,
-): boolean {
-  if (a == null && b == null) return true
-  if (a == null || b == null) return false
-  if (a.min !== b.min || a.max !== b.max) return false
-  const as = a.segments ?? []
-  const bs = b.segments ?? []
-  if (as.length !== bs.length) return false
-  return as.every((s, i) => s.min === bs[i]?.min && s.max === bs[i]?.max)
-}
-
 export function clampCoverageRange(
   range: CoverageRange,
   termCount: number,
@@ -96,44 +66,6 @@ export function clampCoverageRange(
     })
     .filter((s) => s.min <= s.max)
   return segments?.length ? { min, max, segments } : { min, max }
-}
-
-/** True when k falls in any selected segment (or the min–max span). */
-export function coverageMatchesK(
-  range: CoverageRange | null,
-  k: number,
-  termCount: number,
-): boolean {
-  if (!range || isDefaultCoverageRange(range, termCount)) return true
-  if (range.segments?.length) {
-    return range.segments.some((s) => k >= s.min && k <= s.max)
-  }
-  return k >= range.min && k <= range.max
-}
-
-function formatSegment(s: CoverageSegment): string {
-  return s.min === s.max ? String(s.min) : `${s.min}–${s.max}`
-}
-
-/**
- * Chip label for the match-coverage control.
- * Idle: short prompt that this filters annotations by how many names they hit.
- * Active: compact selected match-count bins (no “of N” — N is often unreachable).
- */
-export function namesMatchedChipLabel(
-  range: CoverageRange | null,
-  termCount: number,
-): string {
-  if (!range || isDefaultCoverageRange(range, termCount)) {
-    return "Best matches"
-  }
-  const segments = range.segments?.length
-    ? range.segments
-    : [{ min: range.min, max: range.max }]
-  const parts = segments.map(formatSegment)
-  const shown = parts.slice(0, 3).join(", ")
-  const more = parts.length > 3 ? ` +${parts.length - 3}` : ""
-  return `Best matches: ${shown}${more}`
 }
 
 /**
@@ -168,17 +100,6 @@ export function buildCoverageBins(
     bins.push({ minK: start, maxK: end, count })
   }
   return bins
-}
-
-export function coverageChipLabel(range: CoverageRange): string {
-  if (range.segments?.length) {
-    const parts = range.segments.map(formatSegment)
-    const shown = parts.slice(0, 3).join(", ")
-    const more = parts.length > 3 ? ` +${parts.length - 3}` : ""
-    return `Best matches: ${shown}${more}`
-  }
-  if (range.min === range.max) return `Best matches: ${range.min}`
-  return `Best matches: ${range.min}–${range.max}`
 }
 
 export function coverageBarLabel(

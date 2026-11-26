@@ -3,7 +3,6 @@ import { describe, it } from "node:test"
 
 import type { HitTerm } from "@/lib/api/xrefs-types"
 import { buildGeneSetEditorRows } from "@/lib/genes/gene-set"
-import { orderHeatmapColumns } from "@/lib/genes/heatmap"
 import { termId, termLabel } from "@/lib/genes/term-id"
 import {
   isPrefixTerm,
@@ -62,20 +61,6 @@ describe("prefix terms", () => {
   it("survives the URL round trip", () => {
     const state = parseGenesSearchParams(new URLSearchParams("names=TP53,seleno*,se*"))
     assert.deepEqual(state.names, ["TP53", "seleno*"])
-  })
-
-  it("gives the heatmap one column per prefix term, counted from its hits", () => {
-    const row = (id: string, matched: number[]) => ({
-      annotationId: id, taxid: 1, source: 1, matchedTerms: matched,
-      releaseDate: null, assemblyName: null,
-    })
-    const cols = orderHeatmapColumns(
-      ["TP53", "seleno*"],
-      [row("a", [1]), row("b", [0, 1]), row("c", [1])] as never,
-      [exactTerm, prefixTerm],
-      "prevalence",
-    )
-    assert.deepEqual(cols.map((c) => [c.name, c.prevalence]), [["seleno*", 3], ["TP53", 1]])
   })
 
   it("shows the expansion in the gene-set editor", () => {

@@ -112,9 +112,3 @@ export function groupNamespaces(
     }
   }).filter((g) => g.namespaces.length > 0)
 }
-
-export function namespaceCountMap(
-  namespaces: { namespace: string; accession_count: number }[],
-): Map<string, number> {
-  return new Map(namespaces.map((n) => [n.namespace, n.accession_count]))
-}

@@ -7,7 +7,6 @@ import type { NodeNameCounts } from "@/lib/genes/heatmap"
  */
 export const HEATMAP_SHADES = ["clade", "matched"] as const
 export type HeatmapShade = (typeof HEATMAP_SHADES)[number]
-export const DEFAULT_HEATMAP_SHADE: HeatmapShade = "clade"
 
 /** Denominator for a tile's colour. */
 export function shadeBase(

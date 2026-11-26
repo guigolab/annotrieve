@@ -4,7 +4,7 @@ import { useMemo, useRef, type CSSProperties } from "react"
 import { ArrowUpRight, Ruler } from "lucide-react"
 
 import { GenesErrorAlert } from "@/components/genes/genes-error-alert"
-import { AXIS_MODE_HINT } from "@/components/genes/genes-axis-mode"
+import { AXIS_MODE_HINT } from "@/lib/genes/lengths"
 import { GeneAxis } from "@/components/genes/genes-gene-axis"
 import { LengthViolinCell } from "@/components/genes/genes-length-cell"
 import {

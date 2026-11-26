@@ -234,78 +234,6 @@ export function ridgeHeights(
   return peak > 0 ? out.map((d) => d / peak) : out
 }
 
-/** Few annotations: draw each as a dot (bucket centre) instead of a curve. */
-export const DOT_MAX_ANNOTATIONS = 12
-
-export function dotPositions(hist: number[]): number[] {
-  const out: number[] = []
-  hist.forEach((n, i) => {
-    for (let k = 0; k < n; k++) out.push(i + 0.5)
-  })
-  return out
-}
-
-/**
- * How uneven a gene's length is *inside* clades: the annotation-weighted mean of the middle-half
- * width (in decades) of each cell, plus a penalty for cells with two groups. Differences between
- * clades do not count, so a gene that is long in plants and short in animals is not penalised.
- */
-export function withinCladeSpread(cells: (LengthCell | undefined)[]): number {
-  let weighted = 0
-  let weight = 0
-  for (const c of cells) {
-    if (!c || c.n <= 0) continue
-    const iqr = c.p25 > 0 && c.p75 > 0 ? Math.log10(c.p75 / c.p25) : 0
-    weighted += c.n * (iqr + (isBimodal(c.hist) ? 0.5 : 0))
-    weight += c.n
-  }
-  return weight > 0 ? weighted / weight : 0
-}
-
-export const GRID_SORTS = ["spread", "name", "prevalence"] as const
-export type GridSort = (typeof GRID_SORTS)[number]
-
-// --- exact points of one (gene, clade) cell ---------------------------------------------------
-
-/** Stable pseudo-random number in [0, 1) from a string, so dots keep their place between renders. */
-export function hash01(text: string): number {
-  let h = 2166136261
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i)
-    h = Math.imul(h, 16777619)
-  }
-  return ((h >>> 0) % 100000) / 100000
-}
-
-export interface PointsSummary {
-  n: number
-  nMulti: number
-  min: number
-  median: number
-  max: number
-}
-
-/** Count, copies and range of `/distributions/{taxid}/points` rows (`[id, taxid, length, copies, via]`). */
-export function summarisePoints(rows: [string, number, number, number, number][]): PointsSummary | null {
-  if (!rows.length) return null
-  const lengths = rows.map((r) => r[2]).sort((a, b) => a - b)
-  const mid = lengths.length >> 1
-  return {
-    n: rows.length,
-    nMulti: rows.filter((r) => r[3] > 1).length,
-    min: lengths[0]!,
-    median: lengths.length % 2 ? lengths[mid]! : (lengths[mid - 1]! + lengths[mid]!) / 2,
-    max: lengths[lengths.length - 1]!,
-  }
-}
-
-/** Log axis that fits the points with a little room on both sides. */
-export function pointsAxis(summary: PointsSummary): { lo: number; hi: number } {
-  const lo = Math.max(1, summary.min / 1.25)
-  const hi = Math.max(lo * 2, summary.max * 1.25)
-  return { lo, hi }
-}
-
 /** Tick values (1, 2, 5 per decade) inside a log axis, for the labels under a dot plot. */
 export function logTicks(lo: number, hi: number): number[] {
   const out: number[] = []
@@ -346,6 +274,13 @@ export const AXIS_MODES = ["span", "own", "common"] as const
 export type AxisMode = (typeof AXIS_MODES)[number]
 export const DEFAULT_AXIS_MODE: AxisMode = "span"
 
+/** One line of help per axis mode, shown in the Overview's Display popover. */
+export const AXIS_MODE_HINT: Record<AxisMode, string> = {
+  span: "Every gene's log scale is as wide as the widest one, so equal widths mean equal spread. Positions still differ between genes: read each scale under the name.",
+  own: "Each gene's log scale is fitted to its own lengths, so every violin uses its full column.",
+  common: "One log scale for all genes: lengths line up across columns, but genes with a narrow range look squeezed.",
+}
+
 type Axis = { lo: number; hi: number }
 
 export function harmonizeAxes(axes: (Axis | null)[], mode: AxisMode): (Axis | null)[] {
@@ -373,21 +308,6 @@ export interface GeneTermLike {
   name: string
   isPrefix?: boolean
   names?: string[]
-}
-
-/** One column per gene: a prefix term (`seleno*`) becomes the names it matched; duplicates drop out. */
-export function genesOfTerms(terms: readonly GeneTermLike[]): { id: string; name: string }[] {
-  const seen = new Set<string>()
-  const out: { id: string; name: string }[] = []
-  for (const t of terms) {
-    const list = t.isPrefix ? (t.names ?? []).map((n) => ({ id: n.toLowerCase(), name: n })) : [{ id: t.id, name: t.name }]
-    for (const g of list) {
-      if (seen.has(g.id)) continue
-      seen.add(g.id)
-      out.push(g)
-    }
-  }
-  return out
 }
 
 /** A Length column: one name, or a prefix term (`seleno*`) pooling the names it covers. */

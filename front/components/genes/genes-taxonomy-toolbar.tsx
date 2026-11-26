@@ -2,7 +2,7 @@
 
 import { SlidersHorizontal } from "lucide-react"
 
-import { AXIS_MODE_HINT } from "@/components/genes/genes-axis-mode"
+import { AXIS_MODE_HINT } from "@/lib/genes/lengths"
 import { GenesHeatmapLegend } from "@/components/genes/genes-heatmap-legend"
 import { GenesRankSelect, type GenesRankOption } from "@/components/genes/genes-rank-select"
 import { GenesSegmentedControl } from "@/components/genes/genes-segmented-control"

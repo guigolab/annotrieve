@@ -29,7 +29,7 @@ import {
   GENE_CATEGORY_STYLE,
 } from "@/lib/genes/gene-category"
 import { parseGff } from "@/lib/genes/gff"
-import { formatBp, formatLocus, formatTick, locusLength } from "@/lib/genes/format"
+import { formatBp, formatLocus, locusLength } from "@/lib/genes/format"
 import { cn } from "@/lib/utils"
 
 /** Transcripts drawn before "Show all". */
@@ -94,10 +94,6 @@ export function GenesGeneDetail({
   const length = locusLength(gene.start, gene.end)
   const locus = formatLocus(gene.seqid, gene.start, gene.end, gene.strand)
   const geneName = gene.primary_name || `Gene ${gene.local_id}`
-  const spanLabel =
-    gene.seqid
-      ? `${formatTick(gene.start, length)}–${formatTick(gene.end, length)}`
-      : null
   const transcriptCount = gffModel?.transcripts.length ?? null
   const category = geneCategoryOf({
     feature_type: gene.feature_type,

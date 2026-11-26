@@ -1,5 +1,5 @@
-import type { CoverageRange, CoverageSegment } from "@/lib/genes/coverage"
-import { defaultCoverageRange, isDefaultCoverageRange } from "@/lib/genes/coverage"
+import type { CoverageSegment } from "@/lib/genes/coverage"
+import { defaultCoverageRange } from "@/lib/genes/coverage"
 import type { NameMatchMode } from "@/lib/genes/list-filters"
 
 /** Shared filter object for adapter calls and (future) backend endpoints. */
@@ -66,28 +66,6 @@ export function makeFilter(partial: Partial<GenesFilter> & {
     nameMatch: partial.nameMatch ?? "any",
     includeCells: partial.includeCells ? [...partial.includeCells] : [],
   }
-}
-
-export function coverageFromFilter(
-  filter: GenesFilter,
-): CoverageRange {
-  return {
-    min: filter.minMatched,
-    max: filter.maxMatched,
-    ...(filter.matchedSegments?.length
-      ? { segments: filter.matchedSegments }
-      : {}),
-  }
-}
-
-export function isDefaultCoverage(
-  filter: Pick<GenesFilter, "minMatched" | "maxMatched">,
-  termCount: number,
-): boolean {
-  return isDefaultCoverageRange(
-    { min: filter.minMatched, max: filter.maxMatched },
-    termCount,
-  )
 }
 
 export function filterKey(filter: GenesFilter): string {

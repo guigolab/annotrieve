@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Search, SlidersHorizontal, X } from "lucide-react"
 
 import { GenesCoverageHistogram } from "@/components/genes/genes-coverage-popover"

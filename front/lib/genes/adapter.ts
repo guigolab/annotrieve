@@ -17,13 +17,7 @@ import {
   type SpeciesTipVector,
 } from "@/lib/genes/heatmap"
 import { speciesForTaxid } from "@/lib/genes/species"
-import {
-  buildHitTree,
-  hitRankStats,
-  type HitRankStat,
-  type HitTree,
-  type HitTreeNode,
-} from "@/lib/genes/tree"
+import { buildHitTree, hitRankStats, type HitRankStat, type HitTree } from "@/lib/genes/tree"
 import type { FlatTreeNode } from "@/lib/api/taxons"
 import type { CountUnit } from "@/lib/genes/view"
 import { isPrefixHitTerm, termId, termLabel } from "@/lib/genes/term-id"
@@ -266,7 +260,7 @@ export function createClientHitsAdapter(
     const applyName = opts.applyName !== false
     const applySources = opts.applySources !== false
     const applyCells = opts.applyCells !== false
-    const { activeSet, kByRow } = layer1(filter.excludeTerms)
+    const { kByRow } = layer1(filter.excludeTerms)
     const includeTaxids = effectiveIncludeTaxids(filter)
     const includeNames = effectiveIncludeNames(filter)
     const includeCells = filter.includeCells ?? []
@@ -443,7 +437,7 @@ export function createClientHitsAdapter(
   }
 
   function coverage(filter: GenesFilter): CoverageResult {
-    const { entries, indexes, kByRow } = filterIndexed(
+    const { indexes, kByRow } = filterIndexed(
       {
         ...filter,
         name: null,
@@ -683,21 +677,4 @@ export function createClientHitsAdapter(
     rows,
     hits,
   }
-}
-
-/** Walk tree to find children of a node (or roots when childrenOf is null/"2759"). */
-export function childrenOfNode(
-  tree: HitTree,
-  childrenOf: string | null,
-): HitTreeNode[] {
-  if (!childrenOf || childrenOf === "2759") return tree.roots
-  const walk = (nodes: HitTreeNode[]): HitTreeNode[] | null => {
-    for (const n of nodes) {
-      if (n.id === childrenOf) return n.children
-      const found = walk(n.children)
-      if (found) return found
-    }
-    return null
-  }
-  return walk(tree.roots) ?? []
 }

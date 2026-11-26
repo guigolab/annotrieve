@@ -79,11 +79,6 @@ export function describeJob(job: DownloadJob): JobView {
   }
 }
 
-/** True while a download is being prepared or fetched (the button cannot start another). */
-export function jobIsActive(job: DownloadJob): boolean {
-  return job.phase === "active"
-}
-
 interface DownloadJobDeps {
   request: (body: DownloadBody, options: RequestDownloadOptions) => Promise<SequencesDownload>
   save: (blob: Blob, filename: string) => void

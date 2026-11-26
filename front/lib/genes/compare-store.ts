@@ -1,8 +1,6 @@
 import { create } from "zustand"
 import { createJSONStorage, persist } from "zustand/middleware"
 
-export type PinMode = "inspect" | "pin"
-
 export const MAX_PINS = 40
 
 export interface TranscriptPin {
@@ -85,7 +83,6 @@ interface CompareState {
    */
   resolved: Record<string, string | null>
   setResolved: (map: Record<string, string | null>) => void
-  pinMode: PinMode
   pinGene: (input: PinGeneInput) => boolean
   pinMany: (inputs: PinGeneInput[]) => { added: number; truncated: boolean }
   unpin: (id: string) => void
@@ -94,7 +91,6 @@ interface CompareState {
   setPinTranscript: (id: string, transcriptId: string | null) => void
   setPins: (pins: TranscriptPin[]) => void
   clearPins: () => void
-  setPinMode: (mode: PinMode) => void
 }
 
 export const useCompareStore = create<CompareState>()(
@@ -102,7 +98,6 @@ export const useCompareStore = create<CompareState>()(
     (set, get) => ({
   pins: [],
   resolved: {},
-  pinMode: "inspect",
 
   setResolved: (map) => {
     const prev = get().resolved
@@ -181,8 +176,6 @@ export const useCompareStore = create<CompareState>()(
   setPins: (pins) => set({ pins: [...pins] }),
 
   clearPins: () => set({ pins: [] }),
-
-  setPinMode: (mode) => set({ pinMode: mode }),
     }),
     {
       name: "annotrieve.genes.selection",

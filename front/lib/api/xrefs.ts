@@ -1,27 +1,6 @@
 import { getXrefsApiBase, joinUrl } from "@/lib/config/env"
 import { buildQuery, type Query } from "@/lib/api/base"
-import type {
-  AccessionSort,
-  AliasMode,
-  AccessionsResponse,
-  AnnotationGeneRow,
-  AnnotationGenesResponse,
-  GeneXrefsResponse,
-  HitsMatch,
-  HitsResponse,
-  LociResponse,
-  NamespacesResponse,
-  NamesResponse,
-  DownloadBody,
-  DownloadEstimate,
-  DownloadQuota,
-  DownloadStatus,
-  DistributionPointsResponse,
-  DistributionsResponse,
-  SequencesDownload,
-  SortOrder,
-  XrefsErrorDetail,
-} from "@/lib/api/xrefs-types"
+import type { AliasMode, AnnotationGeneRow, AnnotationGenesResponse, GeneXrefsResponse, HitsMatch, HitsResponse, LociResponse, NamesResponse, DownloadBody, DownloadEstimate, DownloadQuota, DownloadStatus, DistributionPointsResponse, DistributionsResponse, SequencesDownload, XrefsErrorDetail } from "@/lib/api/xrefs-types"
 import {
   MAX_NAMES_GET,
   MAX_NAMES_POST,
@@ -122,40 +101,6 @@ export function canonicalTaxidCsv(taxids: number[] | null | undefined): string |
   return [...new Set(taxids.filter((n) => Number.isFinite(n) && n > 0))]
     .sort((a, b) => a - b)
     .join(",")
-}
-
-export function listNamespaces(init?: RequestInit) {
-  return xrefsGet<NamespacesResponse>("/namespaces", undefined, init)
-}
-
-export function listAccessions(
-  namespace: string,
-  params?: {
-    sort?: AccessionSort
-    sort_order?: SortOrder
-    accessions?: string
-    limit?: number
-    next?: string | null
-    previous?: string | null
-  },
-  init?: RequestInit,
-) {
-  const encoded = namespace
-    .split("/")
-    .map((p) => encodeURIComponent(p))
-    .join("/")
-  return xrefsGet<AccessionsResponse>(
-    `/namespaces/${encoded}/accessions`,
-    {
-      sort: params?.sort,
-      sort_order: params?.sort_order,
-      accessions: params?.accessions,
-      limit: params?.limit,
-      next: params?.next ?? undefined,
-      previous: params?.previous ?? undefined,
-    },
-    init,
-  )
 }
 
 export interface HitsSearchParams {
@@ -543,11 +488,6 @@ export function getCoverage(taxids: number[], init?: RequestInit) {
 /** New downloads this client has used and has left in the last 24 hours. */
 export function getDownloadQuota(init?: RequestInit) {
   return xrefsGet<DownloadQuota>("/downloads/quota", undefined, init)
-}
-
-/** Status of one download. */
-export function getDownload(id: string, init?: RequestInit) {
-  return xrefsGet<DownloadStatus>(`/downloads/${encodeURIComponent(id)}`, undefined, init)
 }
 
 /** Take a download out of the queue, stop it, or delete its file. Only the asker may. */

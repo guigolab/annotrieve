@@ -103,18 +103,3 @@ export function parseAnnotationsSortDir(
     ? (v as AnnotationsSortDir)
     : null
 }
-
-/** Has shortcut derived from coverage window. */
-export type HasMode = "any" | "all" | "custom"
-
-export function hasModeFromCoverage(
-  minMatched: number,
-  maxMatched: number,
-  termCount: number,
-): HasMode {
-  const n = Math.max(0, termCount)
-  if (n <= 0) return "any"
-  if (minMatched <= 1 && maxMatched >= n) return "any"
-  if (minMatched >= n && maxMatched >= n) return "all"
-  return "custom"
-}

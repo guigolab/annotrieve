@@ -1,11 +1,5 @@
-export type AccessionSort = "n_genes" | "n_annotations" | "accession"
-export type SortOrder = "asc" | "desc"
-export type HitsMatch = "any" | "all"
 
-export interface XrefsPageToken {
-  next: string | null
-  previous: string | null
-}
+export type HitsMatch = "any" | "all"
 
 export interface XrefsErrorDetail {
   code: string
@@ -13,41 +7,6 @@ export interface XrefsErrorDetail {
   max?: number
   errors?: unknown
   [key: string]: unknown
-}
-
-export interface XrefsErrorEntry {
-  curie?: string
-  code?: string
-  message?: string
-  [key: string]: unknown
-}
-
-export interface NamespaceRow {
-  namespace: string
-  accession_count: number
-  /** Short URL-safe name usable in `/namespaces/{namespace}/accessions`. */
-  slug?: string
-  /** `database` (a cross-reference database) or `gene-name` (symbol, alias, ...). */
-  kind?: "database" | "gene-name"
-}
-
-export interface NamespacesResponse extends XrefsPageToken {
-  total: number
-  limit: number
-  results: NamespaceRow[]
-}
-
-export interface AccessionRow {
-  namespace: string
-  accession: string
-  n_annotations: number
-  n_genes: number
-}
-
-export interface AccessionsResponse extends XrefsPageToken {
-  total?: number
-  limit: number
-  results: AccessionRow[]
 }
 
 /**

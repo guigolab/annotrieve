@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pencil, Search, X } from "lucide-react";
 
 import { GenesGeneSetEditor } from "@/components/genes/genes-gene-set-editor";
@@ -47,8 +47,6 @@ export interface GenesQueryBarProps {
   excludeTaxids: number[];
   /** Increment to open the gene-set editor (e.g. zero-hit Review). */
   editorOpenSignal?: number;
-  /** Right-aligned content, for example the result count and the Export menu. */
-  trailing?: ReactNode;
   className?: string;
 }
 
@@ -78,7 +76,6 @@ export function GenesQueryBar({
   includeTaxids,
   excludeTaxids,
   editorOpenSignal = 0,
-  trailing,
   className,
 }: GenesQueryBarProps) {
   const [editorOpen, setEditorOpen] = useState(false);

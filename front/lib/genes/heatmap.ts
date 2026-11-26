@@ -4,9 +4,7 @@ import type { DecodedHitRow } from "@/lib/genes/hits"
 import { speciesForTaxid } from "@/lib/genes/species"
 import type { HitTreeNode } from "@/lib/genes/tree"
 import type { CountUnit } from "@/lib/genes/view"
-import { termId, termLabel } from "@/lib/genes/term-id"
-
-export type HeatmapColumnOrder = "prevalence" | "typed"
+import { termId } from "@/lib/genes/term-id"
 
 export interface HeatmapColumn {
   name: string
@@ -67,11 +65,6 @@ export function cellTextIsDark(matched: number, n: number): boolean {
   const t = cellColorT(matched, n)
   if (t == null) return true
   return t <= 0.5
-}
-
-export function cellFraction(matched: number, n: number): number {
-  if (n <= 0) return 0
-  return matched / n
 }
 
 export function cellTooltip(
@@ -180,39 +173,6 @@ export function foldNodeSpeciesCounts(
 }
 
 /**
- * Order gene-name columns by prevalence (desc) or typed order.
- */
-export function orderHeatmapColumns(
-  names: string[],
-  rows: DecodedHitRow[],
-  terms: HitTerm[],
-  order: HeatmapColumnOrder,
-): HeatmapColumn[] {
-  const counts = new Map<string, number>()
-  for (const row of rows) {
-    const seen = new Set<string>()
-    for (const ti of row.matchedTerms) {
-      const term = terms[ti]
-      if (!term) continue
-      const id = termId(term)
-      if (seen.has(id)) continue
-      seen.add(id)
-      counts.set(id, (counts.get(id) ?? 0) + 1)
-    }
-  }
-  const cols: HeatmapColumn[] = names.map((name) => ({
-    name,
-    id: name.toLowerCase(),
-    prevalence: counts.get(name.toLowerCase()) ?? 0,
-  }))
-  if (order === "typed") return cols
-  return [...cols].sort((a, b) => {
-    if (b.prevalence !== a.prevalence) return b.prevalence - a.prevalence
-    return a.name.localeCompare(b.name)
-  })
-}
-
-/**
  * One pass: for each taxid, count annotations and per-name hits among `columns`.
  */
 export function tipNameVectors(
@@ -293,21 +253,6 @@ export function foldNodeCounts(
 }
 
 /**
- * Collect tip taxids under a tree node by walking its children and matching
- * against `lineageByTaxid` (organism → path node ids).
- */
-export function tipTaxidsForNode(
-  nodeId: string,
-  lineageByTaxid: Map<number, Set<string>>,
-): number[] {
-  const tips: number[] = []
-  for (const [taxid, path] of lineageByTaxid) {
-    if (path.has(nodeId)) tips.push(taxid)
-  }
-  return tips
-}
-
-/**
  * Invert organism → path into nodeId → tip taxids (one pass).
  * Speeds up repeated nodeCount / heatmap matrix builds.
  */
@@ -326,92 +271,6 @@ export function buildTipsByNode(
     }
   }
   return tipsByNode
-}
-
-/**
- * Drop columns where every visible row is exactly 0% or exactly 100%.
- * Rows with n === 0 are ignored for the vary check.
- */
-export function filterVaryingColumns(
-  columns: HeatmapColumn[],
-  rowCounts: NodeNameCounts[],
-): HeatmapColumn[] {
-  if (!rowCounts.length) return columns
-  return columns.filter((_, colIdx) => {
-    let sawZero = false
-    let sawOne = false
-    let sawPartial = false
-    let any = false
-    for (const row of rowCounts) {
-      if (row.n <= 0) continue
-      any = true
-      const frac = (row.byName[colIdx] ?? 0) / row.n
-      if (frac <= 0) sawZero = true
-      else if (frac >= 1) sawOne = true
-      else {
-        sawPartial = true
-        break
-      }
-    }
-    if (!any) return false
-    if (sawPartial) return true
-    // Constant 0% or constant 100% across all rows → hide
-    if (sawZero && !sawOne) return false
-    if (sawOne && !sawZero) return false
-    // Mix of 0% and 100% rows → varies
-    return sawZero && sawOne
-  })
-}
-
-/** Rotate column headers when there are more than this many columns. */
-export const HEATMAP_ROTATE_HEADER_AT = 6
-
-/** Show in-cell counts when the column is at least this wide. */
-export const HEATMAP_COUNT_MIN_CELL_W = 28
-
-export interface HeatmapColumnLayout {
-  /** Pixel width for each gene-name column. */
-  cellW: number
-  /** Prefer vertical (rotated) column headers. */
-  rotateHeaders: boolean
-}
-
-/**
- * Fixed column widths for the table heatmap (no container measure).
- * Wider cells for few columns; denser packing as the set grows.
- * Floor ≈ 28px so horizontal scroll handles large N instead of hiding columns.
- */
-export function heatmapColumnLayout(colCount: number): HeatmapColumnLayout {
-  const n = Math.max(0, colCount)
-  if (n <= 8) return { cellW: 64, rotateHeaders: n > HEATMAP_ROTATE_HEADER_AT }
-  if (n <= 20) return { cellW: 40, rotateHeaders: true }
-  return { cellW: 28, rotateHeaders: true }
-}
-
-/**
- * Wider gene columns for the Annotations matrix (always-horizontal headers).
- * Horizontal scroll + virtual columns handle large N; floor is 72px.
- */
-export function annotationsGeneColumnWidth(colCount: number): number {
-  const n = Math.max(0, colCount)
-  if (n <= 12) return 96
-  if (n <= 24) return 80
-  return 72
-}
-
-/**
- * Rotated header strip height.
- * Compact and independent of the longest name — labels use max-h-full and
- * truncate instead of growing a void above shorter columns.
- */
-export function heatmapHeaderHeight(
-  rotateHeaders: boolean,
-  _names: readonly string[] = [],
-  cellW = 44,
-): number {
-  if (!rotateHeaders) return 40
-  // ~10–11 char mono labels fill this; longer names ellipsize.
-  return Math.min(72, Math.max(56, Math.round(cellW * 1.35)))
 }
 
 /** Recursively list node ids in a HitTreeNode subtree (self + descendants). */

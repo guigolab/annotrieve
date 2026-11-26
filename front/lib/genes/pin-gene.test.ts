@@ -12,7 +12,6 @@ import {
   findPinByGeneName,
   pinInputFromGene,
   pinnedKeys,
-  resolveAndTogglePin,
   resolveGenesForNames,
 } from "@/lib/genes/pin-gene"
 
@@ -68,7 +67,7 @@ describe("pinInputFromGene / pinnedKeys", () => {
       "P53",
     )
     assert.ok(input)
-    useCompareStore.setState({ pins: [], pinMode: "inspect" })
+    useCompareStore.setState({ pins: [] })
     useCompareStore.getState().pinGene(input!)
     const keys = pinnedKeys(useCompareStore.getState().pins)
     assert.equal(keys.has("ann-1\0tp53"), true)
@@ -80,7 +79,6 @@ describe("findPinByGeneName", () => {
   beforeEach(() => {
     useCompareStore.setState({
       pins: [],
-      pinMode: "inspect",
     })
     useCompareStore.getState().pinGene({
       annotationId: "ann-1",
@@ -143,80 +141,5 @@ describe("resolveGenesForNames", () => {
     assert.equal(resolved.byName.has("brca1"), true)
     assert.deepEqual(resolved.ambiguousNames, ["p53"])
     assert.deepEqual(resolved.missingNames, ["missing"])
-  })
-})
-
-describe("resolveAndTogglePin", () => {
-  beforeEach(() => {
-    useCompareStore.setState({
-      pins: [],
-      pinMode: "inspect",
-    })
-  })
-
-  it("unpins via unpinMatching without a network call when already pinned", async () => {
-    useCompareStore.getState().pinGene({
-      annotationId: "ann-1",
-      localId: 7,
-      species: "Homo sapiens",
-      source: 1,
-      geneName: "TP53",
-      queryNames: ["p53", "tp53"],
-      seqid: "chr1",
-      geneStart: 1,
-      geneEnd: 100,
-      strand: "+",
-      sourceGeneId: null,
-    })
-    let fetched = false
-    withFetchHandler(() => {
-      fetched = true
-      return mockJsonResponse({ total: 0, limit: 1, offset: 0, results: [] })
-    })
-
-    const result = await resolveAndTogglePin({
-      annotationId: "ann-1",
-      species: "Homo sapiens",
-      source: 1,
-      geneName: "  P53  ",
-    })
-    assert.equal(result.status, "unpinned")
-    if (result.status === "unpinned") assert.equal(result.removed, 1)
-    assert.equal(useCompareStore.getState().pins.length, 0)
-    assert.equal(fetched, false)
-  })
-
-  it("pins the first locus and reports ambiguous", async () => {
-    withFetchHandler(() =>
-      mockJsonResponse({
-        total: 2,
-        limit: 10,
-        offset: 0,
-        results: [
-          gene({
-            local_id: 1,
-            primary_name: "TP53",
-            matches: [{ input: "p53", name: "TP53", ns: "symbol" }],
-          }),
-          gene({
-            local_id: 2,
-            primary_name: "TP53",
-            seqid: "chr17",
-            matches: [{ input: "p53", name: "TP53", ns: "symbol" }],
-          }),
-        ],
-      }),
-    )
-
-    const result = await resolveAndTogglePin({
-      annotationId: "ann-1",
-      species: "Homo sapiens",
-      source: 1,
-      geneName: "P53",
-    })
-    assert.equal(result.status, "pinned")
-    if (result.status === "pinned") assert.equal(result.ambiguous, 1)
-    assert.equal(useCompareStore.getState().pins.length, 1)
-    assert.equal(useCompareStore.getState().pins[0]!.localId, 1)
   })
 })

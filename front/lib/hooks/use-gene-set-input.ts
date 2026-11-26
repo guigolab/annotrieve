@@ -348,10 +348,3 @@ export function useGeneSetActions() {
     },
   }
 }
-
-/** Everything the genes UI needs from the gene-set input, draft text included. */
-export function useGeneSetInput() {
-  const actions = useGeneSetActions()
-  const draft = useGeneDraft()
-  return { ...actions, ...draft }
-}

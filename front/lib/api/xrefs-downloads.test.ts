@@ -8,7 +8,9 @@ import {
   requestDownload,
   XrefsApiError,
 } from "./xrefs"
-import { downloadErrorMessage, downloadProgressText } from "@/lib/genes/sequences-download"
+import {
+  downloadErrorMessage,
+} from "@/lib/genes/sequences-download"
 import type { DownloadStatus } from "./xrefs-types"
 import {
   getFetchCalls,
@@ -177,14 +179,5 @@ describe("downloads helpers", () => {
     const calls = getFetchCalls()
     assert.match(calls[0]!.url, /\/downloads\/quota$/)
     assert.equal(calls[1]!.method, "DELETE")
-  })
-
-  it("describes queue and progress in plain words", () => {
-    assert.equal(downloadProgressText(status("queued", { queue_position: 1 })), "Next in the queue…")
-    assert.match(downloadProgressText(status("queued", { queue_position: 3 })), /2 downloads ahead/)
-    assert.equal(
-      downloadProgressText(status("running", { progress: { genes_done: 5, genes_total: 80 } })),
-      "Extracting sequences… 5/80 genes",
-    )
   })
 })

@@ -480,5 +480,3 @@ export function useGenesExplorer() {
     resetViewFilters,
   }
 }
-
-export type GenesExplorer = ReturnType<typeof useGenesExplorer>

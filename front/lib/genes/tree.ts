@@ -323,15 +323,6 @@ export function truncateHitTreeDepth(
   return roots.map((root) => walk(root, 0))
 }
 
-export function filterRowsByTreeNode(
-  rows: DecodedHitRow[],
-  nodeId: string | null,
-  lineageByTaxid: Map<number, Set<string>>,
-): DecodedHitRow[] {
-  if (!nodeId) return rows
-  return rows.filter((row) => lineageByTaxid.get(row.taxid)?.has(nodeId))
-}
-
 export interface FlatHitTreeRow {
   node: HitTreeNode
   /** Indent level from roots. */
@@ -358,26 +349,4 @@ export function flattenHitTree(
   return out
 }
 
-/** Collect every expandable node id under the (depth-capped) tree. */
-function collectAllExpandable(roots: HitTreeNode[]): Set<string> {
-  const ids = new Set<string>()
-  const walk = (node: HitTreeNode) => {
-    if (node.children.length > 0) {
-      ids.add(node.id)
-      for (const child of node.children) walk(child)
-    }
-  }
-  for (const root of roots) walk(root)
-  return ids
-}
 
-/** Find the lineage path labels for a selected node id. */
-export function lineagePathForId(
-  roots: HitTreeNode[],
-  nodeId: string | null,
-): string[] | null {
-  if (!nodeId) return null
-  const flat = flattenHitTree(roots, collectAllExpandable(roots))
-  const row = flat.find((r) => r.node.id === nodeId)
-  return row?.path ?? null
-}

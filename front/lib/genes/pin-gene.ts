@@ -35,17 +35,6 @@ export function pinnedKeys(pins: TranscriptPin[]): Set<string> {
   return keys
 }
 
-/** Count of pinned genes per annotation id. */
-export function pinCountByAnnotation(
-  pins: TranscriptPin[],
-): Map<string, number> {
-  const counts = new Map<string, number>()
-  for (const pin of pins) {
-    counts.set(pin.annotationId, (counts.get(pin.annotationId) ?? 0) + 1)
-  }
-  return counts
-}
-
 export function pinInputFromGene(
   annotationId: string,
   species: string,
@@ -250,97 +239,4 @@ export async function resolveAndPinMany(
 
   const { added, truncated } = useCompareStore.getState().pinMany(inputs)
   return { pinned: added, missing, ambiguous, truncated }
-}
-
-/**
- * Resolve a gene by name in an annotation and toggle its Compare pin.
- */
-export async function resolveAndTogglePin(args: {
-  annotationId: string
-  species: string
-  source: number
-  geneName: string
-}): Promise<
-  | { status: "pinned"; ambiguous: number }
-  | { status: "unpinned"; removed: number }
-  | { status: "error"; message: string }
-> {
-  const store = useCompareStore.getState()
-  const existing = findPinByGeneName(
-    store.pins,
-    args.annotationId,
-    args.geneName,
-  )
-  if (existing) {
-    const removed = store.unpinMatching(args.annotationId, args.geneName)
-    return { status: "unpinned", removed }
-  }
-
-  try {
-    const resolved = await resolveGenesForNames(args.annotationId, [
-      args.geneName,
-    ])
-    const gene = resolved.byName.get(nameKey(args.geneName))
-    const input = gene
-      ? pinInputFromGene(
-          args.annotationId,
-          args.species,
-          args.source,
-          gene,
-          args.geneName,
-        )
-      : null
-    if (!input) {
-      return {
-        status: "error",
-        message: "Gene not found in this annotation",
-      }
-    }
-    const id = pinIdFor(input.annotationId, input.localId)
-    if (store.pins.some((p) => p.id === id)) {
-      store.unpin(id)
-      return { status: "unpinned", removed: 1 }
-    }
-    const ok = store.pinGene(input)
-    if (!ok) {
-      return {
-        status: "error",
-        message: `Pin limit reached (${store.pins.length})`,
-      }
-    }
-    return {
-      status: "pinned",
-      ambiguous: resolved.ambiguousNames.length,
-    }
-  } catch {
-    return { status: "error", message: "Could not resolve gene" }
-  }
-}
-
-const RESOLVE_BY_NAME_LIMIT = 50
-
-/** Resolve all gene cards matching a name within an annotation. */
-export async function resolveGenesByName(
-  annotationId: string,
-  geneName: string,
-): Promise<AnnotationGeneRow[]> {
-  try {
-    const res = await listAnnotationGenes(annotationId, {
-      names: [geneName],
-      limit: RESOLVE_BY_NAME_LIMIT,
-      offset: 0,
-    })
-    return res.results
-  } catch {
-    return []
-  }
-}
-
-/** Resolve first local_id for a gene name (gene preview). */
-export async function resolveGeneLocalId(
-  annotationId: string,
-  geneName: string,
-): Promise<number | null> {
-  const genes = await resolveGenesByName(annotationId, geneName)
-  return genes[0]?.local_id ?? null
 }

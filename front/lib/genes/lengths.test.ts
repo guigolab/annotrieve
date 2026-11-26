@@ -104,64 +104,12 @@ test("ridgeHeights peaks at 1 near the data and is flat far away", () => {
   assert.ok(h[0]! < 0.01)
 })
 
-test("dotPositions gives one dot per annotation", () => {
-  assert.deepEqual(dotPositions(hist([[4, 2], [9, 1]])), [4.5, 4.5, 9.5])
-})
-
-test("withinCladeSpread ignores differences between clades and penalises two groups", () => {
-  const tight = (p: number) =>
-    ({ n: 20, p25: p * 0.95, p75: p * 1.05, hist: hist([[20, 20]]) }) as never
-  // long in one clade, short in the other: still consistent inside each
-  assert.ok(withinCladeSpread([tight(1000), tight(50000)]) < 0.1)
-  const wide = { n: 20, p25: 1000, p75: 20000, hist: hist([[20, 20]]) } as never
-  assert.ok(withinCladeSpread([wide]) > 1)
-  const two = {
-    n: 40,
-    p25: 2000,
-    p75: 2200,
-    hist: hist([[18, 4], [19, 10], [20, 5], [30, 6], [31, 9], [32, 4]]),
-  } as never
-  assert.ok(withinCladeSpread([two]) > withinCladeSpread([tight(1000)]) + 0.4)
-  assert.equal(withinCladeSpread([undefined]), 0)
-})
-
 import {
   axisTicks,
   binCoord,
-  dotPositions,
-  hash01,
   logTicks,
-  pointsAxis,
   ridgeHeights,
-  summarisePoints,
-  withinCladeSpread,
 } from "@/lib/genes/lengths"
-
-test("hash01 is stable and spread over [0, 1)", () => {
-  assert.equal(hash01("abc"), hash01("abc"))
-  assert.notEqual(hash01("abc"), hash01("abd"))
-  for (const s of ["a", "bb", "annotation-1", ""]) {
-    const v = hash01(s)
-    assert.ok(v >= 0 && v < 1)
-  }
-})
-
-test("summarisePoints gives count, copies, range and median", () => {
-  assert.equal(summarisePoints([]), null)
-  const s = summarisePoints([
-    ["a", 1, 4000, 1, 0],
-    ["b", 1, 1000, 2, 0],
-    ["c", 1, 9000, 1, 1],
-    ["d", 1, 2000, 1, 0],
-  ])!
-  assert.deepEqual(s, { n: 4, nMulti: 1, min: 1000, median: 3000, max: 9000 })
-  assert.equal(summarisePoints([["a", 1, 500, 1, 0]])!.median, 500)
-})
-
-test("pointsAxis leaves room and never collapses", () => {
-  const ax = pointsAxis({ n: 1, nMulti: 0, min: 5000, max: 5000, median: 5000 })
-  assert.ok(ax.lo < 5000 && ax.hi > 5000)
-})
 
 test("logTicks stay inside the axis", () => {
   const t = logTicks(800, 30000)
@@ -216,20 +164,6 @@ test("harmonizeAxes span keeps its width when a window would dip below 10 bp", (
   const w = Math.log10(out[1]!.hi / out[1]!.lo)
   assert.ok(Math.abs(w - 4) < 1e-9)
   assert.ok(out[1]!.lo >= 10 - 1e-9)
-})
-
-import { genesOfTerms } from "@/lib/genes/lengths"
-
-test("genesOfTerms spells prefix terms out and drops duplicates", () => {
-  const genes = genesOfTerms([
-    { id: "tp53", name: "TP53" },
-    { id: "sel*", name: "SEL*", isPrefix: true, names: ["SELENOP", "TP53", "SELENOW"] },
-  ])
-  assert.deepEqual(
-    genes.map((g) => g.name),
-    ["TP53", "SELENOP", "SELENOW"],
-  )
-  assert.equal(genes[1]?.id, "selenop")
 })
 
 describe("prefix columns", () => {

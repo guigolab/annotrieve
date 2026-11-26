@@ -2,11 +2,9 @@
 
 import { useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { Copy, Download } from "lucide-react"
+import { Download } from "lucide-react"
 
 import {
-  copyText,
-  curlFor,
   FastaJobPanel,
   SequenceOptions,
   useFastaQuotaNote,
@@ -71,16 +69,6 @@ export function GenesSelectionDownload() {
             onClick={() => body && void startDownload(body)}
           >
             <Download className="h-3.5 w-3.5" /> Download FASTA
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="h-8 gap-1.5 px-2"
-            disabled={!body}
-            onClick={() => body && void copyText(curlFor(body), "API request")}
-          >
-            <Copy className="h-3.5 w-3.5" /> Copy API request
           </Button>
         </div>
       </DownloadItem>

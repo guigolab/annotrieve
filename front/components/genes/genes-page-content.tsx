@@ -119,11 +119,6 @@ export function GenesPageContent() {
       setView("annotations")
   }, [patchListFilters, setKeep, setView])
 
-  const onKeepBest = useCallback(() => {
-    setKeep("best")
-    setView("annotations")
-  }, [setKeep, setView])
-
   const updating = explorer.isFetching && explorer.showResults
 
   const listPipeline = explorer.annotationsPipeline
@@ -309,7 +304,6 @@ export function GenesPageContent() {
                       includeTaxids={explorer.includeTaxids}
                       excludeTaxids={explorer.excludeTaxids}
                       scopeTotal={explorer.overviewAnnotationTotal}
-                      onKeepBestPerSpecies={onKeepBest}
                     />
                   }
                 />

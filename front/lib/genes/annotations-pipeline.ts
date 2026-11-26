@@ -31,6 +31,8 @@ export interface AnnotationsPipelineResult {
   filteredTotal: number
   /** Rows after keep. */
   keptTotal: number
+  /** Rows the keep policy chose from (after every filter and the search, before keep). */
+  candidateTotal: number
   /** Rows after search (what the table shows as data rows). */
   visibleTotal: number
   /** Distinct species in visible annotation rows. */
@@ -90,6 +92,7 @@ export function runAnnotationsPipeline(opts: {
   return {
     filteredTotal,
     keptTotal: kept.length,
+    candidateTotal: keep === "all" ? searched.length : applySearch(released, search, opts.taxonIndex).length,
     visibleTotal: searched.length,
     visibleSpecies: species.size,
     rows,

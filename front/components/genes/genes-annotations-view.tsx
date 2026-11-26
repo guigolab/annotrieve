@@ -414,6 +414,8 @@ export function GenesAnnotationsView({
         onSearchChange={onSearchChange}
         keep={keep}
         onKeepChange={onKeepChange}
+        shownCount={annotationItems.length}
+        candidateCount={Math.max(annotationItems.length, pipeline?.candidateTotal ?? 0)}
         sources={sources}
         sourceCounts={sourceCounts}
         onToggleSource={onToggleSource}

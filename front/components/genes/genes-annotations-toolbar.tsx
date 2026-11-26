@@ -147,6 +147,9 @@ interface GenesAnnotationsToolbarProps {
   onSearchChange: (q: string) => void
   keep: KeepPolicy
   onKeepChange: (k: KeepPolicy) => void
+  /** Rows the table shows, and how many it chose them from (they differ with a keep policy). */
+  shownCount: number
+  candidateCount: number
   sources: Set<number>
   sourceCounts: Map<number, number>
   onToggleSource: (code: number) => void
@@ -182,6 +185,8 @@ export function GenesAnnotationsToolbar({
   onSearchChange,
   keep,
   onKeepChange,
+  shownCount,
+  candidateCount,
   sources,
   sourceCounts,
   onToggleSource,
@@ -233,6 +238,10 @@ export function GenesAnnotationsToolbar({
   const sourcesActive = sources.size < SOURCE_DEFS.length
   const facetCount = (sourcesActive ? 1 : 0) + (coverageActive ? 1 : 0) + (release ? 1 : 0) + (lengthRange ? 1 : 0)
   const show = SHOW_OPTIONS.find((o) => o.id === keep) ?? SHOW_OPTIONS[0]!
+  const countLabel =
+    shownCount < candidateCount
+      ? `${shownCount.toLocaleString()} of ${candidateCount.toLocaleString()}`
+      : shownCount.toLocaleString()
 
   // Every applied filter as one chip: where the list came from, then the Filters' facets.
   const chips: { key: string; label: string; onRemove: () => void }[] = [
@@ -308,9 +317,10 @@ export function GenesAnnotationsToolbar({
 
         <Popover open={showOpen} onOpenChange={setShowOpen}>
           <PopoverTrigger asChild>
-            <button type="button" className={control} aria-label={`Show: ${show.label}`}>
+            <button type="button" className={control} aria-label={`Show: ${show.label}, ${countLabel}`}>
               <span className="text-muted-foreground">Show</span>
               {show.label}
+              <span className="font-normal tabular-nums text-muted-foreground">· {countLabel}</span>
               <ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden />
             </button>
           </PopoverTrigger>

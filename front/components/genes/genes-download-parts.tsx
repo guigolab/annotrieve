@@ -2,8 +2,6 @@
 
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { Copy } from "lucide-react"
-import { toast } from "sonner"
 
 import { GenesSegmentedControl } from "@/components/genes/genes-segmented-control"
 import { Button } from "@/components/ui/button"
@@ -11,8 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { getDownloadQuota } from "@/lib/api/xrefs"
-import type { DownloadBody, SequenceAction } from "@/lib/api/xrefs-types"
-import { getXrefsApiBase, joinUrl } from "@/lib/config/env"
+import type { SequenceAction } from "@/lib/api/xrefs-types"
 import { describeJob, useDownloadJob, type DownloadJob } from "@/lib/genes/download-job"
 import {
   clampBufferBp,
@@ -20,9 +17,6 @@ import {
   type SequencesDownloadParams,
 } from "@/lib/genes/sequences-download"
 import { cn } from "@/lib/utils"
-
-/** The FASTA server takes at most this many genes in one download. */
-export const MAX_FASTA_GENES = 1000
 
 const SEQUENCE_OPTIONS: { id: SequenceAction; label: string }[] = [
   { id: "cds", label: "CDS" },
@@ -34,51 +28,6 @@ const SEQUENCE_HELP: Record<SequenceAction, string> = {
   cds: "Coding sequence only (spliced CDS).",
   transcript: "Full transcript sequence, with optional flank.",
   protein: "Translated protein sequence from the CDS.",
-}
-
-/** A `curl` line that POSTs `body` as JSON to the xrefs API. */
-export function curlPost(path: string, body: unknown): string {
-  const url = joinUrl(getXrefsApiBase(), path)
-  const json = JSON.stringify(body).replace(/'/g, "'\\''")
-  return `curl -sS -X POST '${url}' -H 'Content-Type: application/json' -d '${json}'`
-}
-
-/** A `curl` line that asks the API for the same FASTA, for users who script it. */
-export function curlFor(body: DownloadBody): string {
-  return curlPost("/downloads", body)
-}
-
-/** `/hits` as TSV for the names and scope: the API side of the annotation list. */
-export function hitsTsvUrl(names: string[], include: number[], exclude: number[]): string {
-  const q = new URLSearchParams({ names: names.join(","), format: "tsv" })
-  if (include.length) q.set("include_taxids", include.join(","))
-  if (exclude.length) q.set("exclude_taxids", exclude.join(","))
-  return `${joinUrl(getXrefsApiBase(), "/hits")}?${q.toString()}`
-}
-
-export function CopyApi({ text, disabled, hint }: { text: () => string; disabled?: boolean; hint?: string }) {
-  return (
-    <Button
-      type="button"
-      size="sm"
-      variant="ghost"
-      className="h-8 gap-1.5 px-2"
-      disabled={disabled}
-      title={hint}
-      onClick={() => void copyText(text(), "API request")}
-    >
-      <Copy className="h-3.5 w-3.5" /> Copy API request
-    </Button>
-  )
-}
-
-export async function copyText(text: string, what: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    toast.message(`${what} copied`)
-  } catch {
-    toast.error("Could not copy to the clipboard")
-  }
 }
 
 /** Sequence type, flank and exon coordinates: the options every FASTA item shares. */
@@ -145,7 +94,7 @@ export function SequenceOptions({
 }
 
 /** A running, finished or failed FASTA job: what the server says, and what to do. */
-export function JobPanel({
+function JobPanel({
   job,
   onCancel,
   onDismiss,

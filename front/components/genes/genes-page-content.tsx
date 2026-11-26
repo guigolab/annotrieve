@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useMemo, useState } from "react"
+import { useCallback, useState } from "react"
 
 import { GenesCaveatLine } from "@/components/genes/genes-caveat"
 import { GenesCopyLink } from "@/components/genes/genes-copy-link"
@@ -92,12 +92,7 @@ export function GenesPageContent() {
 
   const updating = explorer.isFetching && explorer.showResults
 
-  // The list's count after its filters, for the Annotations step, from any level.
-  const { annotationsPipeline, getAnnotationsPipeline } = explorer
-  const listPipeline = useMemo(
-    () => annotationsPipeline ?? (explorer.showResults ? getAnnotationsPipeline() : null),
-    [annotationsPipeline, getAnnotationsPipeline, explorer.showResults],
-  )
+  const listPipeline = explorer.annotationsPipeline
 
   return (
     <div className="relative flex h-[calc(100dvh-4rem)] flex-col">
@@ -170,7 +165,7 @@ export function GenesPageContent() {
                     view={explorer.view}
                     onViewChange={setView}
                     adapter={explorer.adapter}
-                    getPipeline={explorer.getAnnotationsPipeline}
+                    pipeline={explorer.annotationsPipeline}
                     activeTerms={explorer.adapterTerms}
                     includeTaxids={explorer.includeTaxids}
                     excludeTaxids={explorer.excludeTaxids}

@@ -5,7 +5,7 @@ import type { HeatmapNameColumn } from "@/components/genes/genes-heatmap-constan
 import { ChevronRight } from "lucide-react"
 
 import { fillLength, formatShare, trackLength } from "@/lib/genes/heatmap-layout"
-import type { CountUnit } from "@/lib/genes/view"
+import { type CountUnit, unitNoun } from "@/lib/genes/view"
 import { cn } from "@/lib/utils"
 import { INDENT_PX } from "@/components/genes/genes-heatmap-constants"
 
@@ -193,7 +193,7 @@ export const TaxonCell = memo(function TaxonCell({
   showRank,
   onToggleExpand,
 }: TaxonCellProps) {
-  const unitLabel = unit === "species" ? "species" : "annotations"
+  const unitLabel = unitNoun(unit)
   const tipPrimary = rank
     ? `${label} · ${rank} · taxid ${nodeId}`
     : `${label} · taxid ${nodeId}`
@@ -288,7 +288,7 @@ export const CladeBarCell = memo(function CladeBarCell({
   label,
   onOpen,
 }: CladeBarCellProps) {
-  const unitLabel = unit === "species" ? "species" : "annotations"
+  const unitLabel = unitNoun(unit)
   const track = trackLength(total, maxTotal, trackMax)
   const fill = fillLength(n, total, track)
   const primary = `${label ? `${label} · ` : ""}${n.toLocaleString()} of ${total.toLocaleString()} ${unitLabel} (${formatShare(n, total)}) have it as a gene symbol`

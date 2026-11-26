@@ -23,3 +23,11 @@ export function useMediaQuery(query: string): boolean {
 
   return useSyncExternalStore(subscribe, getSnapshot, () => false)
 }
+
+/** The phone breakpoint every genes view switches its layout at. */
+export const PHONE_QUERY = "(max-width: 640px)"
+
+/** True on a phone-width viewport (see `PHONE_QUERY`). */
+export function usePhone(): boolean {
+  return useMediaQuery(PHONE_QUERY)
+}

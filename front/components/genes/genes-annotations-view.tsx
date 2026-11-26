@@ -6,6 +6,7 @@ import { toast } from "sonner"
 
 import { GenesAnnotationPanel, type PanelTarget } from "@/components/genes/genes-annotation-panel"
 import {
+  annotationsTableLayout,
   geneColumnsMode,
   GenesAnnotationsTable,
   type GeneColumnSelection,
@@ -39,7 +40,8 @@ import type { PipelineRow, ScoredAnnotation } from "@/lib/genes/keep"
 import type { GenesListFilters } from "@/lib/genes/list-filters"
 import type { ReleaseYears } from "@/lib/genes/release"
 import { useListIntent } from "@/lib/genes/list-intent"
-import { useMediaQuery } from "@/lib/hooks/use-media-query"
+import { useDebouncedValue } from "@/lib/hooks/use-debounced-value"
+import { usePhone } from "@/lib/hooks/use-media-query"
 import { useOneGeneLoci, useOneGenePoints } from "@/lib/hooks/use-one-gene-columns"
 import { cn } from "@/lib/utils"
 
@@ -136,7 +138,7 @@ export function GenesAnnotationsView({
     onReset,
   } = controls
   const { sort, sortDir, onSortChange } = sorting
-  const narrow = useMediaQuery("(max-width: 640px)")
+  const narrow = usePhone()
   const pins = useCompareStore((s) => s.pins)
   const pinnedKeySet = useMemo(() => pinnedKeysFn(pins), [pins])
   const rows = pipeline?.rows ?? NO_ROWS
@@ -160,13 +162,19 @@ export function GenesAnnotationsView({
     includeTaxids,
   })
   const [visibleIds, setVisibleIds] = useState<string[]>([])
+  // Fetch loci once scrolling settles, not for every frame in between.
+  const settledIds = useDebouncedValue(visibleIds, 200)
   const { loci, fetching: lociFetching, error: lociError, refetch: refetchLoci } = useOneGeneLoci({
     enabled: Boolean(oneGene),
     gene: oneGene?.name ?? null,
-    annotationIds: visibleIds,
+    annotationIds: settledIds,
   })
-  // A violin click in the Overview opens the list sorted by length.
-  const [lengthSort, setLengthSort] = useState<"asc" | "desc" | null>(() => useListIntent.getState().take())
+  // A violin click in the Overview opens the list sorted by length: read the request when the
+  // view mounts (no side effect in render), and clear it once it has been applied.
+  const [lengthSort, setLengthSort] = useState<"asc" | "desc" | null>(() => useListIntent.getState().lengthSort)
+  useEffect(() => {
+    useListIntent.getState().clear()
+  }, [])
   const [lengthRange, setLengthRange] = useState<LengthRange | null>(null)
   useEffect(() => {
     if (!oneGene) {
@@ -268,18 +276,10 @@ export function GenesAnnotationsView({
     if (panel && !annotationItems.some((it) => it.row.annotationId === panel.annotationId)) setPanel(null)
   }, [annotationItems, panel])
 
-  // The table's width with every column, and without the ones the panel repeats: the panel
-  // docks in the width left free, hiding those columns first if it must, else floats as a sheet.
-  const { tableFull, tableLean } = useMemo(() => {
-    const base = narrow ? 36 + 140 : 36 + 236 + 76 + 84
-    const found = 80
-    if (mode === "one") return { tableFull: base + found + 236 + 60 + 88 + 132 + 64 + 84 + 56, tableLean: base + found + 236 + 88 + 84 + 56 }
-    if (mode === "tiles") {
-      const genes = geneColumns.length * (geneColumns.length <= 4 ? 64 : geneColumns.length <= 8 ? 48 : 40)
-      return { tableFull: base + found + genes, tableLean: base + genes }
-    }
-    return { tableFull: base + found + 360, tableLean: base + found + 360 }
-  }, [mode, geneColumns.length, narrow])
+  // The panel docks in the width the table leaves free, dropping the columns it repeats first
+  // if it must (same widths as the table: `annotationsTableLayout`); else it floats as a sheet.
+  const tableFull = annotationsTableLayout({ geneCount: geneColumns.length, narrow, lean: false }).width
+  const tableLean = annotationsTableLayout({ geneCount: geneColumns.length, narrow, lean: true }).width
   const fitsFull = rootW - tableFull >= PANEL_MIN_W
   const fitsLean = rootW - tableLean >= PANEL_MIN_W
   const panelDocked = !narrow && (fitsFull || fitsLean)

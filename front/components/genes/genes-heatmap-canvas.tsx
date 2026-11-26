@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type PointerEvent, type RefObject } from "react"
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from "react"
 import type { HeatmapNameColumn } from "@/components/genes/genes-heatmap-constants"
 
 import { cellBackground, cellTextIsDark, cellTooltip, type NodeNameCounts } from "@/lib/genes/heatmap"
@@ -11,7 +11,7 @@ import {
   type HeatmapShade,
 } from "@/lib/genes/heatmap-layout"
 import type { FlatHitTreeRow } from "@/lib/genes/tree"
-import type { CountUnit } from "@/lib/genes/view"
+import { type CountUnit, unitNoun } from "@/lib/genes/view"
 import { EMPTY_COUNTS } from "@/components/genes/genes-heatmap-constants"
 
 import type { HeatmapTooltipHandle } from "@/components/genes/genes-heatmap-parts"
@@ -120,7 +120,7 @@ export interface GenesHeatmapCanvasProps {
 
 /** Plain-language tile summary, shared by the tooltip and the screen-reader announcement. */
 export function describeHit(hit: HitCell, unit: CountUnit): { primary: string; secondary: string } {
-  const unitLabel = unit === "species" ? "species" : "annotations"
+  const unitLabel = unitNoun(unit)
   const parts: string[] = []
   if (hit.unsearchable && hit.k === 0 && hit.alias === 0) {
     return {
@@ -384,7 +384,7 @@ export const GenesHeatmapCanvas = memo(function GenesHeatmapCanvas({
   )
 
   const onClick = useCallback(
-    (e: PointerEvent<HTMLCanvasElement>) => {
+    (e: MouseEvent<HTMLCanvasElement>) => {
       const canvas = canvasRef.current
       if (!canvas || !onOpenCell) return
       const rect = canvas.getBoundingClientRect()

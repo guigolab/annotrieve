@@ -33,6 +33,11 @@ export type CountUnit = (typeof COUNT_UNITS)[number]
 
 export const DEFAULT_COUNT_UNIT: CountUnit = "annotations"
 
+/** The unit as a plural noun for labels and tooltips. */
+export function unitNoun(unit: CountUnit): "species" | "annotations" {
+  return unit === "species" ? "species" : "annotations"
+}
+
 /** Allow-list parse; returns null when missing or invalid. */
 export function parseView(raw: string | null | undefined): GenesView | null {
   if (!raw) return null

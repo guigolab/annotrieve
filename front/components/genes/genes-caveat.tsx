@@ -10,7 +10,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { getXrefsHealth } from "@/lib/api/xrefs"
-import { useMediaQuery } from "@/lib/hooks/use-media-query"
+import { usePhone } from "@/lib/hooks/use-media-query"
 import { cn } from "@/lib/utils"
 
 const STORAGE_KEY = "annotrieve.genes.caveat-collapsed"
@@ -101,7 +101,7 @@ function CaveatDetails() {
 
 /** One line under the query: name match, not orthology. Folds into a pill. */
 export function GenesCaveatLine({ className }: { className?: string }) {
-  const phone = useMediaQuery("(max-width: 640px)")
+  const phone = usePhone()
   const { collapsed, setCollapsed } = useCaveatCollapsed(phone)
   const coverage = useCorpusCoverage()
   if (collapsed) return null
@@ -145,7 +145,7 @@ export function GenesCaveatLine({ className }: { className?: string }) {
 
 /** The folded caveat, beside the steps. Opens the same explanation; can unfold it. */
 export function GenesCaveatPill({ className }: { className?: string }) {
-  const phone = useMediaQuery("(max-width: 640px)")
+  const phone = usePhone()
   const { collapsed, setCollapsed } = useCaveatCollapsed(phone)
   if (!collapsed) return null
   return (

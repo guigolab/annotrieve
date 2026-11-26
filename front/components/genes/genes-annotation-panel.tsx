@@ -16,6 +16,7 @@ import { MAX_PINS, pinIdFor, useCompareStore } from "@/lib/genes/compare-store"
 import { formatBp } from "@/lib/genes/lengths"
 import { formatReleaseDate, sourceColor, sourceLabel } from "@/lib/genes/hits"
 import { pinInputFromGene } from "@/lib/genes/pin-gene"
+import { GeneGlyph } from "@/components/genes/genes-glyph"
 import { cn } from "@/lib/utils"
 
 /** The annotation the panel shows, and which of its genes is open. */
@@ -184,13 +185,7 @@ export function GenesAnnotationPanel({
                       onClick={() => setOpenId(open ? null : gene.local_id)}
                       className="flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <span
-                        className={cn(
-                          "inline-block h-2.5 w-3 shrink-0 rounded-[3px]",
-                          alias ? "border-2 border-primary" : "bg-primary",
-                        )}
-                        aria-hidden
-                      />
+                      <GeneGlyph kind={alias ? "alias" : "found"} />
                       <span className="shrink-0 font-mono text-xs font-semibold uppercase">{name}</span>
                       <span className="min-w-0 truncate text-xs tabular-nums text-muted-foreground">
                         {gene.seqid}:{gene.start.toLocaleString()}–{gene.end.toLocaleString()} ({gene.strand ?? "."}) · {formatBp(span)}

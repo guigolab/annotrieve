@@ -12,7 +12,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import type { StructureLayoutOptions } from "@/lib/genes/structure-layout"
-import { useMediaQuery } from "@/lib/hooks/use-media-query"
+import { usePhone } from "@/lib/hooks/use-media-query"
 
 const GROUP_OPTIONS: { id: CompareGrouping; label: string }[] = [
   { id: "gene", label: "By gene" },
@@ -82,7 +82,7 @@ export function GenesCompareToolbar({
   className,
 }: GenesCompareToolbarProps) {
   // On a phone, Group, Show and View fold into the Display popover.
-  const phone = useMediaQuery("(max-width: 640px)")
+  const phone = usePhone()
   const what = (
     <>
       <GenesSegmentedControl label="Group models" size="sm" value={grouping} onChange={onGroupingChange} options={GROUP_OPTIONS} />

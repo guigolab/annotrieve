@@ -263,8 +263,8 @@ interface GenesDownloadMenuProps {
   view: GenesView
   onViewChange: (view: GenesView) => void
   adapter: GenesHitsAdapter | null
-  /** The annotations table for the current filters (computed on demand). */
-  getPipeline: () => AnnotationsPipelineResult | null
+  /** The annotations list for the current filters. */
+  pipeline: AnnotationsPipelineResult | null
   activeTerms: ResolvedTerm[]
   includeTaxids: number[]
   excludeTaxids: number[]
@@ -283,7 +283,7 @@ export function GenesDownloadMenu({
   view,
   onViewChange,
   adapter,
-  getPipeline,
+  pipeline,
   activeTerms,
   includeTaxids,
   excludeTaxids,
@@ -302,8 +302,6 @@ export function GenesDownloadMenu({
   const [listSeq, setListSeq] = useState<SequencesDownloadParams>({ action: "cds" })
   const [selSeq, setSelSeq] = useState<SequencesDownloadParams>({ action: "cds" })
 
-  // Recomputed only while the menu is open.
-  const pipeline = useMemo(() => (open ? getPipeline() : null), [open, getPipeline])
   const listIds = useMemo(
     () => (pipeline?.annotations ?? []).map((a) => a.row.annotationId),
     [pipeline],

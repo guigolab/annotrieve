@@ -160,21 +160,21 @@ export function useGenesExplorer() {
     return createClientHitsAdapter(hits, taxonIndex, includeTaxids)
   }, [hits, taxonIndex, includeTaxids])
 
-  // Rebuild a shared selection; species names come from the hits when the annotation is there.
-  useEffect(() => {
-    const refs = pendingSel.current
-    if (!refs || (queryNames.length && !hits)) return
-    pendingSel.current = null
-    const byId = new Map(
-      (hits?.rows ?? []).map((r) => [r[0], { species: r[7] ?? "Unknown organism", source: r[2] }]),
-    )
-    void hydrateSelection(refs, (id) => byId.get(id) ?? null)
-  }, [hits, queryNames.length])
-
   const termCount = useMemo(
     () => adapter?.termCount(excluded) ?? 0,
     [adapter, excluded],
   )
+  // Rebuild a shared selection; species names come from the hits when the annotation is there.
+  useEffect(() => {
+    const refs = pendingSel.current
+    if (!refs || (queryNames.length && !adapter)) return
+    pendingSel.current = null
+    const byId = new Map(
+      (adapter?.rows ?? []).map((r) => [r.annotationId, { species: r.organismName ?? "Unknown organism", source: r.source }]),
+    )
+    void hydrateSelection(refs, (id) => byId.get(id) ?? null)
+  }, [adapter, queryNames.length])
+
   const active = useMemo(
     () => activeNames(resolvedNames, excluded),
     [resolvedNames, excluded],
@@ -280,26 +280,10 @@ export function useGenesExplorer() {
     }
   }, [viewRank, rankAllowance, rankOptions, setViewRank])
 
+  // The list for the current filters. Every level needs it (the Annotations step's count, the
+  // Download menu), so it is computed once here, not per view.
   const annotationsPipeline = useMemo(() => {
-    if (!adapter || view !== "annotations") return null
-    return runAnnotationsPipeline({
-      adapter,
-      filter,
-      taxonIndex,
-      keep,
-      group: "none",
-      sort,
-      sortDir,
-      search,
-      release,
-    })
-  }, [adapter, filter, taxonIndex, keep, sort, sortDir, search, release, view])
-
-  /** The annotations table for the current filters, computed on demand (exports from any view). */
-  const getAnnotationsPipeline = useCallback(() => {
     if (!adapter) return null
-    // In the Annotations view the same pipeline is already computed for the table.
-    if (annotationsPipeline) return annotationsPipeline
     return runAnnotationsPipeline({
       adapter,
       filter,
@@ -311,7 +295,7 @@ export function useGenesExplorer() {
       search,
       release,
     })
-  }, [adapter, annotationsPipeline, filter, taxonIndex, keep, sort, sortDir, search, release])
+  }, [adapter, filter, taxonIndex, keep, sort, sortDir, search, release])
 
   const coverageData = useMemo(
     () =>
@@ -426,7 +410,6 @@ export function useGenesExplorer() {
     termCount,
     overviewAnnotationTotal,
     overviewSpeciesTotal,
-    getAnnotationsPipeline,
     taxonIndex,
 
     isLoading,

@@ -25,10 +25,10 @@ import {
   type LengthColumn,
   type LengthsMatrix,
 } from "@/lib/genes/lengths"
-import type { CountUnit } from "@/lib/genes/view"
+import { type CountUnit, unitNoun } from "@/lib/genes/view"
 import { useColumnWidth } from "@/lib/hooks/use-column-width"
 import { useDomTooltip } from "@/lib/hooks/use-dom-tooltip"
-import { useMediaQuery } from "@/lib/hooks/use-media-query"
+import { usePhone } from "@/lib/hooks/use-media-query"
 import { SCOPE_COLUMN_ID, useGeneLengths } from "@/lib/hooks/use-gene-lengths"
 import type { TaxonomyRows } from "@/lib/hooks/use-taxonomy-rows"
 import { cn } from "@/lib/utils"
@@ -84,7 +84,7 @@ export function GenesLengthsView({
   onOpenClade,
   className,
 }: GenesLengthsViewProps) {
-  const narrow = useMediaQuery("(max-width: 640px)")
+  const narrow = usePhone()
   const TAXON_W = narrow ? TAXON_W_NARROW : TAXON_W_WIDE
   const rootRef = useRef<HTMLDivElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -117,7 +117,7 @@ export function GenesLengthsView({
   }, [matrix, scope, shown, visible, axisMode])
 
   const empty = !loading && (!roots.length || !shown.length)
-  const unitLabel = unit === "species" ? "species" : "annotations"
+  const unitLabel = unitNoun(unit)
   const scopeTotal = scope?.clade.get(SCOPE_COLUMN_ID) ?? 0
 
   return (

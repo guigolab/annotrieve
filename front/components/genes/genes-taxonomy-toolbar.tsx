@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/popover"
 import type { AxisMode } from "@/lib/genes/lengths"
 import type { CellMode, CountUnit } from "@/lib/genes/view"
-import { useMediaQuery } from "@/lib/hooks/use-media-query"
+import { usePhone } from "@/lib/hooks/use-media-query"
 
 const LENS_OPTIONS: { id: CellMode; label: string }[] = [
   { id: "presence", label: "Presence" },
@@ -91,7 +91,7 @@ export function GenesTaxonomyToolbar({
   onAutoOpenChange,
 }: GenesTaxonomyToolbarProps) {
   const single = geneCount === 1
-  const phone = useMediaQuery("(max-width: 640px)")
+  const phone = usePhone()
 
   const count = (
     <div className="flex items-center gap-1.5">

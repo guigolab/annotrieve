@@ -1,6 +1,6 @@
 "use client"
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
+import { forwardRef, Fragment, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react"
 import { useQueries } from "@tanstack/react-query"
 import { AlertTriangle, ArrowLeft, ArrowRight, Copy, Loader2, X } from "lucide-react"
 import { toast } from "sonner"
@@ -36,6 +36,7 @@ import {
   type StructureScale,
   type TrackFeature,
 } from "@/lib/genes/structure-layout"
+import { GeneGlyph } from "@/components/genes/genes-glyph"
 import { cn } from "@/lib/utils"
 
 export type { CompareFeatureMode }
@@ -91,14 +92,44 @@ interface HoverState {
   lines: string[]
 }
 
-function StructureTrack({
+interface TrackTooltipHandle {
+  show: (state: HoverState) => void
+  hide: () => void
+}
+
+/**
+ * The feature card. It owns its state, so pointer moves re-render this card only, not the tracks.
+ */
+const TrackTooltip = forwardRef<TrackTooltipHandle>(function TrackTooltip(_props, ref) {
+  const [hover, setHover] = useState<HoverState | null>(null)
+  useImperativeHandle(ref, () => ({ show: setHover, hide: () => setHover(null) }), [])
+  if (!hover) return null
+  return (
+    <div
+      role="tooltip"
+      className="pointer-events-none fixed z-50 max-w-[18rem] rounded-md border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md"
+      style={{ left: hover.x + 12, top: hover.y + 12 }}
+    >
+      <div className="font-medium">{hover.title}</div>
+      <ul className="mt-0.5 space-y-0.5 text-muted-foreground">
+        {hover.lines.map((line) => (
+          <li key={line} className="tabular-nums">
+            {line}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+})
+
+const StructureTrack = memo(function StructureTrack({
   transcript,
   scale,
   width,
   featureMode,
   layout,
   label,
-  onHover,
+  tipRef,
 }: {
   transcript: GffTranscript
   scale: StructureScale
@@ -107,11 +138,10 @@ function StructureTrack({
   layout: StructureLayoutOptions
   /** "Homo sapiens · EGFR", for the screen reader. */
   label: string
-  onHover: (state: HoverState | null) => void
+  tipRef: RefObject<TrackTooltipHandle | null>
 }) {
   const svgRef = useRef<SVGSVGElement>(null)
   const [focusIdx, setFocusIdx] = useState<number | null>(null)
-  const [hoverKey, setHoverKey] = useState<string | null>(null)
   const cat = geneCategoryOf({
     feature_type: transcript.type,
     biotype: transcript.biotype,
@@ -132,9 +162,9 @@ function StructureTrack({
   const show = useCallback(
     (f: TrackFeature, clientX: number, clientY: number) => {
       const card = featureCard(f, transcript, { numbered: true })
-      onHover({ x: clientX, y: clientY, ...card })
+      tipRef.current?.show({ x: clientX, y: clientY, ...card })
     },
-    [onHover, transcript],
+    [tipRef, transcript],
   )
 
   const showAt = useCallback(
@@ -146,16 +176,10 @@ function StructureTrack({
     [show],
   )
 
-  const hoverProps = (f: TrackFeature, key: string) => ({
-    onPointerEnter: (e: React.PointerEvent) => {
-      setHoverKey(key)
-      show(f, e.clientX, e.clientY)
-    },
+  const hoverProps = (f: TrackFeature) => ({
+    onPointerEnter: (e: React.PointerEvent) => show(f, e.clientX, e.clientY),
     onPointerMove: (e: React.PointerEvent) => show(f, e.clientX, e.clientY),
-    onPointerLeave: () => {
-      setHoverKey(null)
-      onHover(null)
-    },
+    onPointerLeave: () => tipRef.current?.hide(),
   })
 
   // One tab stop per track; ← → step through its exons and introns, the card follows.
@@ -170,11 +194,10 @@ function StructureTrack({
       showAt(list[next]!)
     } else if (e.key === "Escape") {
       setFocusIdx(null)
-      onHover(null)
+      tipRef.current?.hide()
     }
   }
-  const focused = focusIdx != null ? geo.ordered[focusIdx] : null
-  const hl = focused ?? null
+  const hl = focusIdx != null ? geo.ordered[focusIdx] ?? null : null
 
   const rect = (f: TrackFeature, key: string, y: number, h: number, fill: string, extra?: Record<string, unknown>) => (
     <rect
@@ -186,7 +209,7 @@ function StructureTrack({
       rx={1.5}
       fill={fill}
       className="cursor-crosshair"
-      {...hoverProps(f, key)}
+      {...hoverProps(f)}
       {...extra}
     />
   )
@@ -204,7 +227,7 @@ function StructureTrack({
       onKeyDown={onKeyDown}
       onBlur={() => {
         setFocusIdx(null)
-        onHover(null)
+        tipRef.current?.hide()
       }}
     >
       <line x1={geo.x0} x2={geo.x1} y1={mid} y2={mid} stroke={lineColor} strokeWidth={1.5} />
@@ -226,31 +249,29 @@ function StructureTrack({
             height={12}
             fill="transparent"
             className="cursor-crosshair"
-            {...hoverProps(f, `in-${i}`)}
+            {...hoverProps(f)}
           />
         </g>
       ))}
       {showExons ? geo.exons.map((f, i) => rect(f, `ex-${i}`, exonTop, EXON_H, exonFill, { stroke: token, strokeWidth: 1 })) : null}
       {showUtrCds ? geo.utrs.map((f, i) => rect(f, `utr-${i}`, exonTop + 1, EXON_H - 2, utrFill, { opacity: 0.85 })) : null}
       {showUtrCds || showCdsOnly ? geo.cds.map((f, i) => rect(f, `cds-${i}`, exonTop + 1, EXON_H - 2, token)) : null}
-      {hl || hoverKey ? (
-        hl ? (
-          <rect
-            x={hl.x0 - 1.5}
-            y={exonTop - 2}
-            width={Math.max(3, hl.x1 - hl.x0 + 3)}
-            height={EXON_H + 4}
-            rx={2}
-            fill="none"
-            stroke="var(--foreground)"
-            strokeWidth={1.5}
-            pointerEvents="none"
-          />
-        ) : null
+      {hl ? (
+        <rect
+          x={hl.x0 - 1.5}
+          y={exonTop - 2}
+          width={Math.max(3, hl.x1 - hl.x0 + 3)}
+          height={EXON_H + 4}
+          rx={2}
+          fill="none"
+          stroke="var(--foreground)"
+          strokeWidth={1.5}
+          pointerEvents="none"
+        />
       ) : null}
     </svg>
   )
-}
+})
 
 function ScaleRuler({
   axisMax,
@@ -336,7 +357,7 @@ export function GenesCompareTracks({
 }: GenesCompareTracksProps) {
   const viewportRef = useRef<HTMLDivElement>(null)
   const [baseWidth, setBaseWidth] = useState(480)
-  const [hover, setHover] = useState<HoverState | null>(null)
+  const tipRef = useRef<TrackTooltipHandle | null>(null)
 
   useEffect(() => {
     const el = viewportRef.current
@@ -565,13 +586,7 @@ export function GenesCompareTracks({
                     <div className="min-w-0 flex-1" style={{ width: plotWidth }}>
                       <div className="sticky left-0 z-[2] flex h-5 items-center gap-2 px-2" style={{ width: baseWidth }}>
                         <p className="flex min-w-0 flex-1 items-center gap-1 truncate text-xs leading-none">
-                          {pin.viaAlias ? (
-                            <span
-                              className="inline-block h-2.5 w-3 shrink-0 rounded-[3px] border-2 border-primary"
-                              title="This gene has the name only as an alias"
-                              aria-label="alias only"
-                            />
-                          ) : null}
+                          {pin.viaAlias ? <GeneGlyph kind="alias" label="This gene has the name only as an alias" /> : null}
                           <span className="italic text-foreground">{pin.species}</span>
                           {grouping === "annotation" ? (
                             <>
@@ -630,7 +645,7 @@ export function GenesCompareTracks({
                             featureMode={featureMode}
                             layout={layout}
                             label={`${pin.species} · ${pin.geneName}`}
-                            onHover={setHover}
+                            tipRef={tipRef}
                           />
                         ) : (
                           <div className="flex items-center justify-center text-xs text-muted-foreground" style={{ height: TRACK_H, width: plotWidth }}>
@@ -654,22 +669,7 @@ export function GenesCompareTracks({
         </div>
       </div>
 
-      {hover ? (
-        <div
-          role="tooltip"
-          className="pointer-events-none fixed z-50 max-w-[18rem] rounded-md border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md"
-          style={{ left: hover.x + 12, top: hover.y + 12 }}
-        >
-          <div className="font-medium">{hover.title}</div>
-          <ul className="mt-0.5 space-y-0.5 text-muted-foreground">
-            {hover.lines.map((line) => (
-              <li key={line} className="tabular-nums">
-                {line}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
+      <TrackTooltip ref={tipRef} />
     </div>
   )
 }

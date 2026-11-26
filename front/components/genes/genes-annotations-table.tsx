@@ -14,6 +14,7 @@ import { formatBp } from "@/lib/genes/lengths"
 import { pinKey } from "@/lib/genes/pin-gene"
 import { useVariableVirtualWindow, useVirtualColumns } from "@/lib/genes/virtual"
 import type { OneGenePoint } from "@/lib/hooks/use-one-gene-columns"
+import { GeneGlyph } from "@/components/genes/genes-glyph"
 import { cn } from "@/lib/utils"
 
 type AnnotationRow = Extract<PipelineRow, { kind: "annotation" }>
@@ -51,6 +52,29 @@ const ONE_GENE_COLS: { key: string; label: string; width: number; hideWithPanel?
   { key: "via", label: "Via", width: 84 },
   { key: "gff", label: "GFF", width: 56 },
 ]
+
+/** Width of the summary column when the set has more than 12 genes. */
+const TEXT_SUMMARY_W = 360
+
+/**
+ * The table's widths for a set size, and whether the side panel makes it drop the columns the
+ * panel repeats (`lean`). The view uses the same numbers to decide where the panel goes.
+ */
+export function annotationsTableLayout(opts: { geneCount: number; narrow: boolean; lean: boolean }) {
+  const mode = geneColumnsMode(opts.geneCount)
+  const showFound = !(opts.lean && mode === "tiles")
+  const speciesW = opts.narrow ? 140 : 236
+  const identityW = CHECK_W + speciesW + (opts.narrow ? 0 : SOURCE_W + RELEASE_W) + (showFound ? FOUND_W : 0)
+  const oneCols = ONE_GENE_COLS.filter((c) => !(opts.lean && c.hideWithPanel))
+  const tileW = tileColumnWidth(opts.geneCount)
+  const geneAreaW =
+    mode === "one"
+      ? oneCols.reduce((sum, c) => sum + c.width, 0)
+      : mode === "tiles"
+        ? opts.geneCount * tileW
+        : TEXT_SUMMARY_W
+  return { mode, showFound, speciesW, identityW, oneCols, tileW, geneAreaW, width: identityW + geneAreaW }
+}
 
 export interface RowSelection {
   /** Whether every gene of the row (in scope) is selected, some, or none. */
@@ -186,23 +210,11 @@ export function GenesAnnotationsTable({
   className,
 }: GenesAnnotationsTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
-  const mode = geneColumnsMode(geneColumns.length)
-  const speciesW = narrow ? 140 : 236
-  const identityW = CHECK_W + speciesW + (narrow ? 0 : SOURCE_W + RELEASE_W) + (panelOpen && mode === "tiles" ? 0 : FOUND_W)
-  const showFound = !(panelOpen && mode === "tiles")
-
-  const oneCols = useMemo(
-    () => ONE_GENE_COLS.filter((c) => !(panelOpen && c.hideWithPanel)),
-    [panelOpen],
+  const { mode, showFound, speciesW, identityW, oneCols, tileW, geneAreaW } = useMemo(
+    () => annotationsTableLayout({ geneCount: geneColumns.length, narrow, lean: panelOpen }),
+    [geneColumns.length, narrow, panelOpen],
   )
-  const tileW = tileColumnWidth(geneColumns.length)
   const tileSize = Math.max(16, Math.min(26, tileW - 14))
-  const geneAreaW =
-    mode === "one"
-      ? oneCols.reduce((s, c) => s + c.width, 0)
-      : mode === "tiles"
-        ? geneColumns.length * tileW
-        : 360
   const headerH = mode === "tiles" && geneColumns.length > 8 ? 84 : 44
 
   const getHeight = useCallback(() => ROW_H, [])
@@ -668,10 +680,7 @@ function OneGeneCells({
           "—"
         ) : (
           <span className="inline-flex items-center gap-1.5">
-            <span
-              className={cn("inline-block h-2.5 w-3 rounded-[3px]", via === 1 ? "border-2 border-primary" : "bg-primary")}
-              aria-hidden
-            />
+            <GeneGlyph kind={via === 1 ? "alias" : "found"} />
             {via === 1 ? "alias" : "symbol"}
           </span>
         )

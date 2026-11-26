@@ -8,7 +8,7 @@ import type { NodeNameCounts } from "@/lib/genes/heatmap"
 import { formatShare, heatmapLayout } from "@/lib/genes/heatmap-layout"
 import type { FlatHitTreeRow } from "@/lib/genes/tree"
 import { useVirtualColumns } from "@/lib/genes/virtual"
-import type { CountUnit } from "@/lib/genes/view"
+import { type CountUnit, unitNoun } from "@/lib/genes/view"
 import { cn } from "@/lib/utils"
 import { EMPTY_COUNTS } from "@/components/genes/genes-heatmap-constants"
 
@@ -130,7 +130,7 @@ export function GenesHeatmapTable({
     () => columns.reduce((m, c) => Math.max(m, c.count), 0),
     [columns],
   )
-  const unitLabel = unit === "species" ? "species" : "annotations"
+  const unitLabel = unitNoun(unit)
 
   const showDomTip = useCallback(
     (target: HTMLElement | null, clientX: number, clientY: number) => {
@@ -506,7 +506,7 @@ function InCladeCell({
   rowH: number
   onOpen?: () => void
 }) {
-  const unitLabel = unit === "species" ? "species" : "annotations"
+  const unitLabel = unitNoun(unit)
   return (
     <div
       className="flex items-center justify-between gap-1 pl-1 pr-1"
@@ -575,7 +575,7 @@ interface PinnedRowsProps {
  */
 function PinnedRows(p: PinnedRowsProps) {
   const unitShort = p.unit === "species" ? "sp" : "ann."
-  const unitLabel = p.unit === "species" ? "species" : "annotations"
+  const unitLabel = unitNoun(p.unit)
   const maxFound = Math.max(1, ...p.pinned.totals.map((t) => t.found))
   const rowClass = "flex border-b border-border/60 bg-background"
   const labelCell = (text: string, hint: string) => (

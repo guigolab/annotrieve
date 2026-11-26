@@ -99,13 +99,9 @@ export async function hydrateSelection(
     }),
   )
   const inputs = results.filter((r): r is NonNullable<typeof r> => r != null)
+  // One store update: the pinned transcripts travel in the inputs.
   const store = useCompareStore.getState()
   store.setPins([])
   store.pinMany(inputs)
-  for (const input of inputs) {
-    if (input.transcriptId) {
-      store.setPinTranscript(`${input.annotationId}:${input.localId}`, input.transcriptId)
-    }
-  }
   return { restored: inputs.length, missing: refs.length - inputs.length }
 }

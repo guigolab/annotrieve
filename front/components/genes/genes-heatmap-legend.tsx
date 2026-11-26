@@ -2,37 +2,12 @@
 
 import { cellBackground } from "@/lib/genes/heatmap"
 import { useCoverageAvailable } from "@/lib/hooks/use-clade-coverage"
-import type { CellMode, CountUnit } from "@/lib/genes/view"
+import { type CellMode, type CountUnit, unitNoun } from "@/lib/genes/view"
+import { GeneGlyph } from "@/components/genes/genes-glyph"
 import { cn } from "@/lib/utils"
 
 const STOPS = [0.05, 0.25, 0.5, 0.75, 1]
 
-function Swatch({ kind }: { kind: "found" | "alias" | "none" | "hatched" }) {
-  if (kind === "hatched") {
-    return (
-      <span
-        className="inline-block h-2.5 w-3.5 rounded-[3px] border border-border"
-        style={{
-          backgroundImage:
-            "repeating-linear-gradient(135deg, var(--muted-foreground) 0 1px, transparent 1px 4px)",
-          opacity: 0.6,
-        }}
-        aria-hidden
-      />
-    )
-  }
-  if (kind === "found") {
-    return <span className="inline-block h-2.5 w-3.5 rounded-[3px] bg-primary" aria-hidden />
-  }
-  if (kind === "alias") {
-    return <span className="inline-block h-2.5 w-3.5 rounded-[3px] border-2 border-primary" aria-hidden />
-  }
-  return (
-    <span className="inline-flex h-2.5 w-3.5 items-center justify-center" aria-hidden>
-      <span className="h-1 w-1 rounded-full bg-muted-foreground/60" />
-    </span>
-  )
-}
 
 /**
  * The one glossary every level uses: found by symbol, alias only, not found. The Presence lens
@@ -49,7 +24,7 @@ export function GenesHeatmapLegend({
   singleGene?: boolean
   className?: string
 }) {
-  const unitLabel = unit === "species" ? "species" : "annotations"
+  const unitLabel = unitNoun(unit)
   const searchable = useCoverageAvailable()
   const gradient = STOPS.map((t) => cellBackground(t * 100, 100))
     .filter(Boolean)
@@ -62,17 +37,17 @@ export function GenesHeatmapLegend({
       )}
     >
       <span className="inline-flex items-center gap-1.5">
-        <Swatch kind="found" /> found as a gene symbol
+        <GeneGlyph kind="found" /> found as a gene symbol
       </span>
       <span className="inline-flex items-center gap-1.5">
-        <Swatch kind="alias" /> alias only
+        <GeneGlyph kind="alias" /> alias only
       </span>
       <span className="inline-flex items-center gap-1.5">
-        <Swatch kind="none" /> not found
+        <GeneGlyph kind="none" /> not found
       </span>
       {searchable && lens === "presence" && !singleGene ? (
         <span className="inline-flex items-center gap-1.5">
-          <Swatch kind="hatched" /> no gene names in these GFFs
+          <GeneGlyph kind="hatched" /> no gene names in these GFFs
         </span>
       ) : null}
       {lens === "presence" ? (

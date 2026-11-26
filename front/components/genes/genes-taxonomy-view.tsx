@@ -1,23 +1,20 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Dna } from "lucide-react"
 
-import { LengthViolinCell } from "@/components/genes/genes-length-cell"
 import { GenesLengthsView } from "@/components/genes/genes-lengths-view"
 import { GenesOverviewSection } from "@/components/genes/genes-overview"
 import type { GenesRankOption } from "@/components/genes/genes-rank-select"
 import { GenesStateCard } from "@/components/genes/genes-state-card"
 import { GenesTaxonomyToolbar, type GeneOrder } from "@/components/genes/genes-taxonomy-toolbar"
-import type { HeatmapPinned } from "@/components/genes/genes-heatmap-table"
+import { cladeSize, type HeatmapPinned } from "@/components/genes/genes-heatmap-table"
 import type { FlatTreeNode } from "@/lib/api/taxons"
 import type { GenesHitsAdapter, ResolvedTerm } from "@/lib/genes/adapter"
 import type { GenesFilter } from "@/lib/genes/filters"
 import { geneSetTotals, scopeTotal, type GeneTotal } from "@/lib/genes/gene-set-totals"
 import {
-  columnCell,
   DEFAULT_AXIS_MODE,
-  geneAxis,
   lengthColumnsOfTerms,
   LENGTHS_MAX_COLUMNS,
   memberNames,
@@ -25,7 +22,8 @@ import {
 } from "@/lib/genes/lengths"
 import type { HitTree, HitTreeNode } from "@/lib/genes/tree"
 import type { CellMode, CountUnit } from "@/lib/genes/view"
-import { SCOPE_COLUMN_ID, useScopeLengths } from "@/lib/hooks/use-gene-lengths"
+import { searchableIn, useCladeCoverage } from "@/lib/hooks/use-clade-coverage"
+import { useScopeLengths } from "@/lib/hooks/use-gene-lengths"
 import { useTaxonomyRows } from "@/lib/hooks/use-taxonomy-rows"
 import { cn } from "@/lib/utils"
 
@@ -33,6 +31,8 @@ import { cn } from "@/lib/utils"
 const AUTO_OPEN_BELOW = 8
 /** …until about this many rows show. */
 const AUTO_OPEN_TARGET = 15
+/** Eukaryota: the scope when the query names no include taxa. */
+const EUKARYOTA = "2759"
 
 interface GenesTaxonomyViewProps {
   adapter: GenesHitsAdapter | null
@@ -59,6 +59,10 @@ interface GenesTaxonomyViewProps {
   onOpenCell: (nodeId: string, gene: string, opts?: { sortByLength?: boolean }) => void
   /** Open every annotation of a clade. */
   onOpenClade: (nodeId: string) => void
+  /** Open the annotations that have a name, over the whole scope. */
+  onOpenName: (gene: string, opts?: { sortByLength?: boolean }) => void
+  /** Open every annotation of the scope. */
+  onOpenAll: () => void
   /** The names as typed, for "Set order". */
   queryNames: string[]
   className?: string
@@ -89,9 +93,10 @@ export function autoOpenIds(roots: HitTreeNode[], below = AUTO_OPEN_BELOW, targe
 }
 
 /**
- * Overview: one clade × gene matrix with two pinned "All clades" rows, seen through two lenses.
+ * Overview: one clade × gene matrix under a pinned "All clades" row, seen through two lenses.
  * Presence shows the share of each clade with the name; Length shows a violin of how long it is.
- * Both share the rows, the gene order and the click: a tile or violin lists its annotations.
+ * Each lens shows only its own measure; both share the rows, the gene order, the clade sizes
+ * under the names and the click: a tile or violin lists its annotations.
  */
 export function GenesTaxonomyView({
   adapter,
@@ -116,6 +121,8 @@ export function GenesTaxonomyView({
   onViewRankChange,
   onOpenCell,
   onOpenClade,
+  onOpenName,
+  onOpenAll,
   queryNames,
   className,
 }: GenesTaxonomyViewProps) {
@@ -123,7 +130,6 @@ export function GenesTaxonomyView({
   const [axisMode, setAxisMode] = useState<AxisMode>(DEFAULT_AXIS_MODE)
   const [order, setOrder] = useState<GeneOrder>("set")
   const [autoOpen, setAutoOpen] = useState(true)
-  const [autoNote, setAutoNote] = useState<string | null>(null)
 
   const rows = useTaxonomyRows(tree, expanded, viewRank)
 
@@ -183,46 +189,58 @@ export function GenesTaxonomyView({
     () => lengthColumnsOfTerms(orderedTerms).slice(0, LENGTHS_MAX_COLUMNS),
     [orderedTerms],
   )
-  const lengthTotals = useMemo(() => {
-    const m = new Map<string, GeneTotal>()
-    for (const t of orderedTerms) m.set(t.id, totalByTerm.get(t.termIndex)!)
-    return m
-  }, [orderedTerms, totalByTerm])
 
-  // Whole-scope lengths for the pinned Length row, in both lenses (one small call).
+  // Whole-scope lengths for the Length lens's "All clades" row.
   const scopeLengths = useScopeLengths({
-    enabled: !loading && lengthGenes.length > 0,
+    enabled: !loading && mode === "length" && lengthGenes.length > 0,
     geneNames: memberNames(lengthGenes),
     includeTaxids,
     excludeTaxids,
   })
 
+  // The scope's size and, with `/coverage`, how much of it carries gene names: "All clades"
+  // is then a share of the same kind of denominator as every clade row.
+  const scopeIds = useMemo(
+    () => (includeTaxids.length ? includeTaxids.map(String) : [EUKARYOTA]),
+    [includeTaxids],
+  )
+  const excludeIds = useMemo(() => excludeTaxids.map(String), [excludeTaxids])
+  const scopeCoverage = useCladeCoverage([...scopeIds, ...excludeIds], Boolean(adapter))
+  const scopeCounts = useMemo(() => {
+    if (!adapter) return null
+    const sum = (ids: string[], of: (id: string, i: number) => number) => ids.reduce((a, id, i) => a + of(id, i), 0)
+    const inc = adapter.cladeTotals(scopeIds, unit)
+    const exc = adapter.cladeTotals(excludeIds, unit)
+    const size = Math.max(scope, sum(scopeIds, (_, i) => inc[i] ?? 0) - sum(excludeIds, (_, i) => exc[i] ?? 0))
+    const named = (id: string) => (scopeCoverage ? searchableIn(scopeCoverage.get(id), unit) : null)
+    const searchable = scopeCoverage
+      ? Math.max(scope, sum(scopeIds, (id) => named(id) ?? 0) - sum(excludeIds, (id) => named(id) ?? 0))
+      : null
+    return { size, searchable }
+  }, [adapter, scopeIds, excludeIds, unit, scope, scopeCoverage])
+
+  const scopeSize = useMemo(
+    () => (scopeCounts ? cladeSize("all clades", scopeCounts.size, scopeCounts.searchable, unit, onOpenAll) : null),
+    [scopeCounts, unit, onOpenAll],
+  )
+
   const pinned = useMemo((): HeatmapPinned | null => {
-    if (!orderedTerms.length) return null
-    const matrix = scopeLengths.matrix
+    if (!orderedTerms.length || !scopeCounts) return null
     return {
       totals: orderedTerms.map((t) => totalByTerm.get(t.termIndex) ?? { found: 0, aliasOnly: 0 }),
-      scope,
-      renderLength: (index, width, height) => {
-        const term = orderedTerms[index]
-        const column = term ? lengthGenes.find((c) => c.id === term.id) : undefined
-        if (!term || !matrix || !column) return null
-        const cell = columnCell(matrix, column, SCOPE_COLUMN_ID)
-        return (
-          <LengthViolinCell
-            gene={term.name}
-            clade="all clades"
-            cell={cell}
-            cladeTotal={matrix.clade.get(SCOPE_COLUMN_ID) ?? 0}
-            width={width}
-            height={height}
-            axis={geneAxis([cell])}
-            compact
-          />
-        )
-      },
+      base: scopeCounts.searchable ?? scopeCounts.size,
+      size: scopeSize,
     }
-  }, [orderedTerms, totalByTerm, scope, scopeLengths.matrix, lengthGenes])
+  }, [orderedTerms, totalByTerm, scopeCounts, scopeSize])
+
+  // Clade sizes under the names in the Length lens, in the Presence lens's unit.
+  const cladeSizes = useMemo(() => {
+    const m = new Map<string, number>()
+    if (!adapter || mode !== "length") return m
+    const ids = rows.visible.map((r) => r.node.id)
+    adapter.cladeTotals(ids, unit).forEach((n, i) => m.set(ids[i]!, n))
+    return m
+  }, [adapter, mode, rows.visible, unit])
 
   // Open the largest clades when a grouping gives only a handful of rows (once per tree).
   const autoKeyRef = useRef("")
@@ -233,25 +251,8 @@ export function GenesTaxonomyView({
     autoKeyRef.current = key
     if (expanded.size > 0) return
     const ids = autoOpenIds(tree.roots)
-    if (!ids.length) {
-      setAutoNote(null)
-      return
-    }
-    setExpanded(new Set(ids))
-    const names = tree.roots.filter((r) => ids.includes(r.id)).map((r) => r.label)
-    const rank = tree.roots[0]?.rank ?? "this rank"
-    setAutoNote(
-      `${names.join(", ")} opened on ${names.length === 1 ? "its" : "their"} own (only ${tree.roots.length} ${rank} rows).`,
-    )
+    if (ids.length) setExpanded(new Set(ids))
   }, [tree, autoOpen, viewRank, expanded.size, setExpanded])
-
-  const onToggle = useCallback(
-    (id: string) => {
-      setAutoNote(null)
-      onToggleExpand(id)
-    },
-    [onToggleExpand],
-  )
 
   const geneCount = mode === "presence" ? activeTerms.length : lengthGenes.length
   const empty = !loading && (!rows.roots.length || !geneCount)
@@ -281,12 +282,6 @@ export function GenesTaxonomyView({
         />
       ) : null}
 
-      {autoNote && !empty ? (
-        <p className="pb-1.5 text-xs text-muted-foreground" role="status">
-          {autoNote}
-        </p>
-      ) : null}
-
       {empty ? (
         <GenesStateCard
           icon={<Dna />}
@@ -301,13 +296,14 @@ export function GenesTaxonomyView({
           rows={rows}
           expanded={expanded}
           loading={loading}
-          onToggleExpand={onToggle}
+          onToggleExpand={onToggleExpand}
           unit={unit}
           viewRank={viewRank}
           orderedTerms={orderedTerms}
           pinned={pinned}
           onOpenCell={onOpenCell}
           onOpenClade={onOpenClade}
+          onOpenName={onOpenName}
         />
       ) : (
         <GenesLengthsView
@@ -316,15 +312,17 @@ export function GenesTaxonomyView({
           genes={lengthGenes}
           expanded={expanded}
           loading={loading}
-          onToggleExpand={onToggle}
+          onToggleExpand={onToggleExpand}
           includeTaxids={includeTaxids}
           excludeTaxids={excludeTaxids}
           axisMode={axisMode}
           unit={unit}
           scope={scopeLengths.matrix}
-          totals={lengthTotals}
+          scopeSize={scopeSize}
+          cladeSizes={cladeSizes}
           onOpenCell={onOpenCell}
           onOpenClade={onOpenClade}
+          onOpenName={onOpenName}
         />
       )}
     </div>

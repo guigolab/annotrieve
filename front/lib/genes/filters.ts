@@ -32,6 +32,9 @@ export interface GenesFilter {
   includeCells: { taxid: string; gene: string }[]
 }
 
+/** Cell taxid for the whole scope (an "All clades" tile): the gene alone decides. */
+export const SCOPE_CELL_TAXID = "all"
+
 export const ALL_SOURCE_CODES = [1, 2, 3] as const
 
 export function defaultSources(): Set<number> {

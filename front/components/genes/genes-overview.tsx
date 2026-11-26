@@ -42,10 +42,11 @@ interface GenesOverviewSectionProps {
   viewRank: string | null
   /** The columns in display order (the Genes sort); same terms as `adapter.activeTerms`. */
   orderedTerms: ResolvedTerm[]
-  /** Pinned "All clades" rows, in `orderedTerms` order. */
+  /** Pinned "All clades" row, in `orderedTerms` order. */
   pinned?: HeatmapPinned | null
   onOpenCell?: (nodeId: string, gene: string) => void
   onOpenClade?: (nodeId: string) => void
+  onOpenName?: (gene: string) => void
   className?: string
 }
 
@@ -72,6 +73,7 @@ export function GenesOverviewSection({
   pinned = null,
   onOpenCell,
   onOpenClade,
+  onOpenName,
   className,
 }: GenesOverviewSectionProps) {
   const [exporting, setExporting] = useState(false)
@@ -171,9 +173,9 @@ export function GenesOverviewSection({
           ? [{ id: "all", label: "All clades", rank: null }, ...cladeRows]
           : cladeRows
         const exportCounts = pinned
-          ? [{ n: pinned.scope, byName: pinned.totals.map((t) => t.found) }, ...cladeCounts]
+          ? [{ n: pinned.base, byName: pinned.totals.map((t) => t.found) }, ...cladeCounts]
           : cladeCounts
-        const exportTotals = pinned ? [pinned.scope, ...cladeTotals] : cladeTotals
+        const exportTotals = pinned ? [pinned.base, ...cladeTotals] : cladeTotals
         const truncatedNote =
           allRows > roots.length
             ? ` · top ${roots.length} of ${allRows} taxa`
@@ -289,6 +291,7 @@ export function GenesOverviewSection({
           onLoadMore={onLoadMore}
           onOpenCell={onOpenCell}
           onOpenClade={onOpenClade}
+          onOpenName={onOpenName}
           pinned={pinned}
           className="min-h-0 flex-1 border-0"
         />

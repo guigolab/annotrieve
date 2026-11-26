@@ -4,7 +4,7 @@ import { describe, it } from "node:test"
 import type { HitsResponse } from "@/lib/api/xrefs-types"
 import type { FlatTreeNode } from "@/lib/api/taxons"
 import { createClientHitsAdapter } from "./adapter"
-import { makeFilter } from "./filters"
+import { makeFilter, SCOPE_CELL_TAXID } from "./filters"
 
 function hits(): HitsResponse {
   return {
@@ -271,6 +271,20 @@ describe("createClientHitsAdapter", () => {
       adapter.nodeCounts(strictCoverage, rootId!),
       adapter.nodeCounts(overview, rootId!),
     )
+  })
+
+  it("a scope cell lists the gene's annotations in every clade and leaves the tree alone", () => {
+    const adapter = createClientHitsAdapter(hits(), taxonIndex())
+    const base = { sources: new Set([1, 2, 3]), excludeTerms: new Set<string>(), termCount: 3, minMatched: 1, maxMatched: 3 }
+    const scope = makeFilter({ ...base, includeCells: [{ taxid: SCOPE_CELL_TAXID, gene: "egfr" }] })
+    assert.deepEqual(
+      adapter.annotations(scope, { limit: 50, offset: 0 }).results.map((r) => r.annotationId),
+      ["ann-c"],
+    )
+    const tp53 = makeFilter({ ...base, includeCells: [{ taxid: SCOPE_CELL_TAXID, gene: "tp53" }] })
+    assert.equal(adapter.annotations(tp53, { limit: 50, offset: 0 }).total, 3)
+    const roots = (f: ReturnType<typeof makeFilter>) => adapter.tree(f).roots.map((r) => `${r.id}:${r.count}`).join("|")
+    assert.equal(roots(scope), roots(makeFilter(base)))
   })
 
   it("re-roots the overview tree by viewRank", () => {

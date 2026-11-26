@@ -1,10 +1,9 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type PointerEvent, type ReactNode } from "react"
-import { ArrowUpRight } from "lucide-react"
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type PointerEvent } from "react"
 
 import type { GeneTotal } from "@/lib/genes/gene-set-totals"
-import type { NodeNameCounts } from "@/lib/genes/heatmap"
+import { cellBackground, cellTextIsDark, type NodeNameCounts } from "@/lib/genes/heatmap"
 import { formatShare, heatmapLayout } from "@/lib/genes/heatmap-layout"
 import type { FlatHitTreeRow } from "@/lib/genes/tree"
 import { useVirtualColumns } from "@/lib/genes/virtual"
@@ -14,20 +13,18 @@ import { EMPTY_COUNTS } from "@/components/genes/genes-heatmap-constants"
 
 import { describeHit, GenesHeatmapCanvas, type HitCell } from "@/components/genes/genes-heatmap-canvas"
 import type { HeatmapNameColumn } from "@/components/genes/genes-heatmap-constants"
-import { CladeBarCell, ColumnHeader, HeatmapFloatingTooltip, TaxonCell, useScrollShadows, type HeatmapTooltipHandle } from "@/components/genes/genes-heatmap-parts"
+import { CladeBarCell, ColumnHeader, HeatmapFloatingTooltip, TaxonCell, useScrollShadows, type CladeSize, type HeatmapTooltipHandle } from "@/components/genes/genes-heatmap-parts"
 
 export type { HeatmapNameColumn }
 
-/** Height of each pinned "All clades" row. */
-const PINNED_ROW_H = 32
-
+/** The pinned "All clades" row: the whole scope, drawn like any clade. */
 export interface HeatmapPinned {
   /** Per column, in column order: found by symbol and alias-only, over the whole scope. */
   totals: GeneTotal[]
-  /** Annotations (or species) in the scope with at least one name of the set. */
-  scope: number
-  /** Draws the whole-scope length summary of column `index` at `width` px, or null while loading. */
-  renderLength?: (index: number, width: number, height: number) => ReactNode
+  /** What a tile is a share of: the scope's annotations (or species) with gene names. */
+  base: number
+  /** The number under "All clades". */
+  size: CladeSize | null
 }
 
 interface GenesHeatmapTableProps {
@@ -37,7 +34,7 @@ interface GenesHeatmapTableProps {
   rowCounts: NodeNameCounts[]
   /** Each row's denominator: annotations (or species) with gene names, or the whole clade. */
   rowTotals: number[]
-  /** Every annotation (or species) of each clade, named or not; for the right-hand column. */
+  /** Every annotation (or species) of each clade, named or not; shown under its name. */
   cladeSizes?: number[]
   /** Per row, true when no annotation of the clade carries gene names (null: not known). */
   unsearchable?: boolean[] | null
@@ -50,6 +47,8 @@ interface GenesHeatmapTableProps {
   onOpenCell?: (nodeId: string, gene: string) => void
   /** Open every annotation of a clade. */
   onOpenClade?: (nodeId: string) => void
+  /** Open the annotations that have a name, over the whole scope (an "All clades" tile). */
+  onOpenName?: (gene: string) => void
   pinned?: HeatmapPinned | null
   className?: string
 }
@@ -69,6 +68,7 @@ export function GenesHeatmapTable({
   onLoadMore,
   onOpenCell,
   onOpenClade,
+  onOpenName,
   pinned = null,
   className,
 }: GenesHeatmapTableProps) {
@@ -107,16 +107,12 @@ export function GenesHeatmapTable({
   const { taxonW, rowH, stride, cellW, headerH, rotateHeaders } = layout
   const single = layout.density === "single"
   const geneAreaW = layout.heatW
-  const { barW, barGap, trackMax } = layout
-  const tableWidth = taxonW + geneAreaW + barGap + barW
+  const { barW, trackMax } = layout
+  const tableWidth = taxonW + geneAreaW + barW
 
   const colWin = useVirtualColumns(scrollRef, columns.length, stride, taxonW, 4)
 
-  // A phone keeps one pinned row (found in); the length row needs width to read.
-  const phone = taxonW < 200
-  const pinnedRows = pinned ? (phone ? 1 : 2) : 0
-  const pinnedH = pinnedRows * PINNED_ROW_H
-
+  const pinnedH = pinned ? rowH : 0
 
   const maxTotal = useMemo(
     () =>
@@ -125,10 +121,6 @@ export function GenesHeatmapTable({
         0,
       ),
     [rows, rowTotals, rowCounts],
-  )
-  const maxGeneCount = useMemo(
-    () => columns.reduce((m, c) => Math.max(m, c.count), 0),
-    [columns],
   )
   const unitLabel = unitNoun(unit)
 
@@ -302,58 +294,42 @@ export function GenesHeatmapTable({
                             headerH={headerH}
                             rotateHeaders={rotateHeaders}
                             scrolledY={scrolledY}
-                            prevalence={
-                              maxGeneCount > 0 ? col.count / maxGeneCount : 0
-                            }
                           />
                         </div>
                       )
                     })}
                   </div>
                 </div>
-              ) : null}
-              <div
-                className="flex shrink-0 flex-col justify-end pb-2 pl-1"
-                style={{ width: barW, marginLeft: barGap }}
-              >
-                {single ? (
+              ) : (
+                <div
+                  className="flex shrink-0 flex-col justify-end pb-2 pl-1"
+                  style={{ width: barW }}
+                >
                   <span className="truncate text-xs text-muted-foreground">
                     <span className="font-mono text-[11px] font-semibold uppercase text-foreground">
                       {columns[0]?.name ?? ""}
                     </span>{" "}
                     · share of the clade&apos;s {unitLabel} with the name
                   </span>
-                ) : (
-                  <span className="truncate text-xs font-medium text-muted-foreground">
-                    {unsearchable ? "Searchable" : "In clade"}
-                  </span>
-                )}
-              </div>
+                </div>
+              )}
             </div>
 
             {pinned ? (
-              <PinnedRows
+              <SummaryRow
                 pinned={pinned}
                 columns={columns}
-                single={single}
-                taxonW={taxonW}
-                geneAreaW={geneAreaW}
-                stride={stride}
-                cellW={cellW}
-                barW={barW}
-                barGap={barGap}
+                layout={layout}
                 tableWidth={tableWidth}
-                headerH={headerH}
                 visibleIndexes={colWin.visibleIndexes}
                 offsetX={colWin.offsetX}
                 unit={unit}
-                trackMax={trackMax}
                 scrolledX={scrolledX}
-                showLength={!phone}
+                onOpenName={onOpenName}
               />
             ) : null}
 
-            {/* Body: sticky taxon column, canvas gene tiles, right-hand column */}
+            {/* Body: sticky taxon column, then canvas tiles (several genes) or bars (one gene) */}
             <div className="flex" style={{ width: tableWidth }}>
               <div
                 className="sticky left-0 z-10 shrink-0 bg-background"
@@ -362,10 +338,8 @@ export function GenesHeatmapTable({
                 {rows.map((item, index) => {
                   const { node, depth } = item
                   const counts = rowCounts[index] ?? EMPTY_COUNTS
-                  const n = counts.n
-                  const total = Math.max(rowTotals[index] ?? 0, n)
-                  const hasKids = node.children.length > 0
-                  const open = expanded.has(node.id)
+                  const searchable = Math.max(rowTotals[index] ?? 0, counts.n)
+                  const size = Math.max(cladeSizes?.[index] ?? searchable, searchable)
                   return (
                     <div
                       key={`${node.id}-${depth}`}
@@ -377,15 +351,13 @@ export function GenesHeatmapTable({
                         label={node.label}
                         rank={node.rank}
                         depth={depth}
-                        n={n}
-                        total={total}
-                        unit={unit}
-                        hasKids={hasKids}
-                        open={open}
+                        hasKids={node.children.length > 0}
+                        open={expanded.has(node.id)}
                         scrolledX={scrolledX}
                         taxonW={taxonW}
                         rowH={rowH}
-                        showRank={layout.showRank}
+                        twoLines={layout.showRank}
+                        size={cladeSize(node.label, size, unsearchable ? searchable : null, unit, onOpenClade ? () => onOpenClade(node.id) : undefined)}
                         onToggleExpand={onToggleExpand}
                       />
                     </div>
@@ -416,24 +388,20 @@ export function GenesHeatmapTable({
                   />
                 ) : null}
               </div>
-              <div
-                className="shrink-0"
-                style={{ width: barW, marginLeft: barGap }}
-              >
-                {rows.map((item, index) => {
-                  const counts = rowCounts[index] ?? EMPTY_COUNTS
-                  const total = Math.max(rowTotals[index] ?? 0, counts.n)
-                  const gene = columns[0]?.name ?? ""
-                  return (
-                    <div
-                      key={`${item.node.id}-${item.depth}`}
-                      className="hover:bg-muted/40"
-                    >
-                      {single ? (
+              {single ? (
+                <div className="shrink-0" style={{ width: barW }}>
+                  {rows.map((item, index) => {
+                    const counts = rowCounts[index] ?? EMPTY_COUNTS
+                    const total = Math.max(rowTotals[index] ?? 0, counts.n)
+                    const gene = columns[0]?.name ?? ""
+                    const n = counts.byName[0] ?? 0
+                    const alias = counts.aliasByName?.[0] ?? 0
+                    return (
+                      <div key={`${item.node.id}-${item.depth}`} className="hover:bg-muted/40">
                         <CladeBarCell
                           nodeId={item.node.id}
-                          n={counts.byName[0] ?? 0}
-                          alias={counts.aliasByName?.[0] ?? 0}
+                          n={n}
+                          alias={alias}
                           total={total}
                           maxTotal={maxTotal}
                           trackMax={trackMax}
@@ -441,26 +409,13 @@ export function GenesHeatmapTable({
                           rowH={rowH}
                           unit={unit}
                           label={`${item.node.label} · ${gene}`}
-                          onOpen={
-                            onOpenCell && ((counts.byName[0] ?? 0) > 0 || (counts.aliasByName?.[0] ?? 0) > 0)
-                              ? () => onOpenCell(item.node.id, gene)
-                              : undefined
-                          }
+                          onOpen={onOpenCell && (n > 0 || alias > 0) ? () => onOpenCell(item.node.id, gene) : undefined}
                         />
-                      ) : (
-                        <InCladeCell
-                          label={item.node.label}
-                          total={Math.max(cladeSizes?.[index] ?? total, total)}
-                          searchable={unsearchable ? total : null}
-                          unit={unit}
-                          rowH={rowH}
-                          onOpen={onOpenClade ? () => onOpenClade(item.node.id) : undefined}
-                        />
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : null}
             </div>
           </div>
         </div>
@@ -489,183 +444,163 @@ export function GenesHeatmapTable({
   )
 }
 
-/** "8,956 annotations" and a ↗ that lists every annotation of the clade. */
-function InCladeCell({
-  label,
-  total,
-  searchable,
-  unit,
-  rowH,
-  onOpen,
-}: {
-  label: string
-  total: number
+/** Tooltip and click of the number under a clade's name. */
+export function cladeSize(
+  label: string,
+  value: number,
   /** With `/coverage`: how many carry gene names (the tiles' denominator). */
-  searchable: number | null
-  unit: CountUnit
-  rowH: number
-  onOpen?: () => void
-}) {
+  searchable: number | null,
+  unit: CountUnit,
+  onOpen?: () => void,
+): CladeSize {
   const unitLabel = unitNoun(unit)
-  return (
-    <div
-      className="flex items-center justify-between gap-1 pl-1 pr-1"
-      style={{ height: rowH }}
-      data-tip-primary={
-        searchable != null
-          ? `${searchable.toLocaleString()} of ${total.toLocaleString()} ${unitLabel} in ${label} carry gene names`
-          : `${total.toLocaleString()} ${unitLabel} in ${label}`
-      }
-      data-tip-secondary={
-        searchable != null
-          ? searchable === 0
-            ? "None can be searched by name: not found here says nothing"
-            : "Tiles are a share of these"
-          : "Every one, with gene names or not"
-      }
-    >
-      <span className="truncate text-xs tabular-nums text-muted-foreground">
-        {searchable != null ? (
-          <>
-            <span className="text-foreground">{searchable.toLocaleString()}</span> / {total.toLocaleString()}
-          </>
-        ) : (
-          total.toLocaleString()
-        )}
-      </span>
-      {onOpen ? (
-        <button
-          type="button"
-          onClick={onOpen}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={`List the annotations of ${label}`}
-          data-tip-primary={`List the annotations of ${label}`}
-        >
-          <ArrowUpRight className="h-3.5 w-3.5" />
-        </button>
-      ) : null}
-    </div>
-  )
+  const what =
+    searchable == null
+      ? null
+      : searchable === 0
+        ? "None carry gene names: not found here says nothing"
+        : `${searchable.toLocaleString()} carry gene names; tiles are a share of these`
+  return {
+    value,
+    primary: `${value.toLocaleString()} ${unitLabel} in ${label}`,
+    secondary: [what, onOpen ? "Click to list every annotation" : null].filter(Boolean).join(" · ") || undefined,
+    onOpen,
+  }
 }
 
-interface PinnedRowsProps {
+interface SummaryRowProps {
   pinned: HeatmapPinned
   columns: HeatmapNameColumn[]
-  single: boolean
-  taxonW: number
-  geneAreaW: number
-  stride: number
-  cellW: number
-  barW: number
-  barGap: number
+  layout: ReturnType<typeof heatmapLayout>
   tableWidth: number
-  headerH: number
   visibleIndexes: number[]
   offsetX: number
   unit: CountUnit
-  trackMax: number
   scrolledX: boolean
-  /** Draw the length row (off on a phone). */
-  showLength: boolean
+  onOpenName?: (gene: string) => void
 }
 
 /**
- * The two "All clades" rows pinned under the header: how widely each name is found over the
- * whole scope, and how long it is. Same columns as the tiles below.
+ * "All clades", pinned under the header and drawn like the clade rows below it: a tile per gene
+ * (or the bar, for one gene) whose colour is the share of the whole scope that has the name.
  */
-function PinnedRows(p: PinnedRowsProps) {
-  const unitShort = p.unit === "species" ? "sp" : "ann."
-  const unitLabel = unitNoun(p.unit)
-  const maxFound = Math.max(1, ...p.pinned.totals.map((t) => t.found))
-  const rowClass = "flex border-b border-border/60 bg-background"
-  const labelCell = (text: string, hint: string) => (
-    <div
-      className={cn(
-        "sticky left-0 z-10 flex shrink-0 items-center bg-background px-3 text-xs text-muted-foreground",
-        p.scrolledX && "shadow-[4px_0_8px_-4px_rgba(0,0,0,0.08)]",
-      )}
-      style={{ width: p.taxonW, height: PINNED_ROW_H }}
-      data-tip-primary={hint}
-    >
-      <span className="font-medium text-foreground">All clades</span>
-      <span className="ml-1.5">· {text}</span>
-    </div>
-  )
+function SummaryRow({ pinned, columns, layout, tableWidth, visibleIndexes, offsetX, unit, scrolledX, onOpenName }: SummaryRowProps) {
+  const { taxonW, rowH, stride, cellW, tileH, gap, radius, showCounts, barW, trackMax } = layout
+  const single = layout.density === "single"
+  const unitLabel = unitNoun(unit)
+  const base = Math.max(1, pinned.base)
 
-  const foundCell = (index: number, width: number) => {
-    const t = p.pinned.totals[index]
-    if (!t) return null
-    const name = p.columns[index]?.name ?? ""
-    const share = formatShare(t.found, p.pinned.scope)
-    const barMax = Math.max(8, width - 8)
-    const bar = t.found > 0 ? Math.max(2, Math.round((barMax * t.found) / maxFound)) : 0
-    const compact = width < 96
+  const describe = (name: string, t: GeneTotal) => ({
+    primary: `All clades · ${name}`,
+    secondary: [
+      t.found > 0
+        ? `${t.found.toLocaleString()} of ${pinned.base.toLocaleString()} ${unitLabel} (${formatShare(t.found, base)}) have it as a gene symbol`
+        : `Not found as a gene symbol`,
+      t.aliasOnly ? `+${t.aliasOnly.toLocaleString()} only through an alias` : null,
+      onOpenName && (t.found > 0 || t.aliasOnly > 0) ? "Click to list them" : null,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  })
+
+  const tile = (ci: number) => {
+    const col = columns[ci]
+    const t = pinned.totals[ci]
+    if (!col || !t) return null
+    const tip = describe(col.name, t)
+    const open = onOpenName && (t.found > 0 || t.aliasOnly > 0) ? () => onOpenName(col.name) : undefined
+    const style: CSSProperties = { width: cellW, height: tileH, borderRadius: radius, marginTop: gap / 2 }
+    let body: JSX.Element
+    if (t.found > 0) {
+      body = (
+        <span
+          className={cn("flex h-full w-full items-center justify-center text-[11px] font-semibold", cellTextIsDark(t.found, base) ? "text-foreground/90" : "text-white/95")}
+          style={{ background: cellBackground(t.found, base), borderRadius: radius }}
+        >
+          {showCounts ? formatShare(t.found, base) : null}
+        </span>
+      )
+    } else if (t.aliasOnly > 0) {
+      body = <span className="block h-full w-full border-2 border-primary" style={{ borderRadius: radius }} />
+    } else {
+      body = (
+        <span className="flex h-full w-full items-center justify-center">
+          <span className="h-1 w-1 rounded-full bg-muted-foreground/45" />
+        </span>
+      )
+    }
     return (
-      <div
-        className="flex h-full flex-col justify-center gap-0.5 px-1"
-        data-tip-primary={`${name} · ${t.found.toLocaleString()} ${unitLabel} by symbol (${share} of those matching the set)`}
-        data-tip-secondary={t.aliasOnly ? `+${t.aliasOnly.toLocaleString()} only through an alias` : undefined}
-      >
-        <span className="block h-1.5 rounded-full bg-muted" style={{ width: barMax }} aria-hidden>
-          <span className="block h-full rounded-full bg-primary" style={{ width: bar }} />
-        </span>
-        <span className="truncate text-[11px] leading-none tabular-nums text-muted-foreground">
-          <span className="font-medium text-foreground">{t.found.toLocaleString()}</span>
-          {compact ? "" : ` ${unitShort}`}
-          {t.aliasOnly && !compact ? ` · +${t.aliasOnly.toLocaleString()} alias` : ""}
-        </span>
+      <div key={col.id} className="shrink-0" style={{ width: stride, height: rowH }}>
+        {open ? (
+          <button
+            type="button"
+            onClick={open}
+            data-tip-primary={tip.primary}
+            data-tip-secondary={tip.secondary}
+            aria-label={`${tip.primary}. ${tip.secondary}`}
+            className="block hover:ring-2 hover:ring-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            style={style}
+          >
+            {body}
+          </button>
+        ) : (
+          <div data-tip-primary={tip.primary} data-tip-secondary={tip.secondary} style={style}>
+            {body}
+          </div>
+        )}
       </div>
     )
   }
 
+  const t0 = pinned.totals[0]
+  const gene0 = columns[0]?.name ?? ""
+
   return (
-    <div className="sticky z-[15]" style={{ top: p.headerH, width: p.tableWidth }}>
-      <div className={rowClass} style={{ height: PINNED_ROW_H }}>
-        {labelCell(`found in`, `How many ${unitLabel} have each name, over the whole scope`)}
-        {p.single ? (
-          <div style={{ width: p.barW }} className="shrink-0">
-            {foundCell(0, Math.min(p.barW, 320))}
-          </div>
-        ) : (
-          <div className="relative shrink-0" style={{ width: p.geneAreaW, height: PINNED_ROW_H }}>
-            <div className="absolute top-0 flex h-full" style={{ left: p.offsetX }}>
-              {p.visibleIndexes.map((ci) => (
-                <div key={ci} className="shrink-0" style={{ width: p.stride }}>
-                  <div style={{ width: p.cellW, height: PINNED_ROW_H }}>{foundCell(ci, p.cellW)}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-        {!p.single ? (
-          <div
-            className="flex shrink-0 items-center pl-1 text-xs tabular-nums text-muted-foreground"
-            style={{ width: p.barW, marginLeft: p.barGap }}
-            data-tip-primary={`${p.pinned.scope.toLocaleString()} ${unitLabel} carry at least one name of the set`}
-          >
-            {p.pinned.scope.toLocaleString()}
-          </div>
-        ) : null}
+    <div
+      className="sticky z-[15] flex border-b border-border bg-background"
+      style={{ top: layout.headerH, width: tableWidth, height: rowH }}
+    >
+      <div className="sticky left-0 z-10 shrink-0 bg-background">
+        <TaxonCell
+          nodeId="all"
+          label="All clades"
+          rank={null}
+          depth={0}
+          hasKids={false}
+          open={false}
+          scrolledX={scrolledX}
+          taxonW={taxonW}
+          rowH={rowH}
+          twoLines={layout.showRank}
+          size={pinned.size}
+          summary
+        />
       </div>
-      {p.showLength ? <div className={rowClass} style={{ height: PINNED_ROW_H }}>
-        {labelCell(`length`, "Gene length over the whole scope: median, middle half and shape")}
-        {p.single ? (
-          <div style={{ width: p.barW }} className="shrink-0">
-            {p.pinned.renderLength?.(0, Math.min(p.barW, 480), PINNED_ROW_H) ?? null}
+      {single ? (
+        t0 ? (
+          <div className="shrink-0 bg-muted/60" style={{ width: barW }}>
+            <CladeBarCell
+              nodeId="all"
+              n={t0.found}
+              alias={t0.aliasOnly}
+              total={pinned.base}
+              maxTotal={pinned.base}
+              trackMax={trackMax}
+              barW={barW}
+              rowH={rowH}
+              unit={unit}
+              label={`All clades · ${gene0}`}
+              onOpen={onOpenName && (t0.found > 0 || t0.aliasOnly > 0) ? () => onOpenName(gene0) : undefined}
+            />
           </div>
-        ) : (
-          <div className="relative shrink-0" style={{ width: p.geneAreaW, height: PINNED_ROW_H }}>
-            <div className="absolute top-0 flex h-full" style={{ left: p.offsetX }}>
-              {p.visibleIndexes.map((ci) => (
-                <div key={ci} className="shrink-0" style={{ width: p.stride }}>
-                  {p.pinned.renderLength?.(ci, p.cellW, PINNED_ROW_H) ?? null}
-                </div>
-              ))}
-            </div>
+        ) : null
+      ) : (
+        <div className="relative shrink-0 bg-muted/60" style={{ width: layout.heatW, height: rowH }}>
+          <div className="absolute top-0 flex" style={{ left: offsetX }}>
+            {visibleIndexes.map(tile)}
           </div>
-        )}
-        {!p.single ? <div className="shrink-0" style={{ width: p.barW, marginLeft: p.barGap }} /> : null}
-      </div> : null}
+        </div>
+      )}
     </div>
   )
 }

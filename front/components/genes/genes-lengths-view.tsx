@@ -1,21 +1,21 @@
 "use client"
 
 import { useMemo, useRef, type CSSProperties } from "react"
-import { ArrowUpRight, Ruler } from "lucide-react"
+import { Ruler } from "lucide-react"
 
 import { GenesErrorAlert } from "@/components/genes/genes-error-alert"
-import { AXIS_MODE_HINT } from "@/lib/genes/lengths"
 import { GeneAxis } from "@/components/genes/genes-gene-axis"
 import { LengthViolinCell } from "@/components/genes/genes-length-cell"
 import {
   HeatmapFloatingTooltip,
   TaxonCell,
   useScrollShadows,
+  type CladeSize,
 } from "@/components/genes/genes-heatmap-parts"
+import { cladeSize } from "@/components/genes/genes-heatmap-table"
 import { GENES_TREE_PAGE_SIZE } from "@/components/genes/genes-overview-constants"
 import { GenesStateCard } from "@/components/genes/genes-state-card"
 import { GenesTableSkeleton } from "@/components/genes/genes-table-skeleton"
-import type { GeneTotal } from "@/lib/genes/gene-set-totals"
 import {
   columnCell,
   geneAxis,
@@ -25,7 +25,7 @@ import {
   type LengthColumn,
   type LengthsMatrix,
 } from "@/lib/genes/lengths"
-import { type CountUnit, unitNoun } from "@/lib/genes/view"
+import type { CountUnit } from "@/lib/genes/view"
 import { useColumnWidth } from "@/lib/hooks/use-column-width"
 import { useDomTooltip } from "@/lib/hooks/use-dom-tooltip"
 import { usePhone } from "@/lib/hooks/use-media-query"
@@ -36,9 +36,7 @@ import { cn } from "@/lib/utils"
 const PAGE = GENES_TREE_PAGE_SIZE
 const TAXON_W_WIDE = 260
 const TAXON_W_NARROW = 140
-const IN_CLADE_W = 72
 const ROW_H = 44
-const PINNED_H = 36
 const NAME_H = 30
 const AXIS_H = 22
 const HEADER_H = NAME_H + AXIS_H
@@ -54,19 +52,22 @@ interface GenesLengthsViewProps {
   excludeTaxids: number[]
   axisMode: AxisMode
   unit: CountUnit
-  /** Whole-scope lengths for the pinned row (`useScopeLengths`). */
+  /** Whole-scope lengths for the "All clades" row (`useScopeLengths`). */
   scope: LengthsMatrix | null
-  /** Whole-scope found / alias-only per column id. */
-  totals: Map<string, GeneTotal>
+  /** The number under "All clades", as in the Presence lens. */
+  scopeSize: CladeSize | null
+  /** Each clade's size in the count unit, shown under its name. */
+  cladeSizes: Map<string, number>
   onOpenCell?: (nodeId: string, gene: string, opts?: { sortByLength?: boolean }) => void
   onOpenClade?: (nodeId: string) => void
+  onOpenName?: (gene: string, opts?: { sortByLength?: boolean }) => void
   className?: string
 }
 
 /**
  * Overview, Length lens: one row per clade (the rows the Presence lens shows), one column per
  * gene, and in each cell a violin of the gene's length in that clade, on the gene's log axis.
- * Two pinned rows give the same over the whole scope.
+ * A pinned "All clades" row gives the same over the whole scope.
  */
 export function GenesLengthsView({
   rows,
@@ -79,9 +80,11 @@ export function GenesLengthsView({
   axisMode,
   unit,
   scope,
-  totals,
+  scopeSize,
+  cladeSizes,
   onOpenCell,
   onOpenClade,
+  onOpenName,
   className,
 }: GenesLengthsViewProps) {
   const narrow = usePhone()
@@ -103,7 +106,7 @@ export function GenesLengthsView({
   })
   const matrix = lengths.matrix
 
-  const cellW = useColumnWidth(rootRef, shown.length, TAXON_W + IN_CLADE_W)
+  const cellW = useColumnWidth(rootRef, shown.length, TAXON_W)
 
   const axes = useMemo(() => {
     if (!matrix) return []
@@ -117,7 +120,6 @@ export function GenesLengthsView({
   }, [matrix, scope, shown, visible, axisMode])
 
   const empty = !loading && (!roots.length || !shown.length)
-  const unitLabel = unitNoun(unit)
   const scopeTotal = scope?.clade.get(SCOPE_COLUMN_ID) ?? 0
 
   return (
@@ -148,7 +150,6 @@ export function GenesLengthsView({
             onScroll={onScroll}
             onPointerMove={onPointerMove}
             onPointerLeave={onPointerLeave}
-            title={AXIS_MODE_HINT[axisMode]}
           >
             <div className="w-max min-w-full">
               <div className="sticky top-0 z-20 bg-background">
@@ -179,76 +180,44 @@ export function GenesLengthsView({
                       <GeneAxis axis={axes[gi] ?? null} width={cellW} height={AXIS_H} />
                     </div>
                   ))}
-                  <div
-                    className="flex shrink-0 items-end pb-2 pl-2 text-xs font-medium text-muted-foreground"
-                    style={{ width: IN_CLADE_W, height: HEADER_H }}
-                  >
-                    In clade
-                  </div>
                 </div>
 
-                {/* Pinned "All clades" rows: found in, and length over the whole scope. */}
-                <div role="row" className="flex border-b border-border/60">
-                  <div
-                    className={cn(
-                      "sticky left-0 z-30 flex shrink-0 items-center bg-background px-3 text-xs text-muted-foreground",
-                      scrolledX && "shadow-[4px_0_8px_-4px_rgba(0,0,0,0.08)]",
-                    )}
-                    style={{ width: TAXON_W, height: PINNED_H }}
-                    data-tip-primary={`How many ${unitLabel} have each name, over the whole scope`}
-                  >
-                    <span className="font-medium text-foreground">All clades</span>
-                    <span className="ml-1.5">· found in</span>
-                  </div>
-                  {shown.map((g) => {
-                    const t = totals.get(g.id)
-                    const n = columnCell(scope, g, SCOPE_COLUMN_ID)?.n
-                    return (
-                      <div
-                        key={g.id}
-                        className="flex shrink-0 items-center justify-center px-1 text-[11px] tabular-nums text-muted-foreground"
-                        style={{ width: cellW, height: PINNED_H }}
-                        data-tip-primary={
-                          t
-                            ? `${g.name} · ${t.found.toLocaleString()} ${unitLabel} by symbol`
-                            : `${g.name} · ${(n ?? 0).toLocaleString()} annotations with a length`
-                        }
-                        data-tip-secondary={t?.aliasOnly ? `+${t.aliasOnly.toLocaleString()} only through an alias` : undefined}
-                      >
-                        <span className="font-medium text-foreground">
-                          {(t?.found ?? n ?? 0).toLocaleString()}
-                        </span>
-                        {t?.aliasOnly && cellW >= 120 ? <span>&nbsp;· +{t.aliasOnly.toLocaleString()} alias</span> : null}
-                      </div>
-                    )
-                  })}
-                  <div className="shrink-0" style={{ width: IN_CLADE_W }} />
-                </div>
-                <div role="row" className="flex border-b border-border">
-                  <div
-                    className={cn(
-                      "sticky left-0 z-30 flex shrink-0 items-center bg-background px-3 text-xs text-muted-foreground",
-                      scrolledX && "shadow-[4px_0_8px_-4px_rgba(0,0,0,0.08)]",
-                    )}
-                    style={{ width: TAXON_W, height: PINNED_H }}
-                  >
-                    <span className="font-medium text-foreground">All clades</span>
-                    <span className="ml-1.5">· length</span>
-                  </div>
-                  {shown.map((g, gi) => (
-                    <LengthViolinCell
-                      key={g.id}
-                      gene={g.name}
-                      clade="all clades"
-                      cell={columnCell(scope, g, SCOPE_COLUMN_ID)}
-                      cladeTotal={scopeTotal}
-                      width={cellW}
-                      height={PINNED_H}
-                      axis={axes[gi] ?? null}
-                      compact
+                {/* "All clades": the same violins over the whole scope, drawn like a clade row. */}
+                <div role="row" className="flex border-b border-border bg-background">
+                  <div className="sticky left-0 z-30 shrink-0 bg-background">
+                    <TaxonCell
+                      nodeId="all"
+                      label="All clades"
+                      rank={null}
+                      depth={0}
+                      hasKids={false}
+                      open={false}
+                      scrolledX={scrolledX}
+                      taxonW={TAXON_W}
+                      rowH={ROW_H}
+                      twoLines
+                      size={scopeSize}
+                      summary
                     />
-                  ))}
-                  <div className="shrink-0" style={{ width: IN_CLADE_W }} />
+                  </div>
+                  <div className="flex bg-muted/60">
+                    {shown.map((g, gi) => {
+                      const cell = columnCell(scope, g, SCOPE_COLUMN_ID)
+                      return (
+                        <LengthViolinCell
+                          key={g.id}
+                          gene={g.name}
+                          clade="all clades"
+                          cell={cell}
+                          cladeTotal={scopeTotal}
+                          width={cellW}
+                          height={ROW_H}
+                          axis={axes[gi] ?? null}
+                          onOpen={cell && onOpenName ? () => onOpenName(g.name, { sortByLength: true }) : undefined}
+                        />
+                      )
+                    })}
+                  </div>
                 </div>
               </div>
 
@@ -262,15 +231,19 @@ export function GenesLengthsView({
                         label={row.node.label}
                         rank={row.node.rank}
                         depth={row.depth}
-                        n={0}
-                        total={0}
-                        unit="annotations"
                         hasKids={row.node.children.length > 0}
                         open={expanded.has(row.node.id)}
                         scrolledX={scrolledX}
                         taxonW={TAXON_W}
                         rowH={ROW_H}
-                        showRank
+                        twoLines
+                        size={cladeSize(
+                          row.node.label,
+                          cladeSizes.get(row.node.id) ?? 0,
+                          null,
+                          unit,
+                          onOpenClade ? () => onOpenClade(row.node.id) : undefined,
+                        )}
                         onToggleExpand={onToggleExpand}
                       />
                     </div>
@@ -290,24 +263,6 @@ export function GenesLengthsView({
                         />
                       )
                     })}
-                    <div
-                      className="flex shrink-0 items-center justify-between gap-1 pl-2 pr-1 text-xs tabular-nums text-muted-foreground"
-                      style={{ width: IN_CLADE_W, height: ROW_H }}
-                      data-tip-primary={`${total.toLocaleString()} annotations in ${row.node.label}`}
-                    >
-                      <span className="truncate">{total.toLocaleString()}</span>
-                      {onOpenClade ? (
-                        <button
-                          type="button"
-                          onClick={() => onOpenClade(row.node.id)}
-                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          aria-label={`List the annotations of ${row.node.label}`}
-                          data-tip-primary={`List the annotations of ${row.node.label}`}
-                        >
-                          <ArrowUpRight className="h-3.5 w-3.5" />
-                        </button>
-                      ) : null}
-                    </div>
                   </div>
                 )
               })}

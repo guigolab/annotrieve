@@ -35,7 +35,7 @@ import {
 import type { AnnotationsPipelineResult } from "@/lib/genes/annotations-pipeline"
 import type { CoverageRange } from "@/lib/genes/coverage"
 import { isDefaultCoverageRange } from "@/lib/genes/coverage"
-import { ALL_SOURCE_CODES } from "@/lib/genes/filters"
+import { ALL_SOURCE_CODES, SCOPE_CELL_TAXID } from "@/lib/genes/filters"
 import type { PipelineRow, ScoredAnnotation } from "@/lib/genes/keep"
 import type { GenesListFilters } from "@/lib/genes/list-filters"
 import type { ReleaseYears } from "@/lib/genes/release"
@@ -451,7 +451,7 @@ export function GenesAnnotationsView({
   )
 
   const taxonLabel = useCallback(
-    (id: string) => taxonIndex.get(id)?.scientific_name ?? id,
+    (id: string) => (id === SCOPE_CELL_TAXID ? "All clades" : (taxonIndex.get(id)?.scientific_name ?? id)),
     [taxonIndex],
   )
 

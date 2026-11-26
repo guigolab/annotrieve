@@ -1,9 +1,10 @@
 "use client"
 
-import { SlidersHorizontal } from "lucide-react"
+import type { ReactNode } from "react"
+import { Info, SlidersHorizontal } from "lucide-react"
 
 import { AXIS_MODE_HINT } from "@/lib/genes/lengths"
-import { GenesHeatmapLegend } from "@/components/genes/genes-heatmap-legend"
+import { GenesHowToRead, GenesLegendLine } from "@/components/genes/genes-heatmap-legend"
 import { GenesRankSelect, type GenesRankOption } from "@/components/genes/genes-rank-select"
 import { GenesSegmentedControl } from "@/components/genes/genes-segmented-control"
 import { Button } from "@/components/ui/button"
@@ -66,9 +67,20 @@ interface GenesTaxonomyToolbarProps {
   onAutoOpenChange: (on: boolean) => void
 }
 
+function Field({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs font-medium">{title}</p>
+      {children}
+      {hint ? <p className="text-xs leading-snug text-muted-foreground">{hint}</p> : null}
+    </div>
+  )
+}
+
 /**
- * The Overview's one toolbar row: Lens, Group by, Count, Genes order and a Display popover. The
- * legend sits on a quiet line under it and changes with the lens.
+ * The Overview's toolbar: the two choices that change the question (Lens, Group by) stay in
+ * view; the set-and-forget ones (Count, gene order, length scale, auto-open) sit in Display,
+ * and the full legend in "How to read". A one-line legend runs underneath.
  */
 export function GenesTaxonomyToolbar({
   lens,
@@ -92,39 +104,7 @@ export function GenesTaxonomyToolbar({
 }: GenesTaxonomyToolbarProps) {
   const single = geneCount === 1
   const phone = usePhone()
-
-  const count = (
-    <div className="flex items-center gap-1.5">
-      <span className="text-sm text-muted-foreground">Count</span>
-      <GenesSegmentedControl label="Count unit" size="sm" value={unit} options={UNIT_OPTIONS} onChange={onUnitChange} />
-    </div>
-  )
-  const genes = !single ? (
-    <div className="flex items-center gap-1.5">
-      <span className="text-sm text-muted-foreground">Genes</span>
-      <GenesSegmentedControl label="Order genes by" size="sm" value={order} options={ORDER_OPTIONS} onChange={onOrderChange} />
-    </div>
-  ) : null
-  const displayOptions = (
-    <>
-      <div className="space-y-1.5">
-        <p className="text-xs font-medium">Length scale</p>
-        <GenesSegmentedControl label="Length scale" size="sm" stretch value={axisMode} options={AXIS_OPTIONS} onChange={onAxisModeChange} />
-        <p className="text-xs leading-snug text-muted-foreground">{AXIS_MODE_HINT[axisMode]}</p>
-      </div>
-      <div className="flex items-start gap-2">
-        <Checkbox
-          id="genes-auto-open"
-          checked={autoOpen}
-          onCheckedChange={(v) => onAutoOpenChange(v === true)}
-          className="mt-0.5"
-        />
-        <Label htmlFor="genes-auto-open" className="cursor-pointer text-xs font-normal leading-snug">
-          Open the largest clades on their own when a grouping gives fewer than 8 rows
-        </Label>
-      </div>
-    </>
-  )
+  const ghost = "h-8 gap-1.5 px-2 text-sm font-normal text-muted-foreground"
 
   return (
     <div className="space-y-1.5 py-2">
@@ -147,29 +127,54 @@ export function GenesTaxonomyToolbar({
           ) : null}
         </div>
 
-        {phone ? null : count}
-        {phone ? null : genes}
+        <div className="ml-auto flex items-center gap-1">
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button type="button" variant="ghost" size="sm" className={ghost} aria-label="How to read">
+                <Info className="h-3.5 w-3.5" aria-hidden />
+                {phone ? null : "How to read"}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-[min(22rem,calc(100vw-2rem))] p-3">
+              <GenesHowToRead lens={lens} unit={unit} singleGene={single} />
+            </PopoverContent>
+          </Popover>
 
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button type="button" variant="ghost" size="sm" className="h-8 gap-1.5 px-2 text-sm font-normal text-muted-foreground">
-              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
-              {phone ? "View" : "Display"}
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="start" className="w-[min(20rem,calc(100vw-2rem))] space-y-4 p-3">
-            {phone ? (
-              <div className="flex flex-col items-start gap-3">
-                {count}
-                {genes}
-                <GenesHeatmapLegend lens={lens} unit={unit} singleGene={single} />
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button type="button" variant="ghost" size="sm" className={ghost}>
+                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
+                Display
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-[min(20rem,calc(100vw-2rem))] space-y-4 p-3">
+              <Field title="Count">
+                <GenesSegmentedControl label="Count unit" size="sm" stretch value={unit} options={UNIT_OPTIONS} onChange={onUnitChange} />
+              </Field>
+              {!single ? (
+                <Field title="Order genes by">
+                  <GenesSegmentedControl label="Order genes by" size="sm" stretch value={order} options={ORDER_OPTIONS} onChange={onOrderChange} />
+                </Field>
+              ) : null}
+              <Field title="Length scale" hint={AXIS_MODE_HINT[axisMode]}>
+                <GenesSegmentedControl label="Length scale" size="sm" stretch value={axisMode} options={AXIS_OPTIONS} onChange={onAxisModeChange} />
+              </Field>
+              <div className="flex items-start gap-2">
+                <Checkbox
+                  id="genes-auto-open"
+                  checked={autoOpen}
+                  onCheckedChange={(v) => onAutoOpenChange(v === true)}
+                  className="mt-0.5"
+                />
+                <Label htmlFor="genes-auto-open" className="cursor-pointer text-xs font-normal leading-snug">
+                  Open the largest clades on their own when a grouping gives fewer than 8 rows
+                </Label>
               </div>
-            ) : null}
-            {displayOptions}
-          </PopoverContent>
-        </Popover>
+            </PopoverContent>
+          </Popover>
+        </div>
       </div>
-      {phone ? null : <GenesHeatmapLegend lens={lens} unit={unit} singleGene={single} />}
+      <GenesLegendLine lens={lens} singleGene={single} />
     </div>
   )
 }

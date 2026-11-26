@@ -6,7 +6,7 @@ import {
   formatShare,
   heatmapDensity,
   heatmapLayout,
-  IN_CLADE_W,
+  COUNTS_MAX_GENES,
   reconcileTotals,
   shadeBase,
   trackLength,
@@ -27,11 +27,12 @@ describe("heatmapDensity", () => {
 describe("heatmapLayout", () => {
   it("shares the width left over among the tiles, within the tier", () => {
     const few = heatmapLayout({ geneCount: 3, viewW: 1352 })
-    // 1352 - 260 clade - 12 gap - 120 in-clade = 960 → 316 each, capped at 200.
+    // 1352 - 260 clade = 1092 → 360 each, capped at 200; no column after the tiles.
     assert.equal(few.cellW, 200)
-    assert.equal(few.barW, IN_CLADE_W)
+    assert.equal(few.barW, 0)
+    assert.equal(few.barGap, 0)
     const twelve = heatmapLayout({ geneCount: 12, viewW: 1352 })
-    assert.equal(twelve.cellW, 77)
+    assert.equal(twelve.cellW, 88)
     assert.ok(twelve.taxonW + twelve.heatW + twelve.barGap + twelve.barW <= 1352)
   })
 
@@ -43,8 +44,10 @@ describe("heatmapLayout", () => {
     assert.ok(l.rowH < heatmapLayout({ geneCount: 4 }).rowH)
   })
 
-  it("shows counts only from 56 px and when the widest one fits", () => {
-    assert.equal(heatmapLayout({ geneCount: 4, viewW: 2000, maxCountChars: 5 }).showCounts, true)
+  it("shows counts only for a few genes, from 56 px and when the widest one fits", () => {
+    assert.equal(heatmapLayout({ geneCount: COUNTS_MAX_GENES, viewW: 2000, maxCountChars: 5 }).showCounts, true)
+    assert.equal(heatmapLayout({ geneCount: COUNTS_MAX_GENES + 1, viewW: 2000, maxCountChars: 4 }).showCounts, false)
+    assert.equal(heatmapLayout({ geneCount: 3, viewW: 400, maxCountChars: 4 }).showCounts, true)
     assert.equal(heatmapLayout({ geneCount: 20, viewW: 1352, maxCountChars: 3 }).showCounts, false)
   })
 

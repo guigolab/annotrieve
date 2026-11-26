@@ -38,8 +38,8 @@ export function formatShare(part: number, whole: number): string {
 
 /**
  * One grammar from 1 to 50 genes. Several genes: a tile per gene (share of the clade that has
- * the name) and a narrow "In clade" column with the clade's size. One gene: no tiles, a
- * full-width bar per clade instead. Tiles share the width left over, within their tier.
+ * the name); the clade's size sits under its name. One gene: no tiles, a full-width bar per
+ * clade instead. Tiles share the width left over, within their tier.
  */
 export type HeatmapDensity = "single" | "comfortable" | "compact" | "dense"
 
@@ -65,15 +65,15 @@ export interface HeatmapLayout {
   radius: number
   headerH: number
   rotateHeaders: boolean
-  /** Whether the counts fit inside tiles. */
+  /** Whether tiles print their share: only for a few genes, and only when it fits. */
   showCounts: boolean
   /** Whether the row header has room for the rank line. */
   showRank: boolean
   /** Width of the tile columns together (0 for a single gene: the bar says it all). */
   heatW: number
-  /** Space between the tiles and the right-hand column. */
+  /** Space before the bar column (0: there is none for several genes). */
   barGap: number
-  /** Right-hand column: "In clade" for several genes, the full bar for one gene. */
+  /** The full-width bar column of a single gene (0 for several genes). */
   barW: number
   /** Longest a track can be (single gene only). */
   trackMax: number
@@ -94,14 +94,13 @@ const TAXON_W_NARROW = 140
 const NARROW_VIEW_W = 640
 /** Room for the "1,068 / 2,139" label after a track. */
 export const HEATMAP_BAR_LABEL_W = 104
-/** The "In clade" column beside the tiles. */
-export const IN_CLADE_W = 120
 const BAR_PAD = 12
 const BAR_MIN = 168
 const BAR_MAX = 1400
-const BAR_GAP = 12
-/** Counts are drawn inside a tile only from this width. */
+/** Counts are drawn inside a tile only from this width… */
 const COUNT_MIN_W = 56
+/** …and only up to this many genes; past it the colour carries the share, the tooltip the number. */
+export const COUNTS_MAX_GENES = 4
 
 const TIERS: Record<HeatmapDensity, Tier> = {
   single: { rowH: 44, gap: 4, maxW: 0, minW: 0, radius: 4 },
@@ -133,7 +132,7 @@ export function heatmapLayout(input: {
 
   let cellW = single ? 0 : tier.minW
   if (!single && viewW > 0) {
-    const room = viewW - taxonW - BAR_GAP - IN_CLADE_W
+    const room = viewW - taxonW
     const fit = Math.floor(room / count) - tier.gap
     // Past the tier's floor the matrix scrolls sideways instead of shrinking further.
     cellW = Math.max(tier.minW, Math.min(tier.maxW, fit))
@@ -141,12 +140,12 @@ export function heatmapLayout(input: {
 
   const stride = cellW + tier.gap
   const heatW = single ? 0 : count * stride
-  const barGap = single ? 0 : BAR_GAP
+  const barGap = 0
   const barW = single
     ? Math.round(
         Math.max(BAR_MIN, Math.min(BAR_MAX, viewW > 0 ? viewW - taxonW : BAR_MIN)),
       )
-    : IN_CLADE_W
+    : 0
 
   const rotateHeaders = density === "dense" || cellW < 56
   const headerH = single
@@ -162,6 +161,7 @@ export function heatmapLayout(input: {
 
   const showCounts =
     !single &&
+    geneCount <= COUNTS_MAX_GENES &&
     cellW >= Math.max(COUNT_MIN_W, Math.ceil(maxCountChars * COUNT_CHAR_W) + 8)
 
   return {
@@ -180,7 +180,7 @@ export function heatmapLayout(input: {
     heatW,
     barGap,
     barW,
-    trackMax: Math.max(40, barW - HEATMAP_BAR_LABEL_W - BAR_PAD),
+    trackMax: single ? Math.max(40, barW - HEATMAP_BAR_LABEL_W - BAR_PAD) : 0,
   }
 }
 

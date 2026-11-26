@@ -103,8 +103,6 @@ interface ColumnHeaderProps {
   headerH: number
   rotateHeaders: boolean
   scrolledY: boolean
-  /** This gene's annotation count relative to the most frequent gene in the set (0..1). */
-  prevalence: number
 }
 
 export const ColumnHeader = memo(function ColumnHeader({
@@ -113,11 +111,9 @@ export const ColumnHeader = memo(function ColumnHeader({
   headerH,
   rotateHeaders,
   scrolledY,
-  prevalence,
 }: ColumnHeaderProps) {
   // `col.count` is annotations in scope whatever the count unit is.
   const tipPrimary = `${col.name} · ${col.count.toLocaleString()} annotations`
-  const barW = Math.max(2, Math.round(prevalence * Math.max(0, cellW - 4)))
 
   return (
     <div
@@ -137,7 +133,7 @@ export const ColumnHeader = memo(function ColumnHeader({
         height: headerH,
       }}
     >
-      <div className="flex h-full w-full flex-col items-center justify-end gap-1 pb-1.5 text-foreground">
+      <div className="flex h-full w-full flex-col items-center justify-end pb-2 text-foreground">
         <span
           className={cn(
             "min-h-0 max-w-full overflow-hidden text-ellipsis font-mono text-[11px] font-semibold uppercase leading-none",
@@ -148,33 +144,37 @@ export const ColumnHeader = memo(function ColumnHeader({
         >
           {col.name}
         </span>
-        <span
-          aria-hidden
-          className="block h-[3px] self-start rounded-full bg-foreground/45"
-          style={{ width: barW, marginLeft: 2 }}
-        />
       </div>
     </div>
   )
 })
+
+/** The clade's size under its name, and what clicking it does. */
+export interface CladeSize {
+  value: number
+  /** Tooltip: what the number counts. */
+  primary: string
+  secondary?: string
+  /** Lists every annotation of the clade. */
+  onOpen?: () => void
+}
 
 interface TaxonCellProps {
   nodeId: string
   label: string
   rank: string | null
   depth: number
-  /** Annotations (or species) in the clade that match at least one gene. */
-  n: number
-  /** Every annotation (or species) in the clade. */
-  total: number
-  unit: CountUnit
   hasKids: boolean
   open: boolean
   scrolledX: boolean
   taxonW: number
   rowH: number
-  showRank: boolean
-  onToggleExpand: (id: string) => void
+  /** Room for a second line (rank · size); otherwise the size sits at the row's end. */
+  twoLines: boolean
+  size?: CladeSize | null
+  /** The pinned "All clades" row: no chevron, a quiet band. */
+  summary?: boolean
+  onToggleExpand?: (id: string) => void
 }
 
 export const TaxonCell = memo(function TaxonCell({
@@ -182,35 +182,51 @@ export const TaxonCell = memo(function TaxonCell({
   label,
   rank,
   depth,
-  n,
-  total,
-  unit,
   hasKids,
   open,
   scrolledX,
   taxonW,
   rowH,
-  showRank,
+  twoLines,
+  size,
+  summary,
   onToggleExpand,
 }: TaxonCellProps) {
-  const unitLabel = unitNoun(unit)
-  const tipPrimary = rank
-    ? `${label} · ${rank} · taxid ${nodeId}`
-    : `${label} · taxid ${nodeId}`
-  const tipSecondary =
-    total > 0
-      ? `${n.toLocaleString()} of ${total.toLocaleString()} ${unitLabel} match at least one gene (${formatShare(n, total)})`
-      : undefined
+  const tipPrimary = summary
+    ? label
+    : rank
+      ? `${label} · ${rank} · taxid ${nodeId}`
+      : `${label} · taxid ${nodeId}`
+
+  const sizeEl = size ? (
+    size.onOpen ? (
+      <button
+        type="button"
+        onClick={size.onOpen}
+        data-tip-primary={size.primary}
+        data-tip-secondary={size.secondary}
+        aria-label={`${size.primary}. List them`}
+        className="rounded-sm tabular-nums underline decoration-dotted decoration-muted-foreground/60 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {size.value.toLocaleString()}
+      </button>
+    ) : (
+      <span className="tabular-nums" data-tip-primary={size.primary} data-tip-secondary={size.secondary}>
+        {size.value.toLocaleString()}
+      </span>
+    )
+  ) : null
+  // A narrow clade column keeps the size (clickable) and leaves the rank to the tooltip.
+  const rankText = summary || taxonW < 200 ? null : rank
 
   return (
     <div
       role="rowheader"
       data-heatmap-taxon={nodeId}
       data-tip-primary={tipPrimary}
-      data-tip-secondary={tipSecondary}
       className={cn(
-        "bg-background text-left font-normal",
-        "group-hover/row:bg-muted/50",
+        summary ? "bg-muted/60" : "bg-background group-hover/row:bg-muted/50",
+        "text-left font-normal",
         scrolledX && "shadow-[4px_0_8px_-4px_rgba(0,0,0,0.08)]",
       )}
       style={{ width: taxonW, minWidth: taxonW, height: rowH }}
@@ -219,7 +235,7 @@ export const TaxonCell = memo(function TaxonCell({
         className="relative flex h-full min-w-0 items-center gap-1.5 pr-2.5"
         style={{ paddingLeft: depth * INDENT_PX + 6 }}
       >
-        {hasKids ? (
+        {hasKids && onToggleExpand ? (
           <button
             type="button"
             className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -241,12 +257,17 @@ export const TaxonCell = memo(function TaxonCell({
           <span className="block truncate text-sm font-medium leading-tight">
             {label}
           </span>
-          {showRank && rank ? (
+          {twoLines && (rankText || sizeEl) ? (
             <span className="block truncate text-xs leading-tight text-muted-foreground">
-              {rank}
+              {rankText}
+              {rankText && sizeEl ? " · " : null}
+              {sizeEl}
             </span>
           ) : null}
         </div>
+        {!twoLines && sizeEl ? (
+          <span className="shrink-0 text-xs text-muted-foreground">{sizeEl}</span>
+        ) : null}
       </div>
     </div>
   )

@@ -15,6 +15,7 @@ import { GenesQueryBarConnected } from "@/components/genes/genes-query-bar"
 import { GenesStepNav } from "@/components/genes/genes-step-nav"
 import { GenesZeroHitsBanner } from "@/components/genes/genes-zero-hits-banner"
 import { useCompareStore } from "@/lib/genes/compare-store"
+import { SCOPE_CELL_TAXID } from "@/lib/genes/filters"
 import { useListIntent } from "@/lib/genes/list-intent"
 import { useGeneSetActions } from "@/lib/hooks/use-gene-set-input"
 import { useGenesExplorer } from "@/lib/hooks/use-genes-explorer"
@@ -76,7 +77,7 @@ export function GenesPageContent() {
     [patchListFilters, setView],
   )
 
-  /** The ↗ at a row's end: every annotation of the clade. */
+  /** The number under a clade's name: every annotation of the clade. */
   const onOpenClade = useCallback(
     (nodeId: string) => {
       patchListFilters({ includeTaxids: [nodeId], includeCells: [], includeNames: [] })
@@ -84,6 +85,26 @@ export function GenesPageContent() {
     },
     [patchListFilters, setView],
   )
+
+  /** An "All clades" tile or violin: the annotations with that name, over the whole scope. */
+  const onOpenName = useCallback(
+    (gene: string, opts?: { sortByLength?: boolean }) => {
+      if (opts?.sortByLength) useListIntent.getState().request("desc")
+      patchListFilters({
+        includeCells: [{ taxid: SCOPE_CELL_TAXID, gene }],
+        includeTaxids: [],
+        includeNames: [],
+      })
+      setView("annotations")
+    },
+    [patchListFilters, setView],
+  )
+
+  /** The number under "All clades": every annotation of the scope. */
+  const onOpenAll = useCallback(() => {
+    patchListFilters({ includeTaxids: [], includeCells: [], includeNames: [] })
+    setView("annotations")
+  }, [patchListFilters, setView])
 
   const onKeepBest = useCallback(() => {
     setKeep("best")
@@ -232,6 +253,8 @@ export function GenesPageContent() {
                   onViewRankChange={explorer.setViewRank}
                   onOpenCell={onOpenCell}
                   onOpenClade={onOpenClade}
+                  onOpenName={onOpenName}
+                  onOpenAll={onOpenAll}
                   queryNames={explorer.queryNames}
                 />
               ) : null}

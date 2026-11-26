@@ -5,7 +5,7 @@ import {
   type CoverageBin,
 } from "@/lib/genes/coverage"
 import type { GenesFilter } from "@/lib/genes/filters"
-import { filterKey } from "@/lib/genes/filters"
+import { filterKey, SCOPE_CELL_TAXID } from "@/lib/genes/filters"
 import {
   buildTipsByNode,
   foldNodeCounts,
@@ -225,9 +225,8 @@ export function createClientHitsAdapter(
   ): boolean {
     if (!cells.length) return true
     const path = tree.lineageByTaxid.get(entry.row.taxid)
-    if (!path) return false
     return cells.some((cell) => {
-      if (!path.has(cell.taxid)) return false
+      if (cell.taxid !== SCOPE_CELL_TAXID && !path?.has(cell.taxid)) return false
       const key = cell.gene.toLowerCase().trim()
       const ti = termByName.get(key)
       if (ti != null && entry.terms.includes(ti)) return true

@@ -523,6 +523,23 @@ export function getXrefsHealth(init?: RequestInit) {
   return xrefsGet<XrefsHealth>("/health", undefined, init)
 }
 
+export interface CladeCoverage {
+  taxid: number
+  n_annotations: number
+  n_annotations_with_names: number
+  n_organisms: number
+  n_organisms_with_names: number
+}
+
+/** Per clade: annotations and organisms in the index, and how many carry gene names. */
+export function getCoverage(taxids: number[], init?: RequestInit) {
+  return xrefsGet<{ available: boolean; data_version?: string; results: CladeCoverage[] }>(
+    "/coverage",
+    { taxids: [...taxids].sort((a, b) => a - b).join(",") },
+    init,
+  )
+}
+
 /** New downloads this client has used and has left in the last 24 hours. */
 export function getDownloadQuota(init?: RequestInit) {
   return xrefsGet<DownloadQuota>("/downloads/quota", undefined, init)

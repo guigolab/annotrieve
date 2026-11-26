@@ -35,8 +35,12 @@ interface GenesHeatmapTableProps {
   activeColumnCount: number
   rows: FlatHitTreeRow[]
   rowCounts: NodeNameCounts[]
-  /** Every annotation (or species) in each row's clade, matched or not. */
+  /** Each row's denominator: annotations (or species) with gene names, or the whole clade. */
   rowTotals: number[]
+  /** Every annotation (or species) of each clade, named or not; for the right-hand column. */
+  cladeSizes?: number[]
+  /** Per row, true when no annotation of the clade carries gene names (null: not known). */
+  unsearchable?: boolean[] | null
   expanded: Set<string>
   unit: CountUnit
   onToggleExpand: (id: string) => void
@@ -56,6 +60,8 @@ export function GenesHeatmapTable({
   rows,
   rowCounts,
   rowTotals,
+  cladeSizes,
+  unsearchable = null,
   expanded,
   unit,
   onToggleExpand,
@@ -105,6 +111,12 @@ export function GenesHeatmapTable({
   const tableWidth = taxonW + geneAreaW + barGap + barW
 
   const colWin = useVirtualColumns(scrollRef, columns.length, stride, taxonW, 4)
+
+  // A phone keeps one pinned row (found in); the length row needs width to read.
+  const phone = taxonW < 200
+  const pinnedRows = pinned ? (phone ? 1 : 2) : 0
+  const pinnedH = pinnedRows * PINNED_ROW_H
+
 
   const maxTotal = useMemo(
     () =>
@@ -195,17 +207,16 @@ export function GenesHeatmapTable({
         else if (right > el.scrollLeft + el.clientWidth) el.scrollLeft = right - el.clientWidth
         const top = hit.row * rowH
         const visibleTop = el.scrollTop
-        const bodyH = el.clientHeight - headerH - (pinned ? 2 * PINNED_ROW_H : 0)
+        const bodyH = el.clientHeight - headerH - pinnedH
         if (top < visibleTop) el.scrollTop = top
         else if (top + rowH > visibleTop + bodyH) el.scrollTop = top + rowH - bodyH
       }
       const tip = describeHit(hit, unit)
       setAnnounce(`${tip.primary}. ${tip.secondary}`)
     },
-    [headerH, pinned, rowH, stride, taxonW, unit],
+    [headerH, pinnedH, rowH, stride, taxonW, unit],
   )
 
-  const pinnedH = pinned ? 2 * PINNED_ROW_H : 0
 
   return (
     <div
@@ -314,7 +325,7 @@ export function GenesHeatmapTable({
                   </span>
                 ) : (
                   <span className="truncate text-xs font-medium text-muted-foreground">
-                    In clade
+                    {unsearchable ? "Searchable" : "In clade"}
                   </span>
                 )}
               </div>
@@ -338,6 +349,7 @@ export function GenesHeatmapTable({
                 unit={unit}
                 trackMax={trackMax}
                 scrolledX={scrolledX}
+                showLength={!phone}
               />
             ) : null}
 
@@ -391,6 +403,7 @@ export function GenesHeatmapTable({
                     rows={rows}
                     rowCounts={rowCounts}
                     rowTotals={rowTotals}
+                    unsearchable={unsearchable}
                     layout={layout}
                     colStart={colWin.start}
                     colEnd={colWin.end}
@@ -437,7 +450,8 @@ export function GenesHeatmapTable({
                       ) : (
                         <InCladeCell
                           label={item.node.label}
-                          total={total}
+                          total={Math.max(cladeSizes?.[index] ?? total, total)}
+                          searchable={unsearchable ? total : null}
                           unit={unit}
                           rowH={rowH}
                           onOpen={onOpenClade ? () => onOpenClade(item.node.id) : undefined}
@@ -479,12 +493,15 @@ export function GenesHeatmapTable({
 function InCladeCell({
   label,
   total,
+  searchable,
   unit,
   rowH,
   onOpen,
 }: {
   label: string
   total: number
+  /** With `/coverage`: how many carry gene names (the tiles' denominator). */
+  searchable: number | null
   unit: CountUnit
   rowH: number
   onOpen?: () => void
@@ -494,11 +511,27 @@ function InCladeCell({
     <div
       className="flex items-center justify-between gap-1 pl-1 pr-1"
       style={{ height: rowH }}
-      data-tip-primary={`${total.toLocaleString()} ${unitLabel} in ${label}`}
-      data-tip-secondary="Every one, with gene names or not"
+      data-tip-primary={
+        searchable != null
+          ? `${searchable.toLocaleString()} of ${total.toLocaleString()} ${unitLabel} in ${label} carry gene names`
+          : `${total.toLocaleString()} ${unitLabel} in ${label}`
+      }
+      data-tip-secondary={
+        searchable != null
+          ? searchable === 0
+            ? "None can be searched by name: not found here says nothing"
+            : "Tiles are a share of these"
+          : "Every one, with gene names or not"
+      }
     >
       <span className="truncate text-xs tabular-nums text-muted-foreground">
-        {total.toLocaleString()}
+        {searchable != null ? (
+          <>
+            <span className="text-foreground">{searchable.toLocaleString()}</span> / {total.toLocaleString()}
+          </>
+        ) : (
+          total.toLocaleString()
+        )}
       </span>
       {onOpen ? (
         <button
@@ -532,6 +565,8 @@ interface PinnedRowsProps {
   unit: CountUnit
   trackMax: number
   scrolledX: boolean
+  /** Draw the length row (off on a phone). */
+  showLength: boolean
 }
 
 /**
@@ -612,7 +647,7 @@ function PinnedRows(p: PinnedRowsProps) {
           </div>
         ) : null}
       </div>
-      <div className={rowClass} style={{ height: PINNED_ROW_H }}>
+      {p.showLength ? <div className={rowClass} style={{ height: PINNED_ROW_H }}>
         {labelCell(`length`, "Gene length over the whole scope: median, middle half and shape")}
         {p.single ? (
           <div style={{ width: p.barW }} className="shrink-0">
@@ -630,7 +665,7 @@ function PinnedRows(p: PinnedRowsProps) {
           </div>
         )}
         {!p.single ? <div className="shrink-0" style={{ width: p.barW, marginLeft: p.barGap }} /> : null}
-      </div>
+      </div> : null}
     </div>
   )
 }

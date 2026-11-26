@@ -495,7 +495,7 @@ export function renderHeatmapMatrixTsv(opts: TsvInput): string {
   return `${lines.join("\n")}\n`
 }
 
-export function downloadHeatmapTsv(tsv: string, filename: string): void {
-  const blob = new Blob([tsv], { type: "text/tab-separated-values;charset=utf-8" })
+export function downloadHeatmapTsv(tsv: string, filename: string, header = ""): void {
+  const blob = new Blob([header + tsv], { type: "text/tab-separated-values;charset=utf-8" })
   triggerDownload(blob, filename)
 }

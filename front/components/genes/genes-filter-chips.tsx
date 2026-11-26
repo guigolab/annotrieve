@@ -81,7 +81,7 @@ export function GenesFilterChips({
         : `${labels.slice(0, 2).join(", ")} +${labels.length - 2}`
     chips.push({
       key: "taxids",
-      label: `${text} (all names)`,
+      label: text,
       onClear: onClearTaxids,
     })
   }

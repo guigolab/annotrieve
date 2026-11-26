@@ -72,6 +72,8 @@ export function pinInputFromGene(
     geneEnd: gene.end,
     strand: gene.strand ?? ".",
     sourceGeneId: gene.source_gene_id ?? null,
+    // Matched only through an alias: no match came from the symbol namespace.
+    viaAlias: Boolean(gene.matches?.length) && gene.matches!.every((m) => m.ns === "alias"),
   }
 }
 

@@ -25,6 +25,8 @@ export interface TranscriptPin {
   sourceGeneId: string | null
   /** null = use longest; otherwise a user-picked transcript id */
   transcriptId: string | null
+  /** The gene carries the queried name only as an alias (drawn hollow, ▢). */
+  viaAlias?: boolean
 }
 
 export function pinIdFor(annotationId: string, localId: number): string {
@@ -71,6 +73,7 @@ function toPin(input: PinGeneInput): TranscriptPin {
     strand: input.strand,
     sourceGeneId: input.sourceGeneId,
     transcriptId: input.transcriptId ?? null,
+    viaAlias: input.viaAlias ?? false,
   }
 }
 

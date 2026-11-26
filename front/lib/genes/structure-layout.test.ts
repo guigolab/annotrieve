@@ -72,6 +72,8 @@ describe("structure layout", () => {
     const card = featureCard(first, tx("-"), { numbered: true })
     assert.equal(card.title, "CDS block 1 of 3")
     assert.ok(card.lines.includes("CDS bp 1–30 of 130"))
+    const prefixed = featureCard(first, { ...tx("-"), id: "transcript:ENST1" }, { numbered: true })
+    assert.ok(prefixed.lines.includes("Transcript ENST1"))
   })
 
   it("flags a CDS that is not a whole number of codons", () => {

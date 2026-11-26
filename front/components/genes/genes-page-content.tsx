@@ -15,6 +15,7 @@ import { GenesQueryBarConnected } from "@/components/genes/genes-query-bar"
 import { GenesStepNav } from "@/components/genes/genes-step-nav"
 import { GenesZeroHitsBanner } from "@/components/genes/genes-zero-hits-banner"
 import { useCompareStore } from "@/lib/genes/compare-store"
+import { useListIntent } from "@/lib/genes/list-intent"
 import { useGeneSetActions } from "@/lib/hooks/use-gene-set-input"
 import { useGenesExplorer } from "@/lib/hooks/use-genes-explorer"
 import { cn } from "@/lib/utils"
@@ -63,7 +64,8 @@ export function GenesPageContent() {
 
   /** A tile or violin: the annotations of that clade that have that name. */
   const onOpenCell = useCallback(
-    (nodeId: string, gene: string) => {
+    (nodeId: string, gene: string, opts?: { sortByLength?: boolean }) => {
+      if (opts?.sortByLength) useListIntent.getState().request("desc")
       patchListFilters({
         includeCells: [{ taxid: nodeId, gene }],
         includeTaxids: [],
@@ -235,6 +237,7 @@ export function GenesPageContent() {
                   onViewRankChange={explorer.setViewRank}
                   onOpenCell={onOpenCell}
                   onOpenClade={onOpenClade}
+                  queryNames={explorer.queryNames}
                 />
               ) : null}
 

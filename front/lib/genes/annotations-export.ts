@@ -25,10 +25,12 @@ export function annotationsTsv(
 export function downloadAnnotationsTsv(
   pipeline: AnnotationsPipelineResult,
   adapter: GenesHitsAdapter,
+  /** Comment lines to open the file with (`tsvCommentHeader`). */
+  header = "",
 ): void {
   const { tsv } = annotationsTsv(pipeline, adapter)
   triggerBlobDownload(
-    new Blob([tsv], { type: "text/tab-separated-values" }),
+    new Blob([header + tsv], { type: "text/tab-separated-values" }),
     "genes-hits.tsv",
   )
 }

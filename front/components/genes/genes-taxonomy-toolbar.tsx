@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/popover"
 import type { AxisMode } from "@/lib/genes/lengths"
 import type { CellMode, CountUnit } from "@/lib/genes/view"
+import { useMediaQuery } from "@/lib/hooks/use-media-query"
 
 const LENS_OPTIONS: { id: CellMode; label: string }[] = [
   { id: "presence", label: "Presence" },
@@ -90,6 +91,41 @@ export function GenesTaxonomyToolbar({
   onAutoOpenChange,
 }: GenesTaxonomyToolbarProps) {
   const single = geneCount === 1
+  const phone = useMediaQuery("(max-width: 640px)")
+
+  const count = (
+    <div className="flex items-center gap-1.5">
+      <span className="text-sm text-muted-foreground">Count</span>
+      <GenesSegmentedControl label="Count unit" size="sm" value={unit} options={UNIT_OPTIONS} onChange={onUnitChange} />
+    </div>
+  )
+  const genes = !single ? (
+    <div className="flex items-center gap-1.5">
+      <span className="text-sm text-muted-foreground">Genes</span>
+      <GenesSegmentedControl label="Order genes by" size="sm" value={order} options={ORDER_OPTIONS} onChange={onOrderChange} />
+    </div>
+  ) : null
+  const displayOptions = (
+    <>
+      <div className="space-y-1.5">
+        <p className="text-xs font-medium">Length scale</p>
+        <GenesSegmentedControl label="Length scale" size="sm" stretch value={axisMode} options={AXIS_OPTIONS} onChange={onAxisModeChange} />
+        <p className="text-xs leading-snug text-muted-foreground">{AXIS_MODE_HINT[axisMode]}</p>
+      </div>
+      <div className="flex items-start gap-2">
+        <Checkbox
+          id="genes-auto-open"
+          checked={autoOpen}
+          onCheckedChange={(v) => onAutoOpenChange(v === true)}
+          className="mt-0.5"
+        />
+        <Label htmlFor="genes-auto-open" className="cursor-pointer text-xs font-normal leading-snug">
+          Open the largest clades on their own when a grouping gives fewer than 8 rows
+        </Label>
+      </div>
+    </>
+  )
+
   return (
     <div className="space-y-1.5 py-2">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -106,51 +142,34 @@ export function GenesTaxonomyToolbar({
             onViewRankChange={onViewRankChange}
             triggerClassName="h-8 w-auto gap-1.5 border-transparent bg-transparent px-2 text-sm font-medium hover:bg-muted/60"
           />
-          {!viewRank && !hideAutoRank && autoRank ? (
+          {!viewRank && !hideAutoRank && autoRank && !phone ? (
             <span className="text-xs text-muted-foreground">Auto: {autoRank}</span>
           ) : null}
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <span className="text-sm text-muted-foreground">Count</span>
-          <GenesSegmentedControl label="Count unit" size="sm" value={unit} options={UNIT_OPTIONS} onChange={onUnitChange} />
-        </div>
-
-        {!single ? (
-          <div className="flex items-center gap-1.5">
-            <span className="text-sm text-muted-foreground">Genes</span>
-            <GenesSegmentedControl label="Order genes by" size="sm" value={order} options={ORDER_OPTIONS} onChange={onOrderChange} />
-          </div>
-        ) : null}
+        {phone ? null : count}
+        {phone ? null : genes}
 
         <Popover>
           <PopoverTrigger asChild>
             <Button type="button" variant="ghost" size="sm" className="h-8 gap-1.5 px-2 text-sm font-normal text-muted-foreground">
               <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
-              Display
+              {phone ? "View" : "Display"}
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="start" className="w-80 space-y-4 p-3">
-            <div className="space-y-1.5">
-              <p className="text-xs font-medium">Length scale</p>
-              <GenesSegmentedControl label="Length scale" size="sm" stretch value={axisMode} options={AXIS_OPTIONS} onChange={onAxisModeChange} />
-              <p className="text-xs leading-snug text-muted-foreground">{AXIS_MODE_HINT[axisMode]}</p>
-            </div>
-            <div className="flex items-start gap-2">
-              <Checkbox
-                id="genes-auto-open"
-                checked={autoOpen}
-                onCheckedChange={(v) => onAutoOpenChange(v === true)}
-                className="mt-0.5"
-              />
-              <Label htmlFor="genes-auto-open" className="cursor-pointer text-xs font-normal leading-snug">
-                Open the largest clades on their own when a grouping gives fewer than 8 rows
-              </Label>
-            </div>
+          <PopoverContent align="start" className="w-[min(20rem,calc(100vw-2rem))] space-y-4 p-3">
+            {phone ? (
+              <div className="flex flex-col items-start gap-3">
+                {count}
+                {genes}
+                <GenesHeatmapLegend lens={lens} unit={unit} singleGene={single} />
+              </div>
+            ) : null}
+            {displayOptions}
           </PopoverContent>
         </Popover>
       </div>
-      <GenesHeatmapLegend lens={lens} unit={unit} singleGene={single} />
+      {phone ? null : <GenesHeatmapLegend lens={lens} unit={unit} singleGene={single} />}
     </div>
   )
 }

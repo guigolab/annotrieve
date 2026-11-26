@@ -25,6 +25,8 @@ import {
   type HeatmapExportFormat,
 } from "@/lib/genes/heatmap-export"
 import { reconcileTotals } from "@/lib/genes/heatmap-layout"
+import { tsvCommentHeader } from "@/lib/genes/tsv-header"
+import { searchableIn, useCladeCoverage } from "@/lib/hooks/use-clade-coverage"
 import type { TaxonomyRows } from "@/lib/hooks/use-taxonomy-rows"
 import type { CountUnit } from "@/lib/genes/view"
 import { cn } from "@/lib/utils"
@@ -108,7 +110,8 @@ export function GenesOverviewSection({
       .map((c) => permute(c, order))
   }, [adapter, filter.excludeTerms, visible, viewRank, unit, order])
 
-  const rowTotals = useMemo(() => {
+  /** Every annotation (or species) of each clade, named or not. */
+  const cladeSizes = useMemo(() => {
     if (!adapter || !visible.length) return []
     return reconcileTotals(
       rowCounts,
@@ -119,17 +122,36 @@ export function GenesOverviewSection({
     )
   }, [adapter, rowCounts, visible, unit])
 
+  // With `/coverage`, a tile is a share of the clade's annotations that carry gene names;
+  // older indexes fall back to the whole clade.
+  const coverage = useCladeCoverage(visible.map((r) => r.node.id), Boolean(adapter))
+  const searchable = useMemo(
+    () => (coverage ? visible.map((r) => searchableIn(coverage.get(r.node.id), unit)) : null),
+    [coverage, visible, unit],
+  )
+  const rowTotals = useMemo(
+    () =>
+      searchable
+        ? reconcileTotals(rowCounts, searchable.map((v, i) => v ?? cladeSizes[i] ?? 0))
+        : cladeSizes,
+    [searchable, rowCounts, cladeSizes],
+  )
+  const unsearchable = useMemo(
+    () => (searchable ? searchable.map((v) => v === 0) : null),
+    [searchable],
+  )
+
   const onExportHeatmap = useCallback(
     async (format: HeatmapExportFormat) => {
       if (!adapter || !roots.length || !columns.length) return
       setExporting(true)
       try {
-        const exportRows = roots.map((node) => ({
+        const cladeRows = roots.map((node) => ({
           id: node.id,
           label: node.label,
           rank: node.rank,
         }))
-        const exportCounts = adapter
+        const cladeCounts = adapter
           .overviewRowCounts(
             filter.excludeTerms,
             roots.map((r) => r.id),
@@ -137,13 +159,21 @@ export function GenesOverviewSection({
             unit,
           )
           .map((c) => permute(c, order))
-        const exportTotals = reconcileTotals(
-          exportCounts,
+        const cladeTotals = reconcileTotals(
+          cladeCounts,
           adapter.cladeTotals(
             roots.map((r) => r.id),
             unit,
           ),
         )
+        // The pinned "All clades" row goes first, as on screen.
+        const exportRows = pinned
+          ? [{ id: "all", label: "All clades", rank: null }, ...cladeRows]
+          : cladeRows
+        const exportCounts = pinned
+          ? [{ n: pinned.scope, byName: pinned.totals.map((t) => t.found) }, ...cladeCounts]
+          : cladeCounts
+        const exportTotals = pinned ? [pinned.scope, ...cladeTotals] : cladeTotals
         const truncatedNote =
           allRows > roots.length
             ? ` · top ${roots.length} of ${allRows} taxa`
@@ -160,6 +190,12 @@ export function GenesOverviewSection({
               unit,
             }),
             heatmapExportFilename(format),
+            tsvCommentHeader({
+              what: `clades × genes, ${unit} (${format === "matrix" ? "matrix" : "long"})`,
+              names: columns.map((c) => c.id),
+              dataVersion: adapter.hits.data_version,
+              extra: [`grouped by ${viewRank ?? roots[0]?.rank ?? "auto"}`],
+            }),
           )
           return
         }
@@ -192,6 +228,7 @@ export function GenesOverviewSection({
       viewRank,
       unit,
       order,
+      pinned,
       activeTerms.length,
       allRows,
     ],
@@ -243,6 +280,8 @@ export function GenesOverviewSection({
           rows={visible}
           rowCounts={rowCounts}
           rowTotals={rowTotals}
+          cladeSizes={cladeSizes}
+          unsearchable={unsearchable}
           expanded={expanded}
           unit={unit}
           onToggleExpand={onToggleExpand}

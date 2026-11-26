@@ -38,6 +38,7 @@ import { ALL_SOURCE_CODES } from "@/lib/genes/filters"
 import type { PipelineRow, ScoredAnnotation } from "@/lib/genes/keep"
 import type { GenesListFilters } from "@/lib/genes/list-filters"
 import type { ReleaseYears } from "@/lib/genes/release"
+import { useListIntent } from "@/lib/genes/list-intent"
 import { useMediaQuery } from "@/lib/hooks/use-media-query"
 import { useOneGeneLoci, useOneGenePoints } from "@/lib/hooks/use-one-gene-columns"
 import { cn } from "@/lib/utils"
@@ -159,12 +160,13 @@ export function GenesAnnotationsView({
     includeTaxids,
   })
   const [visibleIds, setVisibleIds] = useState<string[]>([])
-  const { loci, fetching: lociFetching } = useOneGeneLoci({
+  const { loci, fetching: lociFetching, error: lociError, refetch: refetchLoci } = useOneGeneLoci({
     enabled: Boolean(oneGene),
     gene: oneGene?.name ?? null,
     annotationIds: visibleIds,
   })
-  const [lengthSort, setLengthSort] = useState<"asc" | "desc" | null>(null)
+  // A violin click in the Overview opens the list sorted by length.
+  const [lengthSort, setLengthSort] = useState<"asc" | "desc" | null>(() => useListIntent.getState().take())
   const [lengthRange, setLengthRange] = useState<LengthRange | null>(null)
   useEffect(() => {
     if (!oneGene) {
@@ -521,6 +523,7 @@ export function GenesAnnotationsView({
             points={oneGene ? points : null}
             loci={oneGene ? loci : null}
             lociFetching={lociFetching}
+            onRetryLoci={lociError ? () => void refetchLoci() : null}
             onVisibleIdsChange={setVisibleIds}
             panelOpen={panelLean}
             narrow={narrow}

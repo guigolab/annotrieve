@@ -179,6 +179,11 @@ export function layoutTranscript(
   }
 }
 
+/** A transcript id without the GFF type prefix (`transcript:`, `mrna:`, `rna:`). */
+export function displayTranscriptId(id: string): string {
+  return id.replace(/^(transcript:|mrna:|rna:)/i, "")
+}
+
 /** Title and lines of the hover card, shared by the gene card's viewer and Selection. */
 export function featureCard(
   feature: Pick<TrackFeature, "kind" | "interval" | "index" | "of" | "cdsFrom" | "cdsTo">,
@@ -201,7 +206,7 @@ export function featureCard(
     feature.kind === "cds" && feature.cdsFrom != null && feature.cdsTo != null
       ? `CDS bp ${feature.cdsFrom.toLocaleString()}–${feature.cdsTo.toLocaleString()} of ${total.toLocaleString()}`
       : null,
-    `Transcript ${transcript.id}`,
+    `Transcript ${displayTranscriptId(transcript.id)}`,
   ].filter((l): l is string => Boolean(l))
   return { title, lines }
 }

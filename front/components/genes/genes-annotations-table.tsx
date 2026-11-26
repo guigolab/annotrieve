@@ -1,9 +1,10 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react"
-import { ArrowDown, ArrowUp, ArrowUpDown, Download, Loader2 } from "lucide-react"
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Download, Loader2 } from "lucide-react"
 
 import { Checkbox } from "@/components/ui/checkbox"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import type { LocusRow } from "@/lib/api/xrefs-types"
 import type { ResolvedTerm } from "@/lib/genes/adapter"
 import type { AnnotationsSort, AnnotationsSortDir } from "@/lib/genes/annotations-controls"
@@ -90,6 +91,8 @@ interface GenesAnnotationsTableProps {
   points: Map<string, OneGenePoint> | null
   loci: Map<string, LocusRow[]> | null
   lociFetching: boolean
+  /** Loci of the rows in view failed to load: offer a retry in their cells. */
+  onRetryLoci?: (() => void) | null
   /** One-gene layout: the annotation ids currently on screen (loci are fetched for them). */
   onVisibleIdsChange?: (ids: string[]) => void
   /** The side panel is open: drop the columns it repeats. */
@@ -176,6 +179,7 @@ export function GenesAnnotationsTable({
   points,
   loci,
   lociFetching,
+  onRetryLoci = null,
   onVisibleIdsChange,
   panelOpen,
   narrow,
@@ -284,8 +288,43 @@ export function GenesAnnotationsTable({
         })}
       </div>
     ) : (
-      <div role="columnheader" className="flex shrink-0 items-center px-2" style={{ width: geneAreaW }}>
-        Genes of the set
+      <div role="columnheader" className="flex shrink-0 items-center gap-2 px-2" style={{ width: geneAreaW }}>
+        <span>Genes of the set</span>
+        <Popover>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-xs font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Select gene <ChevronDown className="h-3 w-3" aria-hidden />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="max-h-[min(60vh,28rem)] w-72 overflow-y-auto p-1.5">
+            <p className="px-2 pb-1.5 pt-1 text-xs text-muted-foreground">
+              Tick a gene to take it from every listed annotation that has it.
+            </p>
+            <ul>
+              {geneColumns.map((col) => {
+                const sel = geneSelection(col)
+                return (
+                  <li key={col.id}>
+                    <label className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-xs hover:bg-muted">
+                      <SelectBox
+                        state={sel.state}
+                        label={`${sel.state === "all" ? "Remove" : "Select"} ${col.name} in the ${sel.rows} listed rows`}
+                        onToggle={() => onToggleGene(col)}
+                      />
+                      <span className="font-mono font-semibold uppercase">{col.name}</span>
+                      <span className="ml-auto tabular-nums text-muted-foreground">
+                        {sel.state === "all" ? `${sel.rows} selected` : `${sel.rows} rows${sel.adds < sel.rows ? ` · adds ${sel.adds}` : ""}`}
+                      </span>
+                    </label>
+                  </li>
+                )
+              })}
+            </ul>
+          </PopoverContent>
+        </Popover>
       </div>
     )
 
@@ -451,6 +490,7 @@ export function GenesAnnotationsTable({
                     pointsLoading={points == null}
                     loci={loci?.get(ann.annotationId) ?? null}
                     lociFetching={lociFetching}
+                    onRetry={onRetryLoci}
                     found={matched.has(gene.termIndex)}
                     alias={aliasOnly.has(gene.termIndex)}
                     onOpen={() => onOpenRow(item, gene.name)}
@@ -553,6 +593,7 @@ function OneGeneCells({
   pointsLoading,
   loci,
   lociFetching,
+  onRetry,
   found,
   alias,
   onOpen,
@@ -563,6 +604,7 @@ function OneGeneCells({
   pointsLoading: boolean
   loci: LocusRow[] | null
   lociFetching: boolean
+  onRetry: (() => void) | null
   found: boolean
   alias: boolean
   onOpen: () => void
@@ -586,6 +628,13 @@ function OneGeneCells({
           </button>
         ) : lociFetching ? (
           skeleton
+        ) : onRetry ? (
+          <span className="text-muted-foreground">
+            —{" "}·{" "}
+            <button type="button" onClick={onRetry} className="text-primary underline-offset-2 hover:underline">
+              retry
+            </button>
+          </span>
         ) : (
           <button type="button" onClick={onOpen} className="text-muted-foreground hover:text-foreground">
             details

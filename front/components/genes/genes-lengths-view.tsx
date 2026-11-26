@@ -16,7 +16,15 @@ import { GENES_TREE_PAGE_SIZE } from "@/components/genes/genes-overview-constant
 import { GenesStateCard } from "@/components/genes/genes-state-card"
 import { GenesTableSkeleton } from "@/components/genes/genes-table-skeleton"
 import type { GeneTotal } from "@/lib/genes/gene-set-totals"
-import { cellKey, geneAxis, harmonizeAxes, type AxisMode, type LengthsMatrix } from "@/lib/genes/lengths"
+import {
+  columnCell,
+  geneAxis,
+  harmonizeAxes,
+  memberNames,
+  type AxisMode,
+  type LengthColumn,
+  type LengthsMatrix,
+} from "@/lib/genes/lengths"
 import type { CountUnit } from "@/lib/genes/view"
 import { useColumnWidth } from "@/lib/hooks/use-column-width"
 import { useDomTooltip } from "@/lib/hooks/use-dom-tooltip"
@@ -37,8 +45,8 @@ const HEADER_H = NAME_H + AXIS_H
 
 interface GenesLengthsViewProps {
   rows: TaxonomyRows
-  /** Columns in display order: one per gene name (a prefix is spelled out). */
-  genes: { id: string; name: string }[]
+  /** Columns in display order: one per term; a prefix term pools the names it covers. */
+  genes: LengthColumn[]
   expanded: Set<string>
   loading?: boolean
   onToggleExpand: (id: string) => void
@@ -48,9 +56,9 @@ interface GenesLengthsViewProps {
   unit: CountUnit
   /** Whole-scope lengths for the pinned row (`useScopeLengths`). */
   scope: LengthsMatrix | null
-  /** Whole-scope found / alias-only per gene id, when the gene is a query term. */
+  /** Whole-scope found / alias-only per column id. */
   totals: Map<string, GeneTotal>
-  onOpenCell?: (nodeId: string, gene: string) => void
+  onOpenCell?: (nodeId: string, gene: string, opts?: { sortByLength?: boolean }) => void
   onOpenClade?: (nodeId: string) => void
   className?: string
 }
@@ -84,7 +92,7 @@ export function GenesLengthsView({
   const { scrolledX, scrolledY, onScroll } = useScrollShadows(scrollRef)
 
   const { roots, visible, remaining, loadMore } = rows
-  const geneNames = useMemo(() => shown.map((g) => g.name), [shown])
+  const geneNames = useMemo(() => memberNames(shown), [shown])
   const nodeIds = useMemo(() => visible.map((r) => r.node.id), [visible])
   const lengths = useGeneLengths({
     enabled: !loading && shown.length > 0,
@@ -101,8 +109,8 @@ export function GenesLengthsView({
     if (!matrix) return []
     const own = shown.map((g) =>
       geneAxis([
-        ...visible.map((r) => matrix.cells.get(cellKey(g.id, r.node.id))),
-        scope?.cells.get(cellKey(g.id, SCOPE_COLUMN_ID)),
+        ...visible.map((r) => columnCell(matrix, g, r.node.id)),
+        columnCell(scope, g, SCOPE_COLUMN_ID),
       ]),
     )
     return harmonizeAxes(own, axisMode)
@@ -156,6 +164,7 @@ export function GenesLengthsView({
                       key={g.id}
                       role="columnheader"
                       data-tip-primary={g.name}
+                      data-tip-secondary={g.members.length > 1 ? `Pools ${g.members.length} names: ${g.members.join(", ")}` : undefined}
                       className={cn(
                         "flex shrink-0 flex-col items-center justify-end bg-background shadow-[0_1px_0_0_var(--border)]",
                         scrolledY && "shadow-[0_4px_8px_-4px_rgba(0,0,0,0.12)]",
@@ -193,7 +202,7 @@ export function GenesLengthsView({
                   </div>
                   {shown.map((g) => {
                     const t = totals.get(g.id)
-                    const n = scope?.cells.get(cellKey(g.id, SCOPE_COLUMN_ID))?.n
+                    const n = columnCell(scope, g, SCOPE_COLUMN_ID)?.n
                     return (
                       <div
                         key={g.id}
@@ -231,7 +240,7 @@ export function GenesLengthsView({
                       key={g.id}
                       gene={g.name}
                       clade="all clades"
-                      cell={scope?.cells.get(cellKey(g.id, SCOPE_COLUMN_ID))}
+                      cell={columnCell(scope, g, SCOPE_COLUMN_ID)}
                       cladeTotal={scopeTotal}
                       width={cellW}
                       height={PINNED_H}
@@ -266,7 +275,7 @@ export function GenesLengthsView({
                       />
                     </div>
                     {shown.map((g, gi) => {
-                      const cell = matrix?.cells.get(cellKey(g.id, row.node.id))
+                      const cell = columnCell(matrix, g, row.node.id)
                       return (
                         <LengthViolinCell
                           key={g.id}
@@ -277,7 +286,7 @@ export function GenesLengthsView({
                           width={cellW}
                           height={ROW_H}
                           axis={axes[gi] ?? null}
-                          onOpen={cell && onOpenCell ? () => onOpenCell(row.node.id, g.name) : undefined}
+                          onOpen={cell && onOpenCell ? () => onOpenCell(row.node.id, g.name, { sortByLength: true }) : undefined}
                         />
                       )
                     })}

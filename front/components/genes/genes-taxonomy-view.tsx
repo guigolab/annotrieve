@@ -15,11 +15,12 @@ import type { GenesHitsAdapter, ResolvedTerm } from "@/lib/genes/adapter"
 import type { GenesFilter } from "@/lib/genes/filters"
 import { geneSetTotals, scopeTotal, type GeneTotal } from "@/lib/genes/gene-set-totals"
 import {
-  cellKey,
+  columnCell,
   DEFAULT_AXIS_MODE,
   geneAxis,
-  genesOfTerms,
+  lengthColumnsOfTerms,
   LENGTHS_MAX_COLUMNS,
+  memberNames,
   type AxisMode,
 } from "@/lib/genes/lengths"
 import type { HitTree, HitTreeNode } from "@/lib/genes/tree"
@@ -54,10 +55,12 @@ interface GenesTaxonomyViewProps {
   rankSelectDisabled?: boolean
   rankSelectDisabledReason?: string | null
   onViewRankChange: (rank: string | null) => void
-  /** Open the annotations behind a tile or violin (clade × gene). */
-  onOpenCell: (nodeId: string, gene: string) => void
+  /** Open the annotations behind a tile or violin (clade × gene); a violin sorts them by length. */
+  onOpenCell: (nodeId: string, gene: string, opts?: { sortByLength?: boolean }) => void
   /** Open every annotation of a clade. */
   onOpenClade: (nodeId: string) => void
+  /** The names as typed, for "Set order". */
+  queryNames: string[]
   className?: string
 }
 
@@ -113,6 +116,7 @@ export function GenesTaxonomyView({
   onViewRankChange,
   onOpenCell,
   onOpenClade,
+  queryNames,
   className,
 }: GenesTaxonomyViewProps) {
   // Kept here so switching lenses and back does not lose them.
@@ -155,11 +159,18 @@ export function GenesTaxonomyView({
   }, [adapter, order, rows.visible, filter.excludeTerms, viewRank, activeTerms])
 
   const orderedTerms = useMemo((): ResolvedTerm[] => {
-    const idx = activeTerms.map((_, i) => i)
+    // Set order: the order the names were typed in (the server may answer in another).
+    const typed = queryNames.map((n) => n.trim().toLowerCase())
+    const rank = (t: ResolvedTerm) => {
+      const input = adapter?.terms[t.termIndex]?.input?.trim().toLowerCase()
+      const i = typed.indexOf(input ?? t.id)
+      return i < 0 ? typed.length : i
+    }
+    const idx = activeTerms.map((_, i) => i).sort((a, b) => rank(activeTerms[a]!) - rank(activeTerms[b]!))
     if (order === "found") idx.sort((a, b) => (totals[b]?.found ?? 0) - (totals[a]?.found ?? 0))
     else if (order === "uneven" && shares) idx.sort((a, b) => spread(shares[b]!) - spread(shares[a]!))
     return idx.map((i) => activeTerms[i]!)
-  }, [activeTerms, order, totals, shares])
+  }, [activeTerms, order, totals, shares, queryNames, adapter])
 
   const totalByTerm = useMemo(() => {
     const m = new Map<number, GeneTotal>()
@@ -167,22 +178,21 @@ export function GenesTaxonomyView({
     return m
   }, [activeTerms, totals])
 
+  // A prefix term stays one column in both lenses; its Length cell pools the names it covers.
   const lengthGenes = useMemo(
-    () => genesOfTerms(orderedTerms).slice(0, LENGTHS_MAX_COLUMNS),
+    () => lengthColumnsOfTerms(orderedTerms).slice(0, LENGTHS_MAX_COLUMNS),
     [orderedTerms],
   )
   const lengthTotals = useMemo(() => {
     const m = new Map<string, GeneTotal>()
-    for (const t of orderedTerms) {
-      if (!t.isPrefix) m.set(t.id, totalByTerm.get(t.termIndex)!)
-    }
+    for (const t of orderedTerms) m.set(t.id, totalByTerm.get(t.termIndex)!)
     return m
   }, [orderedTerms, totalByTerm])
 
   // Whole-scope lengths for the pinned Length row, in both lenses (one small call).
   const scopeLengths = useScopeLengths({
     enabled: !loading && lengthGenes.length > 0,
-    geneNames: lengthGenes.map((g) => g.name),
+    geneNames: memberNames(lengthGenes),
     includeTaxids,
     excludeTaxids,
   })
@@ -195,20 +205,9 @@ export function GenesTaxonomyView({
       scope,
       renderLength: (index, width, height) => {
         const term = orderedTerms[index]
-        if (!term || !matrix) return null
-        if (term.isPrefix) {
-          return (
-            <div
-              className="flex h-full items-center justify-center text-[11px] text-muted-foreground"
-              style={{ width }}
-              data-tip-primary={`${term.name} covers ${term.names?.length ?? 0} names`}
-              data-tip-secondary="Open the Length lens to see each one"
-            >
-              {term.names?.length ?? 0} names
-            </div>
-          )
-        }
-        const cell = matrix.cells.get(cellKey(term.id, SCOPE_COLUMN_ID))
+        const column = term ? lengthGenes.find((c) => c.id === term.id) : undefined
+        if (!term || !matrix || !column) return null
+        const cell = columnCell(matrix, column, SCOPE_COLUMN_ID)
         return (
           <LengthViolinCell
             gene={term.name}
@@ -223,7 +222,7 @@ export function GenesTaxonomyView({
         )
       },
     }
-  }, [orderedTerms, totalByTerm, scope, scopeLengths.matrix])
+  }, [orderedTerms, totalByTerm, scope, scopeLengths.matrix, lengthGenes])
 
   // Open the largest clades when a grouping gives only a handful of rows (once per tree).
   const autoKeyRef = useRef("")
@@ -242,7 +241,7 @@ export function GenesTaxonomyView({
     const names = tree.roots.filter((r) => ids.includes(r.id)).map((r) => r.label)
     const rank = tree.roots[0]?.rank ?? "this rank"
     setAutoNote(
-      `${names.join(", ")} opened on ${names.length === 1 ? "its" : "their"} own: grouping by ${rank} gave only ${tree.roots.length} rows.`,
+      `${names.join(", ")} opened on ${names.length === 1 ? "its" : "their"} own (only ${tree.roots.length} ${rank} rows).`,
     )
   }, [tree, autoOpen, viewRank, expanded.size, setExpanded])
 

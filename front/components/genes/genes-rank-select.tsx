@@ -76,7 +76,10 @@ export function GenesRankSelect({
           aria-label="Taxonomy root rank"
           title={disabled ? (disabledReason ?? undefined) : undefined}
         >
-          <SelectValue placeholder={hideAuto ? "Kingdom" : "Auto"} />
+          {/* Only the rank in the trigger; the clade counts belong in the list. */}
+          <SelectValue placeholder={hideAuto ? "Kingdom" : "Auto"}>
+            {value === AUTO_VALUE ? "Auto" : rankLabel(value)}
+          </SelectValue>
         </SelectTrigger>
         <SelectContent align="start" className="min-w-[11rem]">
           {!hideAuto ? (

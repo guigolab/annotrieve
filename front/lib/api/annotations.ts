@@ -112,6 +112,11 @@ export interface StreamGffParams extends Query {
 
 const GFF_API_BASE = 'https://genome.crg.es/annotrieve/api/v0'
 
+/** Link to an annotation's whole GFF (plain text, streamed). */
+export function annotationGffUrl(md5_checksum: string): string {
+  return `${GFF_API_BASE}/annotations/${md5_checksum}/gff`
+}
+
 /**
  * Link to the GFF lines of one gene: region `seqid`, 0-based half-open window of the
  * 1-based inclusive locus `start..end` (the same slice `/loci` returns as `gff_url`).

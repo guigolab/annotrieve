@@ -72,6 +72,8 @@ export interface HitCell {
   alias: number
   /** Matches at least one gene in the set. */
   n: number
+  /** No annotation of the clade carries gene names. */
+  unsearchable?: boolean
   /** Every annotation (or species) in the clade. */
   total: number
 }
@@ -99,8 +101,10 @@ export interface GenesHeatmapCanvasProps {
   activeColumnCount: number
   rows: FlatHitTreeRow[]
   rowCounts: NodeNameCounts[]
-  /** Clade total per row (same order as `rows`). */
+  /** Denominator per row (same order as `rows`). */
   rowTotals: number[]
+  /** Rows whose clade has no annotation with gene names: drawn hatched. */
+  unsearchable?: boolean[] | null
   layout: HeatmapLayout
   colStart: number
   colEnd: number
@@ -118,12 +122,18 @@ export interface GenesHeatmapCanvasProps {
 export function describeHit(hit: HitCell, unit: CountUnit): { primary: string; secondary: string } {
   const unitLabel = unit === "species" ? "species" : "annotations"
   const parts: string[] = []
+  if (hit.unsearchable && hit.k === 0 && hit.alias === 0) {
+    return {
+      primary: `${hit.taxonLabel} · ${hit.gene}`,
+      secondary: "No annotation of this clade carries gene names, so the name cannot be searched here",
+    }
+  }
   if (hit.k > 0) {
     parts.push(
-      `${hit.k.toLocaleString()} of ${hit.total.toLocaleString()} ${unitLabel} in the clade (${formatShare(hit.k, hit.total)}) have it as a gene symbol`,
+      `${hit.k.toLocaleString()} of ${hit.total.toLocaleString()} ${unitLabel} (${formatShare(hit.k, hit.total)}) have it as a gene symbol`,
     )
   } else {
-    parts.push(`Not found as a gene symbol in ${hit.total.toLocaleString()} ${unitLabel}`)
+    parts.push(`Not found as a gene symbol in ${hit.total.toLocaleString()} ${unitLabel} with gene names`)
   }
   if (hit.alias > 0) parts.push(`+${hit.alias.toLocaleString()} only through an alias`)
   if (hit.k > 0 || hit.alias > 0) parts.push("Click to list them")
@@ -136,6 +146,7 @@ export const GenesHeatmapCanvas = memo(function GenesHeatmapCanvas({
   rows,
   rowCounts,
   rowTotals,
+  unsearchable = null,
   layout,
   colStart,
   colEnd,
@@ -177,9 +188,10 @@ export const GenesHeatmapCanvas = memo(function GenesHeatmapCanvas({
         alias: counts.aliasByName?.[col] ?? 0,
         n: counts.n,
         total: Math.max(rowTotals[row] ?? 0, counts.n),
+        unsearchable: unsearchable?.[row] ?? false,
       }
     },
-    [activeColumnCount, columns, rowCounts, rowTotals, rows],
+    [activeColumnCount, columns, rowCounts, rowTotals, rows, unsearchable],
   )
 
   const hitAt = useCallback(
@@ -231,7 +243,22 @@ export const GenesHeatmapCanvas = memo(function GenesHeatmapCanvas({
         const tileX = (ci - colStart) * stride
 
         ctx.textAlign = "center"
-        if (hasValue) {
+        if (unsearchable?.[ri] && !hasValue && alias === 0) {
+          // ▨ no gene names in this clade's GFFs: hatched, nothing can be found or missed.
+          ctx.save()
+          roundRect(ctx, tileX, tileY, cellW, tileH, radius)
+          ctx.clip()
+          ctx.strokeStyle = theme.mutedForeground
+          ctx.globalAlpha = 0.35
+          ctx.lineWidth = 1
+          for (let d = -tileH; d < cellW; d += 5) {
+            ctx.beginPath()
+            ctx.moveTo(tileX + d, tileY + tileH)
+            ctx.lineTo(tileX + d + tileH, tileY)
+            ctx.stroke()
+          }
+          ctx.restore()
+        } else if (hasValue) {
           // ■ found by symbol: filled, shade = share of the clade.
           ctx.fillStyle = cellBackground(k, base) ?? theme.muted
           roundRect(ctx, tileX, tileY, cellW, tileH, radius)
@@ -288,6 +315,7 @@ export const GenesHeatmapCanvas = memo(function GenesHeatmapCanvas({
     rowTotals,
     rows,
     shade,
+    unsearchable,
     showCounts,
     stride,
     tileH,

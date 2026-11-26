@@ -34,6 +34,8 @@ interface GenesAnnotationDetailProps {
   termCount: number
   onToggleGene: (localId: number | null) => void
   onClose?: () => void
+  /** The side panel lists same-name genes as sections of its own: no chooser here. */
+  hideSiblings?: boolean
 }
 
 /** The annotation (and optionally one expanded gene) the detail card shows. */
@@ -48,6 +50,7 @@ export function GenesAnnotationDetail({
   target,
   onToggleGene,
   onClose,
+  hideSiblings = false,
 }: GenesAnnotationDetailProps) {
   const annotationId = target.annotationId
   const localId = target.localId
@@ -155,7 +158,7 @@ export function GenesAnnotationDetail({
   const pinned = pins.some(
     (p) => p.id === pinIdFor(annotationId, activeGene.local_id),
   )
-  const showChooser = siblings.length > 1
+  const showChooser = !hideSiblings && siblings.length > 1
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto">

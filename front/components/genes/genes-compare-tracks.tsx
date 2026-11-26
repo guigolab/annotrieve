@@ -565,6 +565,13 @@ export function GenesCompareTracks({
                     <div className="min-w-0 flex-1" style={{ width: plotWidth }}>
                       <div className="sticky left-0 z-[2] flex h-5 items-center gap-2 px-2" style={{ width: baseWidth }}>
                         <p className="flex min-w-0 flex-1 items-center gap-1 truncate text-xs leading-none">
+                          {pin.viaAlias ? (
+                            <span
+                              className="inline-block h-2.5 w-3 shrink-0 rounded-[3px] border-2 border-primary"
+                              title="This gene has the name only as an alias"
+                              aria-label="alias only"
+                            />
+                          ) : null}
                           <span className="italic text-foreground">{pin.species}</span>
                           {grouping === "annotation" ? (
                             <>

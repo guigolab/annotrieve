@@ -3,11 +3,12 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react"
 import Link from "next/link"
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
-import { ChevronRight, ExternalLink, Loader2, X } from "lucide-react"
+import { ChevronRight, Download, ExternalLink, Loader2, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { GenesAnnotationDetail } from "@/components/genes/genes-annotation-detail"
 import { Checkbox } from "@/components/ui/checkbox"
+import { annotationGffUrl } from "@/lib/api/annotations"
 import { listAnnotationGenes, xrefsErrorMessage } from "@/lib/api/xrefs"
 import type { AnnotationGeneRow } from "@/lib/api/xrefs-types"
 import type { GenesHitsAdapter } from "@/lib/genes/adapter"
@@ -132,6 +133,15 @@ export function GenesAnnotationPanel({
             <X className="h-4 w-4" />
           </button>
         </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <a
+            href={annotationGffUrl(target.annotationId)}
+            className="inline-flex items-center gap-1 text-xs text-primary underline-offset-2 hover:underline"
+            title="The annotation's whole GFF, as plain text"
+          >
+            <Download className="h-3 w-3" aria-hidden />
+            Whole GFF
+          </a>
         {target.assemblyAccession ? (
           <Link
             href={`/annotations/details?taxon=${target.taxid}&assembly=${encodeURIComponent(target.assemblyAccession)}`}
@@ -141,6 +151,7 @@ export function GenesAnnotationPanel({
             <ExternalLink className="h-3 w-3" aria-hidden />
           </Link>
         ) : null}
+        </div>
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -204,6 +215,7 @@ export function GenesAnnotationPanel({
                         activeNames={activeNames}
                         termCount={termCount}
                         onToggleGene={(id) => setOpenId(id)}
+                        hideSiblings
                       />
                     </div>
                   ) : null}

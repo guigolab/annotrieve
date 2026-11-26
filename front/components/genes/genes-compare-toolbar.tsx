@@ -12,6 +12,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import type { StructureLayoutOptions } from "@/lib/genes/structure-layout"
+import { useMediaQuery } from "@/lib/hooks/use-media-query"
 
 const GROUP_OPTIONS: { id: CompareGrouping; label: string }[] = [
   { id: "gene", label: "By gene" },
@@ -80,18 +81,25 @@ export function GenesCompareToolbar({
   onClear,
   className,
 }: GenesCompareToolbarProps) {
+  // On a phone, Group, Show and View fold into the Display popover.
+  const phone = useMediaQuery("(max-width: 640px)")
+  const what = (
+    <>
+      <GenesSegmentedControl label="Group models" size="sm" value={grouping} onChange={onGroupingChange} options={GROUP_OPTIONS} />
+      {view === "tracks" ? (
+        <GenesSegmentedControl label="Features shown" size="sm" value={featureMode} onChange={onFeatureModeChange} options={FEATURE_OPTIONS} />
+      ) : null}
+      <GenesSegmentedControl label="View" size="sm" value={view} onChange={onViewChange} options={VIEW_OPTIONS} />
+    </>
+  )
   return (
     <GenesViewToolbar className={className}>
       <p className="mr-1 text-sm">
         <span className="font-medium">Gene structures</span>
         <span className="tabular-nums text-muted-foreground"> · {pinCount.toLocaleString()} model{pinCount === 1 ? "" : "s"}</span>
       </p>
-      <GenesSegmentedControl label="Group models" size="sm" value={grouping} onChange={onGroupingChange} options={GROUP_OPTIONS} />
-      {view === "tracks" ? (
-        <GenesSegmentedControl label="Features shown" size="sm" value={featureMode} onChange={onFeatureModeChange} options={FEATURE_OPTIONS} />
-      ) : null}
-      <GenesSegmentedControl label="View" size="sm" value={view} onChange={onViewChange} options={VIEW_OPTIONS} />
-      {view === "tracks" ? (
+      {phone ? null : what}
+      {view === "tracks" || phone ? (
         <Popover>
           <PopoverTrigger asChild>
             <Button type="button" variant="ghost" size="sm" className="h-8 gap-1.5 px-2 text-sm font-normal text-muted-foreground">
@@ -99,7 +107,10 @@ export function GenesCompareToolbar({
               Display
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="start" className="w-72 space-y-3 p-3">
+          <PopoverContent align="start" className="w-[min(18rem,calc(100vw-2rem))] space-y-3 p-3">
+            {phone ? <div className="flex flex-col items-start gap-2">{what}</div> : null}
+            {view === "tracks" ? (
+            <>
             <div className="space-y-1.5">
               <p className="text-xs font-medium">Introns</p>
               <GenesSegmentedControl
@@ -140,6 +151,8 @@ export function GenesCompareToolbar({
                 </Button>
               </div>
             </div>
+            </>
+            ) : null}
           </PopoverContent>
         </Popover>
       ) : null}

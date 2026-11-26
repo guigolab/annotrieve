@@ -16,7 +16,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
-import { estimateDownload, getDownloadQuota, xrefsErrorMessage } from "@/lib/api/xrefs"
+import { estimateDownload, getDownloadQuota, lociExportUrl, xrefsErrorMessage } from "@/lib/api/xrefs"
 import type { DownloadBody, SequenceAction } from "@/lib/api/xrefs-types"
 import { getXrefsApiBase, joinUrl } from "@/lib/config/env"
 import type { GenesHitsAdapter, ResolvedTerm } from "@/lib/genes/adapter"
@@ -32,6 +32,7 @@ import {
   MAX_SEQUENCES_BUFFER_BP,
   type SequencesDownloadParams,
 } from "@/lib/genes/sequences-download"
+import { tsvCommentHeader } from "@/lib/genes/tsv-header"
 import { GENES_TSV_DOWNLOAD_CAP } from "@/lib/genes/ui"
 import type { GenesView } from "@/lib/genes/view"
 import { cn } from "@/lib/utils"
@@ -57,11 +58,40 @@ const SEQUENCE_HELP: Record<SequenceAction, string> = {
   protein: "Translated protein sequence from the CDS.",
 }
 
-/** A `curl` line that asks the API for the same FASTA, for users who script it. */
-function curlFor(body: DownloadBody): string {
-  const url = joinUrl(getXrefsApiBase(), "/downloads")
+/** A `curl` line that POSTs `body` as JSON to the xrefs API. */
+function curlPost(path: string, body: unknown): string {
+  const url = joinUrl(getXrefsApiBase(), path)
   const json = JSON.stringify(body).replace(/'/g, "'\\''")
   return `curl -sS -X POST '${url}' -H 'Content-Type: application/json' -d '${json}'`
+}
+
+/** A `curl` line that asks the API for the same FASTA, for users who script it. */
+function curlFor(body: DownloadBody): string {
+  return curlPost("/downloads", body)
+}
+
+/** `/hits` as TSV for the names and scope: the API side of the annotation list. */
+function hitsTsvUrl(names: string[], include: number[], exclude: number[]): string {
+  const q = new URLSearchParams({ names: names.join(","), format: "tsv" })
+  if (include.length) q.set("include_taxids", include.join(","))
+  if (exclude.length) q.set("exclude_taxids", exclude.join(","))
+  return `${joinUrl(getXrefsApiBase(), "/hits")}?${q.toString()}`
+}
+
+function CopyApi({ text, disabled, hint }: { text: () => string; disabled?: boolean; hint?: string }) {
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      className="h-8 gap-1.5 px-2"
+      disabled={disabled}
+      title={hint}
+      onClick={() => void copyText(text(), "API request")}
+    >
+      <Copy className="h-3.5 w-3.5" /> Copy API request
+    </Button>
+  )
 }
 
 async function copyText(text: string, what: string) {
@@ -323,6 +353,13 @@ export function GenesDownloadMenu({
     () => buildSequencesBody(pins, resolved, selSeq),
     [pins, resolved, selSeq],
   )
+  const selEstimate = useQuery({
+    queryKey: ["genes-selection-fasta-size", selBody && { ...selBody, action: "cds", buffer_bp: 0, include_exon_coords: false }],
+    enabled: open && selBody != null,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+    queryFn: ({ signal }) => estimateDownload(selBody!, { signal }),
+  })
 
   const quota = useQuery({
     queryKey: ["genes-download-quota", job.phase],
@@ -387,15 +424,40 @@ export function GenesDownloadMenu({
           className="h-8 gap-1.5"
           disabled={!pipeline || !adapter || listTotal === 0}
           onClick={() => {
-            if (pipeline && adapter) downloadAnnotationsTsv(pipeline, adapter)
+            if (pipeline && adapter) {
+              downloadAnnotationsTsv(
+                pipeline,
+                adapter,
+                tsvCommentHeader({
+                  what: `annotation list${listFiltered ? ", filters applied" : ""}`,
+                  names,
+                  includeTaxids,
+                  excludeTaxids,
+                  dataVersion: adapter.hits.data_version,
+                }),
+              )
+            }
             setOpen(false)
           }}
         >
           <Download className="h-3.5 w-3.5" /> TSV
         </Button>
+        <CopyApi
+          disabled={!names.length}
+          text={() => `curl -sS '${hitsTsvUrl(names, includeTaxids, excludeTaxids)}'`}
+          hint="Every annotation in scope; the page's list filters are not part of the API request"
+        />
       </Item>
       <Item title="Gene coordinates" hint="One row per gene: seqid, start, end, strand and a GFF slice link">
         {names.length ? <GenesLociExport plan={lociPlan} onDone={() => setOpen(false)} /> : null}
+        <CopyApi
+          disabled={!names.length}
+          text={() =>
+            lociPlan.params.annotation_ids?.length
+              ? curlPost("/loci", { ...lociPlan.params, format: "tsv" })
+              : `curl -sS '${lociExportUrl(lociPlan.params, "tsv")}'`
+          }
+        />
       </Item>
       <Item
         title="Sequences for the list"
@@ -464,6 +526,15 @@ export function GenesDownloadMenu({
           hint={`${pins.length} gene model${pins.length === 1 ? "" : "s"}, the transcript drawn in Selection for each`}
         >
           <SequenceOptions value={selSeq} onChange={setSelSeq} idPrefix="sel-seq" />
+          <p className="text-xs text-muted-foreground">
+            {selEstimate.isFetching
+              ? "Counting sequences…"
+              : selEstimate.data
+                ? `${(selEstimate.data.n_genes ?? selEstimate.data.n_genes_at_least).toLocaleString()} sequence${(selEstimate.data.n_genes ?? 0) === 1 ? "" : "s"}${selEstimate.data.cached ? " · already prepared" : ""}`
+                : selEstimate.error
+                  ? xrefsErrorMessage(selEstimate.error)
+                  : null}
+          </p>
           <div className="flex flex-wrap gap-1.5">
             <Button
               type="button"

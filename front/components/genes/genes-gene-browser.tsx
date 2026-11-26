@@ -24,7 +24,7 @@ import {
   type GffTranscript,
 } from "@/lib/genes/gff"
 import { formatBp, formatTick, locusLength, niceTicks } from "@/lib/genes/format"
-import { featureCard } from "@/lib/genes/structure-layout"
+import { displayTranscriptId, featureCard } from "@/lib/genes/structure-layout"
 import { cn } from "@/lib/utils"
 
 const PAD_X = 36
@@ -76,9 +76,7 @@ type LegendEntry = {
   line?: boolean
 }
 
-function displayId(id: string): string {
-  return id.replace(/^(transcript:|mrna:|rna:)/i, "")
-}
+const displayId = displayTranscriptId
 
 function clipToExons(interval: GffInterval, exons: GffInterval[]): GffInterval[] {
   if (!exons.length) return [interval]
@@ -326,7 +324,7 @@ export function GenesGeneBrowser({
     const featureKind = kind === "cds" || kind === "intron" || kind === "exon" ? kind : "utr"
     const { lines } = featureCard(
       { kind: featureKind, interval, index: 0, of: 0 },
-      { ...transcript, id: displayId(transcript.id) },
+      transcript,
       { seqid: model.seqid ?? transcript.seqid ?? null },
     )
     return { kind, title, lines, highlight, highlightColor }

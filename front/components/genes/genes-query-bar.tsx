@@ -137,7 +137,8 @@ export function GenesQueryBar({
             className="h-4 w-4 shrink-0 text-muted-foreground"
             aria-hidden
           />
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          {/* Phone: chips on one line that scrolls sideways; wider screens wrap. */}
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 max-sm:overflow-x-auto max-sm:[scrollbar-width:none] sm:flex-wrap">
             {shown.map((name, chipIndex) => {
               const row = rowById.get(name.toLowerCase());
               const zero = resolved && row?.zeroHits;
@@ -270,7 +271,7 @@ export function GenesQueryBar({
               </kbd>
             ) : null}
           </div>
-          {queryNames.length > 0 ? (
+          {queryNames.length > 0 && nameCount >= MAX_NAMES_GET * 0.8 ? (
             <span
               className={cn(
                 "shrink-0 text-xs tabular-nums text-muted-foreground",
@@ -309,12 +310,13 @@ export function GenesQueryBar({
               <Button
                 type="button"
                 variant="ghost"
-                size="icon"
-                className="h-7 w-7 shrink-0 text-muted-foreground"
-                aria-label="Edit gene set as text"
-                title="Edit gene set as text"
+                size="sm"
+                className="h-7 shrink-0 gap-1.5 px-2 text-xs text-muted-foreground"
+                title="Edit the gene set as text"
               >
-                <Pencil className="h-4 w-4" />
+                <Pencil className="h-3.5 w-3.5" aria-hidden />
+                <span className="hidden sm:inline">Edit as text</span>
+                <span className="sr-only sm:hidden">Edit as text</span>
               </Button>
             }
           />

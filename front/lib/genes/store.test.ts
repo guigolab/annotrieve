@@ -140,7 +140,7 @@ describe("resetViewFilters", () => {
     assert.deepEqual([...st.sources].sort(), [1, 2, 3])
     assert.equal(st.coverage, null)
     assert.equal(st.viewRank, "order")
-    assert.equal(st.keep, "all")
+    assert.equal(st.keep, "best")
     assert.equal(st.search, "")
   })
 

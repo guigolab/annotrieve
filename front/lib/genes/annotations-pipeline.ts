@@ -41,6 +41,11 @@ export interface AnnotationsPipelineResult {
   annotations: ScoredAnnotation[]
   /** Annotations per release year before the release filter (the facet's own chart). */
   releaseBins: ReleaseBin[]
+  /**
+   * With a keep policy (best / latest): per species, its annotations the list does not show,
+   * newest first, for the "+N more" under a species. Empty when every annotation is shown.
+   */
+  othersBySpecies: Map<number, ScoredAnnotation[]>
 }
 
 /**
@@ -75,8 +80,10 @@ export function runAnnotationsPipeline(opts: {
 
   const scored = scoreAnnotations(page.results, kById, opts.taxonIndex)
   const releaseBins = buildReleaseBins(scored)
-  const kept = applyKeep(applyRelease(scored, opts.release ?? null), keep)
+  const released = applyRelease(scored, opts.release ?? null)
+  const kept = applyKeep(released, keep)
   const searched = applySearch(kept, search, opts.taxonIndex)
+  const othersBySpecies = keep === "all" ? new Map<number, ScoredAnnotation[]>() : hiddenBySpecies(released, searched)
   const species = new Set(searched.map((s) => s.speciesId))
   const rows = buildGroupedRows(searched, group, sort, opts.taxonIndex, sortDir)
 
@@ -88,5 +95,23 @@ export function runAnnotationsPipeline(opts: {
     rows,
     annotations: searched,
     releaseBins,
+    othersBySpecies,
   }
+}
+
+/** The annotations of each shown species that the keep policy left out, newest first. */
+export function hiddenBySpecies(all: ScoredAnnotation[], shown: ScoredAnnotation[]): Map<number, ScoredAnnotation[]> {
+  const shownIds = new Set(shown.map((s) => s.row.annotationId))
+  const species = new Set(shown.map((s) => s.speciesId))
+  const out = new Map<number, ScoredAnnotation[]>()
+  for (const item of all) {
+    if (shownIds.has(item.row.annotationId) || !species.has(item.speciesId)) continue
+    const list = out.get(item.speciesId)
+    if (list) list.push(item)
+    else out.set(item.speciesId, [item])
+  }
+  for (const list of out.values()) {
+    list.sort((a, b) => (b.row.releaseDate ?? "").localeCompare(a.row.releaseDate ?? "") || a.row.annotationId.localeCompare(b.row.annotationId))
+  }
+  return out
 }

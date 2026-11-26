@@ -3,7 +3,6 @@
 import { useMemo } from "react"
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { Loader2 } from "lucide-react"
-import { toast } from "sonner"
 
 import { GenesGeneDetail } from "@/components/genes/genes-gene-detail"
 import {
@@ -14,15 +13,9 @@ import {
 import type { AnnotationGeneRow } from "@/lib/api/xrefs-types"
 import type { GenesHitsAdapter } from "@/lib/genes/adapter"
 import {
-  MAX_PINS,
-  pinIdFor,
-  useCompareStore,
-} from "@/lib/genes/compare-store"
-import {
   locusSiblings,
   shortGeneId,
 } from "@/lib/genes/locus-siblings"
-import { pinInputFromGene } from "@/lib/genes/pin-gene"
 import { cn } from "@/lib/utils"
 
 const MATCH_SORT_CAP = 50
@@ -54,8 +47,6 @@ export function GenesAnnotationDetail({
 }: GenesAnnotationDetailProps) {
   const annotationId = target.annotationId
   const localId = target.localId
-  const pins = useCompareStore((s) => s.pins)
-  const togglePin = useCompareStore((s) => s.togglePin)
 
   const geneQuery = useQuery({
     queryKey: ["genes-annotation-gene", annotationId, localId],
@@ -101,22 +92,6 @@ export function GenesAnnotationDetail({
     return locusSiblings(siblingsQuery.data.results, localId)
   }, [localId, siblingsQuery.data])
 
-  const onTogglePin = () => {
-    if (!annotationId || !activeGene) return
-    const input = pinInputFromGene(
-      annotationId,
-      target.species ?? "Annotation",
-      target.source ?? 0,
-      activeGene,
-      activeGene.primary_name || `Gene ${activeGene.local_id}`,
-    )
-    if (!input) return
-    const ok = togglePin(input)
-    if (!ok) {
-      toast.error(`Pin limit reached (${MAX_PINS})`)
-    }
-  }
-
   if (localId == null) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-sm text-muted-foreground">
@@ -155,9 +130,6 @@ export function GenesAnnotationDetail({
     )
   }
 
-  const pinned = pins.some(
-    (p) => p.id === pinIdFor(annotationId, activeGene.local_id),
-  )
   const showChooser = !hideSiblings && siblings.length > 1
 
   return (
@@ -204,8 +176,6 @@ export function GenesAnnotationDetail({
       <GenesGeneDetail
         annotationId={annotationId}
         gene={activeGene}
-        pinned={pinned}
-        onTogglePin={onTogglePin}
         onClose={onClose}
       />
     </div>

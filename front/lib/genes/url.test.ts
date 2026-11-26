@@ -189,14 +189,14 @@ describe("buildGenesQueryString", () => {
       sources: new Set([1, 2, 3]),
       coverage: null,
       termCount: 1,
-      keep: "best",
+      keep: "all",
       group: "order",
       sort: "species",
       search: "homo",
     })
     assert.equal(
       qs,
-      "names=TP53&keep=best&group=order&sort=species&q=homo",
+      "names=TP53&keep=all&group=order&sort=species&q=homo",
     )
   })
 

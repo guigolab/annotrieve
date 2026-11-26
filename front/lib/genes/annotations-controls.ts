@@ -3,14 +3,15 @@ import { GENES_VIEW_RANKS } from "@/lib/genes/tree"
 /** Keep / dedupe policy for the Annotations list. */
 export const KEEP_POLICIES = ["all", "best", "latest"] as const
 export type KeepPolicy = (typeof KEEP_POLICIES)[number]
-export const DEFAULT_KEEP: KeepPolicy = "all"
+/** The list opens on one annotation per species; "+N more" opens the others. */
+export const DEFAULT_KEEP: KeepPolicy = "best"
 
 /** Group header mode. */
 export type GroupMode = "auto" | "none" | (typeof GENES_VIEW_RANKS)[number]
 export const DEFAULT_GROUP: GroupMode = "none"
 
 /** Sort key inside each group (or the whole list when Group is none). */
-export const SORT_KEYS = ["coverage", "species", "release"] as const
+export const SORT_KEYS = ["coverage", "species", "release", "source"] as const
 export type AnnotationsSort = (typeof SORT_KEYS)[number]
 export const DEFAULT_SORT: AnnotationsSort = "coverage"
 
@@ -23,7 +24,7 @@ export const AUTO_GROUP_MIN_ROWS = 50
 
 /** First-click direction when activating a column. */
 export function primarySortDir(key: AnnotationsSort): AnnotationsSortDir {
-  return key === "species" ? "asc" : "desc"
+  return key === "species" || key === "source" ? "asc" : "desc"
 }
 
 export function oppositeSortDir(dir: AnnotationsSortDir): AnnotationsSortDir {

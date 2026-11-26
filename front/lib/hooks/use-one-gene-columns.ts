@@ -1,9 +1,8 @@
 "use client"
 
-import { keepPreviousData, useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 
-import { getDistributionPoints, searchLoci } from "@/lib/api/xrefs"
-import type { LocusRow } from "@/lib/api/xrefs-types"
+import { getDistributionPoints } from "@/lib/api/xrefs"
 import { parsePoints, type RawPoint } from "@/lib/genes/points"
 
 /** Eukaryota: the scope when the query has no include taxa. */
@@ -36,38 +35,4 @@ export function useOneGenePoints(opts: {
     },
   })
   return { points: query.data ?? null, loading: query.isLoading, error: query.error }
-}
-
-/**
- * Locus, strand, biotype and the GFF slice link of the one gene, for the rows in view only
- * (fetched as the list scrolls). Several copies give several loci per annotation.
- */
-export function useOneGeneLoci(opts: {
-  enabled: boolean
-  gene: string | null
-  annotationIds: string[]
-}) {
-  const { enabled, gene, annotationIds } = opts
-  const ids = [...annotationIds].sort()
-  const query = useQuery({
-    queryKey: ["genes-one-gene-loci", gene?.toLowerCase() ?? "", ids.join(",")],
-    enabled: enabled && Boolean(gene) && ids.length > 0,
-    staleTime: 10 * 60 * 1000,
-    retry: false,
-    placeholderData: keepPreviousData,
-    queryFn: async ({ signal }): Promise<Map<string, LocusRow[]>> => {
-      const res = await searchLoci(
-        { names: [gene!], annotation_ids: ids, alias: "suggest", limit: Math.min(1000, ids.length * 4) },
-        { signal },
-      )
-      const out = new Map<string, LocusRow[]>()
-      for (const row of res.rows ?? []) {
-        const list = out.get(row.annotation_id) ?? []
-        list.push(row)
-        out.set(row.annotation_id, list)
-      }
-      return out
-    },
-  })
-  return { loci: query.data ?? null, fetching: query.isFetching, error: query.error, refetch: query.refetch }
 }

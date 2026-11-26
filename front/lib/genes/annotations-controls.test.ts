@@ -18,7 +18,7 @@ describe("parseAnnotationsSort", () => {
 
   it("parses none as null and rejects unknowns as undefined", () => {
     assert.equal(parseAnnotationsSort("none"), null)
-    assert.equal(parseAnnotationsSort("source"), undefined)
+    assert.equal(parseAnnotationsSort("source"), "source")
     assert.equal(parseAnnotationsSort(""), undefined)
     assert.equal(parseAnnotationsSort(null), undefined)
     assert.equal(parseAnnotationsSort("bogus"), undefined)

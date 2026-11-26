@@ -190,6 +190,9 @@ export type PipelineRow =
       groupId: string | null
     }
 
+/** Source names for sorting by source (codes: 1 Ensembl, 2 GenBank, 3 RefSeq). */
+const SOURCE_ORDER: Record<number, string> = { 1: "Ensembl", 2: "GenBank", 3: "RefSeq" }
+
 function sortItems(
   items: ScoredAnnotation[],
   sort: AnnotationsSort | null,
@@ -210,6 +213,11 @@ function sortItems(
       const rel = cmpReleaseDesc(a.row.releaseDate, b.row.releaseDate)
       if (rel !== 0) return sortDir === "desc" ? rel : -rel
       return a.row.annotationId.localeCompare(b.row.annotationId)
+    }
+    if (sort === "source") {
+      const s = (SOURCE_ORDER[a.row.source] ?? "~").localeCompare(SOURCE_ORDER[b.row.source] ?? "~")
+      if (s !== 0) return sign * s
+      return a.speciesLabel.localeCompare(b.speciesLabel) || a.row.annotationId.localeCompare(b.row.annotationId)
     }
     // species
     const c = a.speciesLabel.localeCompare(b.speciesLabel)

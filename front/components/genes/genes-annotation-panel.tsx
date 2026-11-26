@@ -3,11 +3,11 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react"
 import Link from "next/link"
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
-import { ChevronRight, Download, ExternalLink, Loader2, X } from "lucide-react"
+import { Check, ChevronRight, Download, ExternalLink, Loader2, Plus, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { GenesAnnotationDetail } from "@/components/genes/genes-annotation-detail"
-import { Checkbox } from "@/components/ui/checkbox"
+import { Button } from "@/components/ui/button"
 import { annotationGffUrl } from "@/lib/api/annotations"
 import { listAnnotationGenes, xrefsErrorMessage } from "@/lib/api/xrefs"
 import type { AnnotationGeneRow } from "@/lib/api/xrefs-types"
@@ -32,7 +32,7 @@ export interface PanelTarget {
   names: string[]
   /** Names it has only as an alias. */
   aliasNames: string[]
-  /** The name whose tile was clicked; opens first. */
+  /** A gene to open on arrival; null keeps every gene folded. */
   focus: string | null
 }
 
@@ -42,6 +42,8 @@ interface GenesAnnotationPanelProps {
   activeNames: string[]
   termCount: number
   onClose: () => void
+  /** Opens the Selection tab (from the toast after an add). */
+  onOpenSelection?: () => void
   className?: string
   style?: CSSProperties
 }
@@ -56,8 +58,9 @@ function nameOf(gene: AnnotationGeneRow, names: string[]): string {
 }
 
 /**
- * Docked beside the list (a sheet on narrow screens): one annotation, one section per gene of the
- * set it has. The clicked gene is open; the others are one line each with a select box.
+ * Docked beside the list (a full-screen sheet on phones): one annotation, its links, then one
+ * compact line per gene of your set with "+ Selection"; a gene opens to its structure and
+ * cross-references.
  */
 export function GenesAnnotationPanel({
   target,
@@ -65,6 +68,7 @@ export function GenesAnnotationPanel({
   activeNames,
   termCount,
   onClose,
+  onOpenSelection,
   className,
   style,
 }: GenesAnnotationPanelProps) {
@@ -89,19 +93,26 @@ export function GenesAnnotationPanel({
   }, [genesQuery.data, target.names])
 
   const [openId, setOpenId] = useState<number | null>(null)
-  // Open the clicked name's gene once the genes arrive (or when another tile is clicked).
+  // Every gene starts folded, unless a gene was asked for.
   useEffect(() => {
     const focus = target.focus?.toLowerCase()
-    const hit = genes.find((g) => g.name.toLowerCase() === focus) ?? genes[0]
+    const hit = focus ? genes.find((g) => g.name.toLowerCase() === focus) : undefined
     setOpenId(hit ? hit.gene.local_id : null)
   }, [genes, target.focus, target.annotationId])
 
   const pinned = useMemo(() => new Set(pins.map((p) => p.id)), [pins])
 
-  const toggle = (gene: AnnotationGeneRow, name: string) => {
+  // "+ Selection" adds the gene with its longest transcript (switchable later in Selection).
+  const toggle = (gene: AnnotationGeneRow, name: string, selected: boolean) => {
     const input = pinInputFromGene(target.annotationId, target.species, target.source, gene, name)
     if (!input) return
-    if (!togglePin(input)) toast.error(`Selection is full (${MAX_PINS} gene models)`)
+    if (!togglePin(input)) {
+      toast.error(`Selection is full (${MAX_PINS} gene models)`)
+      return
+    }
+    if (!selected) {
+      toast.message(`Added ${name} of ${target.species}`, onOpenSelection ? { action: { label: "Open Selection", onClick: onOpenSelection } } : undefined)
+    }
   }
 
   const errorMessage = xrefsErrorMessage(genesQuery.error)
@@ -165,7 +176,9 @@ export function GenesAnnotationPanel({
         ) : !genes.length ? (
           <p className="px-3 py-6 text-sm text-muted-foreground">No gene of the set could be read in this annotation.</p>
         ) : (
-          <ul className="divide-y divide-border/60">
+          <>
+          <p className="px-3 pb-1 pt-2.5 text-xs font-medium text-muted-foreground">Your genes in this annotation</p>
+          <ul className="divide-y divide-border/60 border-t border-border/60">
             {genes.map(({ gene, name }) => {
               const open = openId === gene.local_id
               const selected = pinned.has(pinIdFor(target.annotationId, gene.local_id))
@@ -173,29 +186,42 @@ export function GenesAnnotationPanel({
               const span = gene.end - gene.start + 1
               return (
                 <li key={gene.local_id}>
-                  <div className={cn("flex items-center gap-2 px-3 py-2", open && "bg-muted/40")}>
-                    <Checkbox
-                      checked={selected}
-                      onCheckedChange={() => toggle(gene, name)}
-                      aria-label={`${selected ? "Remove" : "Add"} ${name} ${selected ? "from" : "to"} the selection`}
-                    />
+                  <div className={cn("flex items-start gap-2 px-3 py-2", open && "bg-muted/40")}>
                     <button
                       type="button"
                       aria-expanded={open}
                       onClick={() => setOpenId(open ? null : gene.local_id)}
-                      className="flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="flex min-w-0 flex-1 items-start gap-2 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <GeneGlyph kind={alias ? "alias" : "found"} />
-                      <span className="shrink-0 font-mono text-xs font-semibold uppercase">{name}</span>
-                      <span className="min-w-0 truncate text-xs tabular-nums text-muted-foreground">
-                        {gene.seqid}:{gene.start.toLocaleString()}–{gene.end.toLocaleString()} ({gene.strand ?? "."}) · {formatBp(span)}
-                        {alias ? " · alias only" : ""}
-                      </span>
                       <ChevronRight
-                        className={cn("ml-auto h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
+                        className={cn("mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
                         aria-hidden
                       />
+                      <span className="min-w-0">
+                        <span className="flex items-center gap-1.5">
+                          <GeneGlyph kind={alias ? "alias" : "found"} />
+                          <span className="font-mono text-xs font-semibold uppercase">{name}</span>
+                          <span className="text-xs tabular-nums text-muted-foreground">{formatBp(span)}</span>
+                          {alias ? <span className="text-xs text-muted-foreground">· alias only</span> : null}
+                        </span>
+                        <span className="block truncate text-xs tabular-nums text-muted-foreground">
+                          {gene.seqid}:{gene.start.toLocaleString()}–{gene.end.toLocaleString()} ({gene.strand ?? "."})
+                          {gene.biotype ? ` · ${gene.biotype}` : ""}
+                        </span>
+                      </span>
                     </button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={selected ? "ghost" : "outline"}
+                      className={cn("h-7 shrink-0 gap-1 px-2 text-xs", selected && "text-primary hover:text-primary")}
+                      onClick={() => toggle(gene, name, selected)}
+                      aria-label={`${selected ? "Remove" : "Add"} ${name} ${selected ? "from" : "to"} the selection`}
+                      title={selected ? "In Selection · click to remove" : "Add this gene to Selection (longest transcript)"}
+                    >
+                      {selected ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Plus className="h-3.5 w-3.5" aria-hidden />}
+                      {selected ? "In Selection" : "Selection"}
+                    </Button>
                   </div>
                   {open ? (
                     <div className="border-t border-border/40">
@@ -218,6 +244,7 @@ export function GenesAnnotationPanel({
               )
             })}
           </ul>
+          </>
         )}
       </div>
     </aside>

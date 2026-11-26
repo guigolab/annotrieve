@@ -77,18 +77,22 @@ export function GenesPageContent() {
         includeTaxids: [],
         includeNames: [],
       })
+      // These open a count ("List these 2,416", "8,956"): show every annotation, not one per species.
+      setKeep("all")
       setView("annotations")
     },
-    [patchListFilters, setView],
+    [patchListFilters, setKeep, setView],
   )
 
   /** The number under a clade's name: every annotation of the clade. */
   const onOpenClade = useCallback(
     (nodeId: string) => {
       patchListFilters({ includeTaxids: [nodeId], includeCells: [], includeNames: [] })
+      // These open a count ("List these 2,416", "8,956"): show every annotation, not one per species.
+      setKeep("all")
       setView("annotations")
     },
-    [patchListFilters, setView],
+    [patchListFilters, setKeep, setView],
   )
 
   /** "List these" in the "All clades" card: the annotations with that name, over the whole scope. */
@@ -100,16 +104,20 @@ export function GenesPageContent() {
         includeTaxids: [],
         includeNames: [],
       })
+      // These open a count ("List these 2,416", "8,956"): show every annotation, not one per species.
+      setKeep("all")
       setView("annotations")
     },
-    [patchListFilters, setView],
+    [patchListFilters, setKeep, setView],
   )
 
   /** The number under "All clades": every annotation of the scope. */
   const onOpenAll = useCallback(() => {
     patchListFilters({ includeTaxids: [], includeCells: [], includeNames: [] })
-    setView("annotations")
-  }, [patchListFilters, setView])
+    // These open a count ("List these 2,416", "8,956"): show every annotation, not one per species.
+      setKeep("all")
+      setView("annotations")
+  }, [patchListFilters, setKeep, setView])
 
   const onKeepBest = useCallback(() => {
     setKeep("best")

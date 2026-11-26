@@ -5,14 +5,9 @@ import { FileText } from "lucide-react"
 import { toast } from "sonner"
 
 import { GenesAnnotationPanel, type PanelTarget } from "@/components/genes/genes-annotation-panel"
-import {
-  annotationsTableLayout,
-  geneColumnsMode,
-  GenesAnnotationsTable,
-  type GeneColumnSelection,
-  type RowSelection,
-} from "@/components/genes/genes-annotations-table"
+import { GenesAnnotationsTable, useAnnotationRows } from "@/components/genes/genes-annotations-table"
 import { GenesAnnotationsToolbar, type LengthRange } from "@/components/genes/genes-annotations-toolbar"
+import { GenesSelectionMenu, type GeneSelectionState } from "@/components/genes/genes-selection-menu"
 import { Button } from "@/components/ui/button"
 import { GenesStateCard } from "@/components/genes/genes-state-card"
 import { GenesTableSkeleton } from "@/components/genes/genes-table-skeleton"
@@ -27,6 +22,7 @@ import {
 } from "@/lib/genes/pin-gene"
 import {
   cycleAnnotationsSort,
+  DEFAULT_KEEP,
   isDefaultAnnotationsSort,
   type AnnotationsSort,
   type AnnotationsSortDir,
@@ -36,24 +32,22 @@ import type { AnnotationsPipelineResult } from "@/lib/genes/annotations-pipeline
 import type { CoverageRange } from "@/lib/genes/coverage"
 import { isDefaultCoverageRange } from "@/lib/genes/coverage"
 import { ALL_SOURCE_CODES, SCOPE_CELL_TAXID } from "@/lib/genes/filters"
-import type { PipelineRow, ScoredAnnotation } from "@/lib/genes/keep"
+import type { ScoredAnnotation } from "@/lib/genes/keep"
 import type { GenesListFilters } from "@/lib/genes/list-filters"
 import type { ReleaseYears } from "@/lib/genes/release"
 import { useListIntent } from "@/lib/genes/list-intent"
-import { useDebouncedValue } from "@/lib/hooks/use-debounced-value"
 import { usePhone } from "@/lib/hooks/use-media-query"
-import { useOneGeneLoci, useOneGenePoints } from "@/lib/hooks/use-one-gene-columns"
+import { useOneGenePoints } from "@/lib/hooks/use-one-gene-columns"
 import { cn } from "@/lib/utils"
 
-/** Stable empty list so memo deps on `rows` do not churn while the pipeline is null. */
-const NO_ROWS: AnnotationsPipelineResult["rows"] = []
+/** Stable empties so memo deps do not churn while the pipeline is null. */
+const NO_ITEMS: ScoredAnnotation[] = []
 const NO_BINS: AnnotationsPipelineResult["releaseBins"] = []
+const NO_OTHERS = new Map<number, ScoredAnnotation[]>()
 
-/** Side panel width limits; below the minimum free width it opens as a sheet over the list. */
-const PANEL_MIN_W = 360
-const PANEL_MAX_W = 480
-
-type AnnotationRow = Extract<PipelineRow, { kind: "annotation" }>
+/** The detail panel's width; it docks beside the list from this much room, else it covers it. */
+const PANEL_W = 340
+const DOCK_MIN_W = 900
 
 /** Filters and view options shown in the toolbar. */
 export interface GenesAnnotationsControls {
@@ -144,33 +138,23 @@ export function GenesAnnotationsView({
   const narrow = usePhone()
   const pins = useCompareStore((s) => s.pins)
   const pinnedKeySet = useMemo(() => pinnedKeysFn(pins), [pins])
-  const rows = pipeline?.rows ?? NO_ROWS
+  const listed = pipeline?.annotations ?? NO_ITEMS
   const releaseBins = pipeline?.releaseBins ?? NO_BINS
 
-  // A one-gene chip (Metazoa × EGFR) shows that gene's locus columns, and the row
-  // checkbox selects only that gene.
+  // A one-gene chip (Metazoa × EGFR) shows that gene's length and copies.
   const scoped = useMemo(() => scopedGeneNames(listFilters), [listFilters])
   const scopedTerms = useMemo(
     () => (scoped.length ? activeTerms.filter((t) => scoped.includes(t.id) || scoped.includes(t.name.toLowerCase())) : activeTerms),
     [activeTerms, scoped],
   )
   const geneColumns = scopedTerms.length === 1 ? scopedTerms : activeTerms
-  const mode = geneColumnsMode(geneColumns.length)
-  const oneGene = mode === "one" ? geneColumns[0] ?? null : null
+  const oneGene = geneColumns.length === 1 ? geneColumns[0]! : null
 
-  // --- One gene: lengths for every row, loci for the rows on screen ---------------------
+  // --- One gene: every row's length ---------------------------------------------------------
   const { points } = useOneGenePoints({
     enabled: Boolean(oneGene),
     gene: oneGene?.name ?? null,
     includeTaxids,
-  })
-  const [visibleIds, setVisibleIds] = useState<string[]>([])
-  // Fetch loci once scrolling settles, not for every frame in between.
-  const settledIds = useDebouncedValue(visibleIds, 200)
-  const { loci, fetching: lociFetching, error: lociError, refetch: refetchLoci } = useOneGeneLoci({
-    enabled: Boolean(oneGene),
-    gene: oneGene?.name ?? null,
-    annotationIds: settledIds,
   })
   // The points card opens the list sorted by length, optionally on a picked length range: read
   // the request when the view mounts (no side effect in render), and clear it once applied.
@@ -186,29 +170,35 @@ export function GenesAnnotationsView({
     }
   }, [oneGene])
 
-  const shownRows = useMemo(() => {
-    if (!oneGene || !points || (!lengthRange && !lengthSort)) return rows
-    let list = rows.filter((r): r is AnnotationRow => r.kind === "annotation")
+  const annotationItems = useMemo(() => {
+    if (!oneGene || !points || (!lengthRange && !lengthSort)) return listed
+    let list = listed
     if (lengthRange) {
-      list = list.filter((r) => {
-        const p = points.get(r.item.row.annotationId)
+      list = list.filter((it) => {
+        const p = points.get(it.row.annotationId)
         return p != null && p.length >= lengthRange.min && p.length <= lengthRange.max
       })
     }
     if (lengthSort) {
       const sign = lengthSort === "asc" ? 1 : -1
-      list = [...list].sort(
-        (a, b) =>
-          sign * ((points.get(a.item.row.annotationId)?.length ?? Infinity) - (points.get(b.item.row.annotationId)?.length ?? Infinity)),
-      )
+      const len = (it: ScoredAnnotation) => points.get(it.row.annotationId)?.length ?? Infinity
+      list = [...list].sort((a, b) => sign * (len(a) - len(b)))
     }
     return list
-  }, [rows, oneGene, points, lengthRange, lengthSort])
+  }, [listed, oneGene, points, lengthRange, lengthSort])
 
-  const annotationItems = useMemo(
-    () => shownRows.filter((r): r is AnnotationRow => r.kind === "annotation").map((r) => r.item),
-    [shownRows],
-  )
+  // "+N more" under a species opens its other annotations right below it.
+  const [openSpecies, setOpenSpecies] = useState<Set<number>>(() => new Set())
+  const onToggleMore = useCallback((speciesId: number) => {
+    setOpenSpecies((cur) => {
+      const next = new Set(cur)
+      if (next.has(speciesId)) next.delete(speciesId)
+      else next.add(speciesId)
+      return next
+    })
+  }, [])
+  const displayRows = useAnnotationRows(annotationItems, pipeline?.othersBySpecies ?? NO_OTHERS, openSpecies)
+  const displayItems = useMemo(() => displayRows.map((r) => r.item), [displayRows])
 
   // --- Side panel -----------------------------------------------------------------------
   const [panel, setPanel] = useState<PanelTarget | null>(null)
@@ -244,10 +234,7 @@ export function GenesAnnotationsView({
     [geneColumns],
   )
 
-  const onOpenRow = useCallback(
-    (item: ScoredAnnotation, gene: string | null) => setPanel(targetFor(item, gene)),
-    [targetFor],
-  )
+  const onOpenRow = useCallback((item: ScoredAnnotation) => setPanel(targetFor(item, null)), [targetFor])
 
   // ↑ ↓ move the panel along the list; Esc closes it.
   useEffect(() => {
@@ -261,8 +248,8 @@ export function GenesAnnotationsView({
       }
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return
       if (t?.closest("[role=application],[role=tablist]")) return
-      const at = annotationItems.findIndex((it) => it.row.annotationId === panel.annotationId)
-      const next = annotationItems[at + (e.key === "ArrowDown" ? 1 : -1)]
+      const at = displayItems.findIndex((it) => it.row.annotationId === panel.annotationId)
+      const next = displayItems[at + (e.key === "ArrowDown" ? 1 : -1)]
       if (!next) return
       e.preventDefault()
       setPanel(targetFor(next, panel.focus))
@@ -272,51 +259,22 @@ export function GenesAnnotationsView({
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [panel, annotationItems, targetFor])
+  }, [panel, displayItems, targetFor])
 
   // Close the panel when its annotation leaves the list.
   useEffect(() => {
-    if (panel && !annotationItems.some((it) => it.row.annotationId === panel.annotationId)) setPanel(null)
-  }, [annotationItems, panel])
+    if (panel && !displayItems.some((it) => it.row.annotationId === panel.annotationId)) setPanel(null)
+  }, [displayItems, panel])
 
-  // The panel docks in the width the table leaves free, dropping the columns it repeats first
-  // if it must (same widths as the table: `annotationsTableLayout`); else it floats as a sheet.
-  const tableFull = annotationsTableLayout({ geneCount: geneColumns.length, narrow, lean: false }).width
-  const tableLean = annotationsTableLayout({ geneCount: geneColumns.length, narrow, lean: true }).width
-  const fitsFull = rootW - tableFull >= PANEL_MIN_W
-  const fitsLean = rootW - tableLean >= PANEL_MIN_W
-  const panelDocked = !narrow && (fitsFull || fitsLean)
-  const panelLean = Boolean(panel) && panelDocked && !fitsFull
-  const panelW = panelDocked
-    ? Math.min(PANEL_MAX_W, rootW - (fitsFull ? tableFull : tableLean))
-    : Math.min(PANEL_MAX_W, Math.max(PANEL_MIN_W, rootW - 24))
+  // The panel docks beside the list when there is room (the table scrolls sideways if it must);
+  // on phones and narrow windows it covers the list.
+  const panelDocked = !narrow && rootW >= DOCK_MIN_W
 
   // --- Selection ------------------------------------------------------------------------
-  const [busyRows, setBusyRows] = useState<Set<string>>(() => new Set())
   const selectTerms = scopedTerms.length ? scopedTerms : activeTerms
 
-  const rowNames = useCallback(
-    (item: ScoredAnnotation) => {
-      const matched = new Set(item.row.matchedTerms)
-      const alias = new Set(item.row.aliasTerms ?? [])
-      return selectTerms.filter((t) => matched.has(t.termIndex) || alias.has(t.termIndex)).map((t) => t.name)
-    },
-    [selectTerms],
-  )
-
-  const rowSelection = useCallback(
-    (item: ScoredAnnotation): RowSelection => {
-      const names = rowNames(item)
-      const have = names.filter((n) => pinnedKeySet.has(pinKey(item.row.annotationId, n))).length
-      if (!names.length) return { state: "none", count: 0 }
-      if (have === names.length) return { state: "all", count: names.length }
-      return { state: have ? "some" : "none", count: names.length - have }
-    },
-    [rowNames, pinnedKeySet],
-  )
-
   const runPin = useCallback(
-    async (targets: PinTarget[], busyIds: string[]) => {
+    async (targets: PinTarget[]) => {
       const room = Math.max(0, MAX_PINS - useCompareStore.getState().pins.length)
       if (!room) {
         toast.error(`Selection is full (${MAX_PINS} gene models)`)
@@ -324,8 +282,7 @@ export function GenesAnnotationsView({
       }
       if (!targets.length) return
       const before = [...useCompareStore.getState().pins]
-      setBusyRows((s) => new Set([...s, ...busyIds]))
-      try {
+      {
         const result = await resolveAndPinMany(targets, room)
         if (!result.pinned) {
           toast.message(result.missing.length ? `Nothing added · ${result.missing.length} not readable` : "Nothing new to add")
@@ -339,12 +296,6 @@ export function GenesAnnotationsView({
             cancel: { label: "Undo", onClick: () => useCompareStore.getState().setPins(before) },
           },
         )
-      } finally {
-        setBusyRows((s) => {
-          const next = new Set(s)
-          for (const id of busyIds) next.delete(id)
-          return next
-        })
       }
     },
     [onOpenSelection],
@@ -361,23 +312,6 @@ export function GenesAnnotationsView({
     }
   }, [])
 
-  const onToggleRow = useCallback(
-    (item: ScoredAnnotation) => {
-      const names = rowNames(item)
-      const sel = rowSelection(item)
-      if (sel.state === "all") {
-        unpinNames(names.map((name) => ({ annotationId: item.row.annotationId, name })))
-        return
-      }
-      const missing = names.filter((n) => !pinnedKeySet.has(pinKey(item.row.annotationId, n)))
-      void runPin(
-        [{ annotationId: item.row.annotationId, species: item.speciesLabel, source: item.row.source, geneNames: missing }],
-        [item.row.annotationId],
-      )
-    },
-    [rowNames, rowSelection, pinnedKeySet, runPin, unpinNames],
-  )
-
   const rowsWithTerm = useCallback(
     (term: ResolvedTerm) =>
       annotationItems.filter(
@@ -387,7 +321,7 @@ export function GenesAnnotationsView({
   )
 
   const geneSelection = useCallback(
-    (term: ResolvedTerm): GeneColumnSelection => {
+    (term: ResolvedTerm): GeneSelectionState => {
       const list = rowsWithTerm(term)
       const have = list.filter((it) => pinnedKeySet.has(pinKey(it.row.annotationId, term.name))).length
       const room = Math.max(0, MAX_PINS - pins.length)
@@ -411,7 +345,6 @@ export function GenesAnnotationsView({
       const todo = list.filter((it) => !pinnedKeySet.has(pinKey(it.row.annotationId, term.name)))
       void runPin(
         todo.map((it) => ({ annotationId: it.row.annotationId, species: it.speciesLabel, source: it.row.source, geneNames: [term.name] })),
-        todo.slice(0, sel.adds).map((it) => it.row.annotationId),
       )
     },
     [rowsWithTerm, geneSelection, pinnedKeySet, runPin, unpinNames],
@@ -426,7 +359,7 @@ export function GenesAnnotationsView({
     if (sources.size < ALL_SOURCE_CODES.length) return true
     if (coverage != null && !isDefaultCoverageRange(coverage, termCount)) return true
     if (release != null) return true
-    if (keep !== "all") return true
+    if (keep !== DEFAULT_KEEP) return true
     if (!isDefaultAnnotationsSort(sort, sortDir)) return true
     if (search.trim()) return true
     if (lengthRange || lengthSort) return true
@@ -463,6 +396,11 @@ export function GenesAnnotationsView({
   return (
     <div className={cn("relative flex min-h-0 flex-1 flex-col overflow-hidden", className)}>
       <GenesAnnotationsToolbar
+        selectionMenu={
+          selectTerms.length ? (
+            <GenesSelectionMenu genes={selectTerms} selectionOf={geneSelection} onToggle={onToggleGene} pinCount={pins.length} />
+          ) : null
+        }
         download={download}
         search={search}
         onSearchChange={onSearchChange}
@@ -496,7 +434,7 @@ export function GenesAnnotationsView({
           <GenesStateCard
             icon={<FileText />}
             title="No annotations match"
-            hint="Try clearing the source, found, release, length, keep or search filters."
+            hint="Try clearing the filters, or show all annotations instead of the best per species."
             action={
               showReset ? (
                 <Button type="button" variant="outline" size="sm" onClick={onResetAll}>
@@ -508,10 +446,10 @@ export function GenesAnnotationsView({
         ) : (
           <GenesAnnotationsTable
             className="min-w-0"
-            rows={shownRows}
+            rows={displayRows}
             geneColumns={geneColumns}
-            termCount={termCount}
-            pinnedKeys={pinnedKeySet}
+            oneGene={Boolean(oneGene)}
+            points={oneGene ? points : null}
             sort={sort}
             sortDir={sortDir}
             onSortColumnClick={onSortColumnClick}
@@ -519,17 +457,7 @@ export function GenesAnnotationsView({
             onLengthSortClick={onLengthSortClick}
             onOpenRow={onOpenRow}
             openId={panel?.annotationId ?? null}
-            rowSelection={rowSelection}
-            onToggleRow={onToggleRow}
-            geneSelection={geneSelection}
-            onToggleGene={onToggleGene}
-            busyRows={busyRows}
-            points={oneGene ? points : null}
-            loci={oneGene ? loci : null}
-            lociFetching={lociFetching}
-            onRetryLoci={lociError ? () => void refetchLoci() : null}
-            onVisibleIdsChange={setVisibleIds}
-            panelOpen={panelLean}
+            onToggleMore={onToggleMore}
             narrow={narrow}
           />
         )}
@@ -541,12 +469,15 @@ export function GenesAnnotationsView({
             activeNames={activeNames}
             termCount={termCount}
             onClose={() => setPanel(null)}
+            onOpenSelection={onOpenSelection}
             className={cn(
               panelDocked
                 ? "shrink-0"
-                : "absolute inset-y-0 right-0 z-30 shadow-[0_8px_24px_-8px_rgba(0,0,0,0.25)]",
+                : narrow
+                  ? "absolute inset-0 z-30"
+                  : "absolute inset-y-0 right-0 z-30 shadow-[0_8px_24px_-8px_rgba(0,0,0,0.25)]",
             )}
-            style={{ width: panelW }}
+            style={narrow ? undefined : { width: PANEL_W }}
           />
         ) : null}
       </div>

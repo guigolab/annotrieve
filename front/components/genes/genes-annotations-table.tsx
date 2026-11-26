@@ -18,7 +18,16 @@ const SPECIES_W = 280
 const SPECIES_W_NARROW = 190
 const SOURCE_W = 104
 const RELEASE_W = 96
-const GENE_W = 30
+/** Gene columns are as wide as the longest name, written horizontally (the table scrolls sideways). */
+const GENE_W_MIN = 32
+const GENE_W_MAX = 120
+const MONO_CHAR_W = 6.6
+
+/** One width for every gene column: the longest name fits on one line. */
+export function geneColumnWidth(names: readonly string[]): number {
+  const longest = names.reduce((m, n) => Math.max(m, n.length), 0)
+  return Math.round(Math.min(GENE_W_MAX, Math.max(GENE_W_MIN, longest * MONO_CHAR_W + 16)))
+}
 const LENGTH_W = 96
 const COPIES_W = 72
 const CHEVRON_W = 32
@@ -31,13 +40,6 @@ export interface DisplayRow {
   /** On a species' row: how many other annotations it has, and whether they are open. */
   more?: number
   moreOpen?: boolean
-}
-
-/** Widths the view needs to decide whether the detail panel docks beside the table. */
-export function annotationsTableWidth(opts: { geneCount: number; oneGene: boolean; narrow: boolean }): number {
-  const identity = opts.narrow ? SPECIES_W_NARROW : SPECIES_W + SOURCE_W + RELEASE_W
-  const genes = opts.oneGene ? LENGTH_W + COPIES_W : opts.geneCount * GENE_W
-  return identity + genes + CHEVRON_W
 }
 
 interface GenesAnnotationsTableProps {
@@ -120,13 +122,13 @@ export function GenesAnnotationsTable({
   const scrollRef = useRef<HTMLDivElement>(null)
   const speciesW = narrow ? SPECIES_W_NARROW : SPECIES_W
   const identityW = narrow ? speciesW : speciesW + SOURCE_W + RELEASE_W
-  const geneAreaW = oneGene ? LENGTH_W + COPIES_W : geneColumns.length * GENE_W
-  const rotate = !oneGene && geneColumns.some((c) => c.name.length * 6.5 > GENE_W - 2)
-  const headerH = rotate ? Math.min(96, Math.max(56, Math.max(...geneColumns.map((c) => c.name.length)) * 6.5 + 24)) : 48
+  const geneW = useMemo(() => geneColumnWidth(geneColumns.map((c) => c.name)), [geneColumns])
+  const geneAreaW = oneGene ? LENGTH_W + COPIES_W : geneColumns.length * geneW
+  const headerH = 48
 
   const getHeight = useCallback(() => ROW_H, [])
   const win = useVariableVirtualWindow(scrollRef, rows.length, getHeight, 8)
-  const colWin = useVirtualColumns(scrollRef, oneGene ? 0 : geneColumns.length, GENE_W, identityW, 6)
+  const colWin = useVirtualColumns(scrollRef, oneGene ? 0 : geneColumns.length, geneW, identityW, 6)
   const sortActive = (key: AnnotationsSort) => sort === key && !lengthSort
   const totalW = identityW + geneAreaW + CHEVRON_W
 
@@ -160,12 +162,10 @@ export function GenesAnnotationsTable({
               key={col.id}
               role="columnheader"
               title={col.name}
-              className="flex shrink-0 items-end justify-center pb-1.5 font-mono text-[10px] font-semibold uppercase text-foreground"
-              style={{ width: GENE_W }}
+              className="flex shrink-0 items-end justify-center px-1 pb-1.5 font-mono text-[11px] font-semibold uppercase text-foreground"
+              style={{ width: geneW }}
             >
-              <span className={cn("max-h-full overflow-hidden leading-none", rotate && "[writing-mode:vertical-rl] rotate-180")}>
-                {col.name}
-              </span>
+              <span className="truncate leading-none">{col.name}</span>
             </div>
           )
         })}
@@ -313,7 +313,7 @@ export function GenesAnnotationsTable({
                           title={`${col.name}: ${state}`}
                           aria-label={`${col.name}: ${state}`}
                           className="flex shrink-0 items-center justify-center"
-                          style={{ width: GENE_W }}
+                          style={{ width: geneW }}
                         >
                           <GeneGlyph kind={found ? "found" : alias ? "alias" : "none"} />
                         </span>

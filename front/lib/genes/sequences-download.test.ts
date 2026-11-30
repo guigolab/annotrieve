@@ -109,6 +109,8 @@ describe("buildLociBody", () => {
   it("sends the flank only for transcripts", async () => {
     const { buildLociBody } = await import("./sequences-download")
     assert.equal(buildLociBody("a", [1], { action: "transcript", bufferBp: 50 })?.buffer_bp, 50)
+    assert.equal(buildLociBody("a", [1], { action: "genomic", bufferBp: 50 })?.buffer_bp, 50)
+    assert.equal(buildLociBody("a", [1], { action: "protein", bufferBp: 50 })?.buffer_bp, 0)
     assert.equal(buildLociBody("a", [1], { action: "protein", bufferBp: 50 })?.buffer_bp, 0)
   })
 
@@ -132,6 +134,7 @@ describe("buildQueryBody", () => {
     const { buildQueryBody } = await import("./sequences-download")
     assert.equal("transcript" in (buildQueryBody(["a"], ["x"], { action: "cds" }) ?? {}), false)
     assert.equal(buildQueryBody(["a"], ["x"], { action: "transcript", bufferBp: 20 })?.buffer_bp, 20)
+    assert.equal(buildQueryBody(["a"], ["x"], { action: "genomic", bufferBp: 20 })?.buffer_bp, 20)
     assert.equal(buildQueryBody(["a"], ["x"], { action: "cds", bufferBp: 20 })?.buffer_bp, 0)
   })
 

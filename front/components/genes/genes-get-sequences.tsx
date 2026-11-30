@@ -36,6 +36,14 @@ const NO_ITEMS: ScoredAnnotation[] = []
 const NO_OTHERS = new Map<number, ScoredAnnotation[]>()
 const NO_TERMS: ResolvedTerm[] = []
 
+/** A rough wait, from the pace we measured: about 0.2 s per sequence at NCBI's 10 requests per second. */
+function durationNote(sequences: number): string {
+  const seconds = sequences * 0.22 + 5
+  if (seconds < 60) return "Takes under a minute."
+  const minutes = Math.round(seconds / 60)
+  return `Takes about ${minutes} minute${minutes === 1 ? "" : "s"}, paced by NCBI's 10 requests per second.`
+}
+
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`
 
 interface GenesGetSequencesProps {
@@ -325,6 +333,22 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                   <SequenceOptions value={seq} onChange={setSeq} idPrefix="ds-seq" withTranscript={active !== "pins"} />
                 </section>
 
+                <section aria-label="Where the sequences come from" className="space-y-1.5 border-t border-border/60 pt-4">
+                  <p className="text-xs font-medium">Where the sequences come from</p>
+                  <ul className="space-y-1 text-xs leading-snug text-muted-foreground">
+                    <li>
+                      <span className="font-medium text-foreground">Gene models</span> are read from each annotation&apos;s GFF file.
+                    </li>
+                    <li>
+                      <span className="font-medium text-foreground">Genome sequence</span> comes from the NCBI API (E-utilities). NCBI
+                      allows 10 requests per second, so large downloads take minutes.
+                    </li>
+                    <li>
+                      <span className="font-medium text-foreground">gffread</span> cuts the CDS, transcript or protein out of them.
+                    </li>
+                  </ul>
+                </section>
+
                 {over ? (
                   <section
                     role="alert"
@@ -362,16 +386,28 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                     {estimate.isFetching && exact == null
                       ? "Counting…"
                       : estimate.error
-                        ? xrefsErrorMessage(estimate.error)
+                        ? "Count failed"
                         : `${lowerBound && !over ? "at least " : ""}${count.toLocaleString()} sequence${count === 1 && !lowerBound ? "" : "s"}`}
                   </span>
                 </p>
-                {estimate.data?.cached ? <p className="text-xs text-muted-foreground">Already prepared: it comes back at once.</p> : null}
+                {estimate.error ? (
+                  <p className="text-xs leading-snug text-destructive">
+                    {xrefsErrorMessage(estimate.error)}{" "}
+                    <button type="button" className="underline underline-offset-2" onClick={() => void estimate.refetch()}>
+                      Count again
+                    </button>
+                  </p>
+                ) : null}
+                {estimate.data?.cached ? (
+                  <p className="text-xs text-muted-foreground">Already prepared: it comes back at once.</p>
+                ) : estimate.isSuccess && !over && count > 0 ? (
+                  <p className="text-xs text-muted-foreground">{durationNote(count)}</p>
+                ) : null}
                 {quotaNote ? <p className="text-xs text-amber-600 dark:text-amber-400">{quotaNote}</p> : null}
                 <Button
                   type="button"
                   className="h-9 w-full gap-1.5"
-                  disabled={!body || over || busy || (estimate.isFetching && exact == null) || Boolean(estimate.error)}
+                  disabled={!body || busy || !estimate.isSuccess || over}
                   onClick={onStart}
                 >
                   <Download className="h-4 w-4" aria-hidden />

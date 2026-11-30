@@ -180,7 +180,7 @@ export interface GeneXrefsResponse {
 }
 
 /** What a download extracts (`POST /downloads`). */
-export type SequenceAction = "cds" | "transcript" | "protein"
+export type SequenceAction = "cds" | "transcript" | "protein" | "genomic"
 
 /** A gene by `annotation_id:local_id`, optionally pinned to one transcript. */
 export interface SequencesLocus {

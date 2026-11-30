@@ -16,6 +16,7 @@ import {
   FASTA_TRANSCRIPT_CHOICES,
   MAX_SEQUENCES_BUFFER_BP,
   type SequencesDownloadParams,
+  usesFlank,
 } from "@/lib/genes/sequences-download"
 import { cn } from "@/lib/utils"
 
@@ -23,12 +24,14 @@ const SEQUENCE_OPTIONS: { id: SequenceAction; label: string }[] = [
   { id: "cds", label: "CDS" },
   { id: "transcript", label: "Transcript" },
   { id: "protein", label: "Protein" },
+  { id: "genomic", label: "Genomic" },
 ]
 
 const SEQUENCE_HELP: Record<SequenceAction, string> = {
   cds: "Coding sequence only (spliced CDS).",
   transcript: "Full transcript sequence, with optional flank.",
   protein: "Translated protein sequence from the CDS.",
+  genomic: "The whole transcript span on the genome, introns included, with optional flank.",
 }
 
 /** Sequence type, flank and exon coordinates: the options every FASTA item shares. */
@@ -73,7 +76,7 @@ export function SequenceOptions({
           </p>
         </div>
       ) : null}
-      {value.action === "transcript" ? (
+      {usesFlank(value.action) ? (
         <div className="flex items-center gap-2">
           <Label htmlFor={`${idPrefix}-buffer`} className="shrink-0 text-xs">
             Flank (bp)
@@ -98,6 +101,7 @@ export function SequenceOptions({
           </span>
         </div>
       ) : null}
+      {value.action === "genomic" ? null : (
       <div className="flex items-center gap-2">
         <Checkbox
           id={`${idPrefix}-exons`}
@@ -108,6 +112,7 @@ export function SequenceOptions({
           Include exon coordinates in the headers
         </Label>
       </div>
+      )}
     </div>
   )
 }

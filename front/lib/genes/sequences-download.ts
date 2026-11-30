@@ -11,6 +11,11 @@ import type {
 export const MAX_SEQUENCES_BUFFER_BP = 10_000
 
 /** The server never returns more than this many sequences from one download. */
+/** The sequence types a flank (`buffer_bp`) applies to: the transcript and the whole span with introns. */
+export function usesFlank(action: SequenceAction): boolean {
+  return action === "transcript" || action === "genomic"
+}
+
 export const MAX_FASTA_SEQUENCES = 5000
 
 /** Which transcript of each gene a gene-level download takes. The server's default is the longest. */
@@ -65,7 +70,7 @@ export function buildSequencesBody(
   }
   const action = params.action
   const buffer_bp =
-    action === "transcript" ? clampBufferBp(params.bufferBp) : 0
+    usesFlank(action) ? clampBufferBp(params.bufferBp) : 0
   return {
     action,
     loci,
@@ -87,7 +92,7 @@ export function buildLociBody(
     loci: localIds.map((id) => ({ locus_ref: `${annotationId}:${id}` })),
     ...(params.transcript ? { transcript: params.transcript } : {}),
     on_error: "skip",
-    buffer_bp: params.action === "transcript" ? clampBufferBp(params.bufferBp) : 0,
+    buffer_bp: usesFlank(params.action) ? clampBufferBp(params.bufferBp) : 0,
     include_exon_coords: Boolean(params.includeExonCoords),
   }
 }
@@ -109,7 +114,7 @@ export function buildQueryBody(
     ...(params.transcript ? { transcript: params.transcript } : {}),
     max_genes: MAX_FASTA_SEQUENCES,
     on_error: "skip",
-    buffer_bp: params.action === "transcript" ? clampBufferBp(params.bufferBp) : 0,
+    buffer_bp: usesFlank(params.action) ? clampBufferBp(params.bufferBp) : 0,
     include_exon_coords: Boolean(params.includeExonCoords),
   }
 }

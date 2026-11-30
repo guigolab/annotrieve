@@ -20,6 +20,7 @@ interface UIState {
     view: RightSidebarView
     data: {
       annotation?: any // For file-overview
+      geneContext?: import("@/lib/genes/sheet-context").GenesSheetContext // For file-overview, opened from Genes
       taxid?: string // For taxonomic-tree
       assemblyAccession?: string // For assemblies-list
       totalAnnotations?: number // For download-tsv

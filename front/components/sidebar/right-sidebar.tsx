@@ -65,6 +65,7 @@ export function RightSidebar() {
     return (
       <FileOverviewSidebar
         annotation={data.annotation}
+        geneContext={data.geneContext}
         open={isOpen}
         onOpenChange={(open) => !open && closeFileOverview()}
       />

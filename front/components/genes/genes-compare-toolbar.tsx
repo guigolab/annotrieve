@@ -161,7 +161,7 @@ export function GenesCompareToolbar({
         </Popover>
       ) : null}
       <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs text-muted-foreground" onClick={onClear}>
-        Clear selection
+        Clear pins
       </Button>
     </GenesViewToolbar>
   )

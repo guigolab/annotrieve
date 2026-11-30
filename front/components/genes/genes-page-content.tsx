@@ -1,21 +1,22 @@
 "use client"
 
-import { useCallback, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
+import { useRouter } from "next/navigation"
 
 import { GenesAnnotationsDownload } from "@/components/genes/genes-annotations-download"
 import { GenesCaveatLine, GenesCaveatPill } from "@/components/genes/genes-caveat"
 import { GenesCopyLink } from "@/components/genes/genes-copy-link"
-import { GenesCompareView } from "@/components/genes/genes-compare-view"
 import { GenesEmptyState } from "@/components/genes/genes-empty-state"
 import { GenesErrorAlert } from "@/components/genes/genes-error-alert"
 import { GenesAnnotationsView } from "@/components/genes/genes-annotations-view"
 import { GenesTaxonomyView } from "@/components/genes/genes-taxonomy-view"
 import { GenesPrefixSheet } from "@/components/genes/genes-prefix-sheet"
+import { RightSidebar } from "@/components/sidebar/right-sidebar"
 import { GenesQueryBarConnected } from "@/components/genes/genes-query-bar"
-import { GenesSelectionDownload } from "@/components/genes/genes-selection-download"
+import { GenesGetSequences } from "@/components/genes/genes-get-sequences"
+import { GenesPinFloatingButton } from "@/components/genes/genes-pin-floating-button"
 import { GenesTabs } from "@/components/genes/genes-tabs"
 import { GenesZeroHitsBanner } from "@/components/genes/genes-zero-hits-banner"
-import { useCompareStore } from "@/lib/genes/compare-store"
 import { SCOPE_CELL_TAXID } from "@/lib/genes/filters"
 import { useListIntent } from "@/lib/genes/list-intent"
 import { useGeneSetActions } from "@/lib/hooks/use-gene-set-input"
@@ -26,20 +27,20 @@ import { cn } from "@/lib/utils"
 /** What the points card adds when it opens the list. */
 type ListOpts = { lengthRange?: { min: number; max: number } | null }
 
-const IDLE_SUMMARY =
-  "Find where gene names appear across the annotations, then list them and compare gene models."
+const DESCRIPTION =
+  "Explore and download genome annotations that contain a gene set across the eukaryotic taxonomy."
 
 /**
  * Client entry of the Genes page. It reads the URL (`useSearchParams`), so the route's
  * `page.tsx` renders it inside a Suspense boundary.
  *
- * Four tabs under one query: Presence and Length (clades × genes), Annotations (the GFFs) and
- * Selection (the gene models ticked there). Each tab has its own toolbar, help and download.
+ * Three tabs under one query: Presence and Length (clades × genes) and Annotations (the GFFs).
+ * Each tab has its own toolbar, help and download. Pinned genes are compared on `/genes/compare`.
  */
 export function GenesPageContent() {
   const explorer = useGenesExplorer()
   const geneSet = useGeneSetActions()
-  const pinCount = useCompareStore((s) => s.pins.length)
+  const router = useRouter()
   const [editorOpenSignal, setEditorOpenSignal] = useState(0)
 
   const { setCoverage, termCount, setView, patchListFilters, setKeep } = explorer
@@ -47,6 +48,13 @@ export function GenesPageContent() {
 
   // `openPrefix` takes an optional seed; never let a click event leak into it.
   const onOpenPrefix = useCallback(() => openPrefix(), [openPrefix])
+
+  const onAddNames = useCallback(
+    (names: string[]) => {
+      commitNames(names)
+    },
+    [commitNames],
+  )
 
   const onApplyText = useCallback(
     (names: string[]) => commitNames(names, { replace: true }),
@@ -64,9 +72,13 @@ export function GenesPageContent() {
     [setCoverage, termCount],
   )
 
-  const onGoToAnnotations = useCallback(() => {
-    setView("annotations")
-  }, [setView])
+  const onOpenCompare = useCallback(() => router.push("/genes/compare"), [router])
+
+  // Old links to the Selection tab land on the compare page.
+  const legacySelection = explorer.view === "selection"
+  useEffect(() => {
+    if (legacySelection) router.replace("/genes/compare")
+  }, [legacySelection, router])
 
   /** "List these" in the points card: the annotations of that clade that have that name. */
   const onOpenCell = useCallback(
@@ -138,18 +150,21 @@ export function GenesPageContent() {
         {updating ? "Updating results…" : ""}
       </p>
 
-      <header className="z-10 shrink-0 border-b border-border/60 bg-background/95 supports-[backdrop-filter]:bg-background/75 backdrop-blur-sm">
-        <div
-          className={cn(
-            "mx-auto flex w-full max-w-[1400px] flex-col gap-2 px-3 pt-2 sm:px-4 lg:px-6",
-            explorer.showResults ? "pb-0" : "pb-2",
-          )}
-        >
-          <h1 className="sr-only">Genes</h1>
-          {!explorer.showResults ? (
-            <p className="text-sm text-muted-foreground">{IDLE_SUMMARY}</p>
-          ) : null}
+      <div
+        className={cn(
+          "mx-auto flex min-h-0 w-full max-w-[1400px] flex-1 flex-col gap-3 px-3 py-3 sm:px-4 lg:px-6",
+          !explorer.showResults && "overflow-y-auto",
+        )}
+      >
+        <div className="shrink-0">
+          <h1 className="text-xl font-semibold leading-tight">Genes</h1>
+          <p className="text-sm text-muted-foreground">{DESCRIPTION}</p>
+        </div>
 
+        <section
+          aria-label="Gene search"
+          className="z-10 shrink-0 space-y-2 rounded-xl border border-border bg-card p-3"
+        >
           <GenesQueryBarConnected
             onQueryTextChange={geneSet.setQueryText}
             onCommitDraft={geneSet.commitDraft}
@@ -161,6 +176,7 @@ export function GenesPageContent() {
             onApplyText={onApplyText}
             onPreparePrefixDraft={geneSet.setQueryText}
             onRemoveName={geneSet.removeName}
+            onAddNames={onAddNames}
             onRemoveZeroHits={geneSet.removeZeroHitNames}
             onClearAll={geneSet.clearAll}
             includeTaxa={explorer.includeTaxa}
@@ -180,56 +196,54 @@ export function GenesPageContent() {
               onRemove={geneSet.removeZeroHitNames}
             />
           ) : null}
+        </section>
 
-          {explorer.showResults ? (
-            <GenesTabs
-              view={explorer.view}
-              onViewChange={setView}
-              counts={{
-                annotations: listPipeline
-                  ? { shown: listPipeline.visibleTotal, total: explorer.overviewAnnotationTotal }
-                  : { shown: explorer.overviewAnnotationTotal, total: explorer.overviewAnnotationTotal },
-                selection: pinCount,
-              }}
-              trailing={
-                <>
-                  <GenesCaveatPill />
-                  <GenesCopyLink />
-                </>
-              }
-            />
-          ) : null}
-        </div>
-      </header>
-
-      {explorer.treeError && (
-        <GenesErrorAlert
-          title="Could not load the taxonomy"
-          message={explorer.treeError}
-          onRetry={explorer.refetchTree}
-        />
-      )}
-      {explorer.errorMessage && (
-        <GenesErrorAlert
-          message={explorer.errorMessage}
-          onRetry={explorer.refetch}
-        />
-      )}
-
-      <div
-        className={cn(
-          "flex min-h-0 flex-1 flex-col overflow-hidden",
-          !explorer.showResults && "overflow-y-auto",
+        {explorer.treeError && (
+          <GenesErrorAlert
+            className="mx-0 mt-0"
+            title="Could not load the taxonomy"
+            message={explorer.treeError}
+            onRetry={explorer.refetchTree}
+          />
         )}
-      >
+        {explorer.errorMessage && (
+          <GenesErrorAlert
+            className="mx-0 mt-0"
+            message={explorer.errorMessage}
+            onRetry={explorer.refetch}
+          />
+        )}
+
         {explorer.showResults ? (
-          <div
-            role="tabpanel"
-            id={`genes-panel-${explorer.view}`}
-            aria-labelledby={`genes-tab-${explorer.view}`}
-            className="mx-auto flex min-h-0 w-full max-w-[1400px] flex-1 flex-col overflow-hidden px-3 sm:px-4 lg:px-6"
+          <section
+            aria-label="Results"
+            className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-background"
           >
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="shrink-0 border-b border-border px-3 pt-1 sm:px-4">
+              <GenesTabs
+                view={explorer.view}
+                onViewChange={setView}
+                counts={{
+                  annotations: listPipeline
+                    ? { shown: listPipeline.visibleTotal, total: explorer.overviewAnnotationTotal }
+                    : { shown: explorer.overviewAnnotationTotal, total: explorer.overviewAnnotationTotal },
+                }}
+                trailing={
+                  <>
+                    <GenesCaveatPill />
+                    <GenesCopyLink />
+                    <GenesGetSequences terms={explorer.adapterTerms} pipeline={explorer.annotationsPipeline} />
+                  </>
+                }
+              />
+            </div>
+            <div
+              role="tabpanel"
+              id={`genes-panel-${explorer.view}`}
+              aria-labelledby={`genes-tab-${explorer.view}`}
+              className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 sm:px-4"
+            >
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
               {isMatrixView(explorer.view) ? (
                 <GenesTaxonomyView
                   view={explorer.view}
@@ -295,7 +309,7 @@ export function GenesPageContent() {
                     sortDir: explorer.sortDir,
                     onSortChange: explorer.setSort,
                   }}
-                  onOpenSelection={() => setView("selection")}
+                  onOpenSelection={onOpenCompare}
                   download={
                     <GenesAnnotationsDownload
                       adapter={explorer.adapter}
@@ -308,21 +322,16 @@ export function GenesPageContent() {
                   }
                 />
               ) : null}
-
-              {explorer.view === "selection" ? (
-                <GenesCompareView
-                  className="h-full min-h-0"
-                  onGoToAnnotations={onGoToAnnotations}
-                  download={<GenesSelectionDownload />}
-                />
-              ) : null}
+              </div>
             </div>
-          </div>
+          </section>
         ) : (
           <GenesEmptyState onExample={geneSet.applyExample} />
         )}
       </div>
 
+      <RightSidebar />
+      <GenesPinFloatingButton />
       <GenesPrefixSheet
         open={geneSet.prefixSheet.open}
         onClose={geneSet.cancelPrefix}

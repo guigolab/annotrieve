@@ -154,6 +154,8 @@ export function useGenesUrlSync(
   useEffect(() => {
     if (!state.ready || !hydratedRef.current) return
     if (pathname !== basePathRef.current) return
+    // A legacy `view=selection` link is on its way to /genes/compare: do not rewrite its URL.
+    if (state.view === "selection") return
     const qs = buildGenesQueryString(state)
     const current = searchParams.toString()
     if (qs === current) {

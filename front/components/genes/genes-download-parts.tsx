@@ -13,6 +13,7 @@ import type { SequenceAction } from "@/lib/api/xrefs-types"
 import { describeJob, useDownloadJob, type DownloadJob } from "@/lib/genes/download-job"
 import {
   clampBufferBp,
+  FASTA_TRANSCRIPT_CHOICES,
   MAX_SEQUENCES_BUFFER_BP,
   type SequencesDownloadParams,
 } from "@/lib/genes/sequences-download"
@@ -35,10 +36,13 @@ export function SequenceOptions({
   value,
   onChange,
   idPrefix,
+  withTranscript = false,
 }: {
   value: SequencesDownloadParams
   onChange: (next: SequencesDownloadParams) => void
   idPrefix: string
+  /** Offer the choice of transcript per gene (gene-level downloads, not pinned models). */
+  withTranscript?: boolean
 }) {
   const [bufferDraft, setBufferDraft] = useState(String(value.bufferBp ?? 0))
   return (
@@ -54,6 +58,21 @@ export function SequenceOptions({
         />
         <p className="text-xs leading-snug text-muted-foreground">{SEQUENCE_HELP[value.action]}</p>
       </div>
+      {withTranscript ? (
+        <div className="space-y-1.5">
+          <GenesSegmentedControl
+            label="Transcript per gene"
+            value={value.transcript ?? "longest"}
+            onChange={(transcript) => onChange({ ...value, transcript })}
+            stretch
+            size="sm"
+            options={FASTA_TRANSCRIPT_CHOICES.map((c) => ({ id: c.id, label: c.label }))}
+          />
+          <p className="text-xs leading-snug text-muted-foreground">
+            {FASTA_TRANSCRIPT_CHOICES.find((c) => c.id === (value.transcript ?? "longest"))?.help}
+          </p>
+        </div>
+      ) : null}
       {value.action === "transcript" ? (
         <div className="flex items-center gap-2">
           <Label htmlFor={`${idPrefix}-buffer`} className="shrink-0 text-xs">
@@ -162,8 +181,12 @@ export function FastaJobPanel() {
   return <JobPanel job={job} onCancel={cancel} onDismiss={dismiss} />
 }
 
-/** "2 FASTA downloads left today", only when it is getting low (null otherwise). */
-export function useFastaQuotaNote(open: boolean): string | null {
+/**
+ * "2 FASTA downloads left today", only when it is getting low (null otherwise). A download of at
+ * most `free_max_genes` sequences does not use the daily quota, so pass its `size` (sequences, or
+ * null when unknown) to leave the note out for it.
+ */
+export function useFastaQuotaNote(open: boolean, size: number | null = null): string | null {
   const phase = useDownloadJob((s) => s.job.phase)
   const quota = useQuery({
     queryKey: ["genes-download-quota", phase],
@@ -173,6 +196,8 @@ export function useFastaQuotaNote(open: boolean): string | null {
     queryFn: ({ signal }) => getDownloadQuota({ signal }),
   })
   const left = quota.data?.remaining
+  const free = quota.data?.free_max_genes ?? 0
+  if (size != null && free > 0 && size <= free) return null
   if (left == null || left > 2) return null
   return left === 0 ? "No FASTA downloads left today from this address." : `${left} FASTA download${left === 1 ? "" : "s"} left today.`
 }

@@ -282,6 +282,8 @@ export interface DownloadQuota {
   resets_at: number | null
   active: number
   max_active: number
+  /** A download of at most this many genes and sequences does not use the daily quota (0 = none). */
+  free_max_genes?: number
 }
 
 /** Fixed log-size buckets shared by every `/distributions` cell. */

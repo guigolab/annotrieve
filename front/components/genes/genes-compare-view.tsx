@@ -27,7 +27,7 @@ interface GenesCompareViewProps {
   className?: string
 }
 
-/** Selection: the gene models ticked in Annotations, drawn side by side ("Gene structures"). */
+/** Compare: the pinned gene models, drawn side by side ("Gene structures"). */
 export function GenesCompareView({ onGoToAnnotations, download, className }: GenesCompareViewProps) {
   const pins = useCompareStore((s) => s.pins)
   const unpin = useCompareStore((s) => s.unpin)
@@ -78,11 +78,11 @@ export function GenesCompareView({ onGoToAnnotations, download, className }: Gen
       <GenesStateCard
         className={className}
         icon={<Pin />}
-        title="Nothing selected yet"
-        hint="In Annotations, tick a row, or tick a gene's header to take it from every listed annotation. The models show here side by side."
+        title="Nothing pinned yet"
+        hint="Open an annotation from the Genes page, search its genes and pin them. Pinned gene models show here side by side."
         action={
           <Button type="button" variant="outline" size="sm" className="h-9" onClick={onGoToAnnotations}>
-            Go to Annotations
+            Go to Genes
           </Button>
         }
       />

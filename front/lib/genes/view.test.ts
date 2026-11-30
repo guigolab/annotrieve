@@ -48,3 +48,11 @@ describe("isMatrixView", () => {
     assert.deepEqual(GENES_VIEWS.filter(isMatrixView), ["presence", "length"])
   })
 })
+
+describe("TAB_VIEWS", () => {
+  it("leaves out the legacy selection view, which still parses", async () => {
+    const { TAB_VIEWS, parseView } = await import("./view")
+    assert.deepEqual([...TAB_VIEWS], ["presence", "length", "annotations"])
+    assert.equal(parseView("selection"), "selection")
+  })
+})

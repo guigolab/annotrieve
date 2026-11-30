@@ -298,6 +298,8 @@ export function listAnnotationGenes(
   annotationId: string,
   params?: {
     names?: string[] | string | null
+    /** One stem (3+ characters, no `*`): genes whose symbol or alias starts with it. */
+    prefix?: string | null
     match?: HitsMatch
     limit?: number
     offset?: number
@@ -322,6 +324,7 @@ export function listAnnotationGenes(
     `/annotations/${encodeURIComponent(annotationId)}/genes`,
     {
       names,
+      prefix: params?.prefix || undefined,
       match: params?.match,
       limit: params?.limit,
       offset: params?.offset,

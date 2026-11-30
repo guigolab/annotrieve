@@ -45,6 +45,8 @@ interface GenesTaxaPopoverProps {
   onApply: (includeTaxa: SelectedTaxon[], excludeTaxa: SelectedTaxon[]) => void
   disabled?: boolean
   className?: string
+  /** A muted word before the scope ("Search in"); replaces the globe icon. */
+  label?: string
 }
 
 export function GenesTaxaPopover({
@@ -53,6 +55,7 @@ export function GenesTaxaPopover({
   onApply,
   disabled,
   className,
+  label,
 }: GenesTaxaPopoverProps) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
@@ -133,7 +136,11 @@ export function GenesTaxaPopover({
           title={`Scope: ${scopeLabel}`}
           aria-label={`Scope: ${scopeLabel}`}
         >
-          <Globe className="h-4 w-4 shrink-0" aria-hidden />
+          {label ? (
+            <span className="shrink-0">{label}</span>
+          ) : (
+            <Globe className="h-4 w-4 shrink-0" aria-hidden />
+          )}
           <span className="min-w-0 truncate text-foreground">{scopeLabel}</span>
           <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
         </button>

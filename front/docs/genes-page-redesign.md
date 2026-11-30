@@ -1,5 +1,11 @@
 # Genes page redesign: reference spec (v1)
 
+> **Rev 6 (2026-11-30): layout and flow changed.** The page has a title, a search card and a results card; the
+> Annotations tab groups rows under collapsed species and opens the shared annotation sheet (replacing the gene
+> drawer, §6.6); pinned genes are compared on their own page, `/genes/compare` (replacing the Compare tab, §7).
+> Where this file contradicts [`genes-page-plan.md`](genes-page-plan.md) or `PRODUCT.md`, those win. Sections
+> not named here are unchanged.
+>
 > Status: **complete** (rev 5, P0–P7). Reference for the refactor of `app/genes/page.tsx`. Do not contradict
 > **§13 Decisions** without amending it. Anything beyond v1 is in §15 *Later / not planned*.
 >
@@ -14,7 +20,7 @@ Contents
 4. [The query bar](#4-the-query-bar)
 5. [View: Distribution](#5-view-distribution)
 6. [View: Annotations](#6-view-annotations)
-7. [View: Compare](#7-view-compare)
+7. [Compare page](#7-compare-page-rev-6-replaces-the-compare-tab)
 8. [State and URL](#8-state-and-url)
 9. [Touch / keep / delete](#9-touch--keep--delete)
 10. [Visual rules](#10-visual-rules)
@@ -71,28 +77,31 @@ Goals: one view per job with only its own controls; one place to change the quer
 ## 3. Overview: one query, three views
 
 ```
-┌───────────────────────────────────────────────────────────────────────────┐
-│ QUERY BAR  [ add genes… ]  Genes: BRCA1, TP53 +10 ▾     Scope: Eukaryota ▾ │
-├───────────────────────────────────────────────────────────────────────────┤
-│ [ Distribution ]  [ Annotations ]  [ Compare (3) ]                         │
-├───────────────────────────────────────────────────────────────────────────┤
-│ full-width view with only its own controls                                │
-│ (Annotations only: gene drawer on the right)                              │
-└───────────────────────────────────────────────────────────────────────────┘
+Genes                                                    (title)
+One line: what the page does, and that it is name match, not orthology
+
+┌ Search card ──────────────────────────────────────────────────────────┐
+│ [ chips … add genes… ]  [ Search in: All eukaryotes ▾ ]  [ Search ]     │
+│ inline prefix suggestions · caveat line                                  │
+└────────────────────────────────────────────────────────────────────────┘
+┌ Results card ─────────────────────────────────────────────────────────┐
+│ Presence | Length | Annotations 2,710 of 4,193              🔗          │
+│ the view, with only its own controls                                     │
+└────────────────────────────────────────────────────────────────────────┘
+                                                      (bottom-right) 📌 3
 ```
 
-- **Query** (global): genes and scope. `/hits` is fetched once; switching views never refetches.
-- **Distribution**: the heatmap. Default after a search.
-- **Annotations**: the annotation list, plus the gene drawer (browse genes of one annotation).
-- **Compare**: transcript tracks of pinned genes.
+- **Query** (global): genes and scope, in the search card. `/hits` is fetched once; switching views never refetches.
+- **Presence** and **Length**: the clade × gene matrices.
+- **Annotations**: annotations grouped under species, collapsed. A row opens the annotation sheet (§6.6).
+- **Compare** is a separate page, `/genes/compare` (§7), reached from the floating pin button (always visible,
+  accent, bottom-right, badge with the pin count), from the toast after pinning, and from the sheet. No navbar entry.
 
-**Flow.** The only path is
+**Flow.**
 
 ```
-Distribution (heatmap) ──show only──▶ Annotations (list) ──pin──▶ Compare
+Presence / Length ──show only──▶ Annotations ──open──▶ sheet (search genes, pin, FASTA) ──▶ /genes/compare
 ```
-
-There is **no direct path from the heatmap to Compare**.
 
 ---
 
@@ -257,32 +266,28 @@ Only: Primates ✕   Only genes: BRCA1, TP53 (all) ✕                          
 - **Pipeline order** (document in code): `scope (query) → list filters → sources → coverage → keep →
   search → sort` (group always none). Filters run before Keep, so "latest" means "latest of those that match".
 
-### 6.3 Table
+### 6.3 Table (rev 6.1)
 
-Full width, virtualized vertically (variable heights, `useVariableVirtualWindow`) and horizontally for gene
-columns (`useVirtualColumns`); sticky column header; sticky left columns (checkbox, species).
+Full width, virtualized vertically (`useVariableVirtualWindow`), sticky header, `role="treegrid"`, a CSS grid
+(species column grows, the rest are fixed).
 
-| Column | Notes |
+**One row per species, standing for its best annotation** (the first one listed for it). Columns:
+
+| Column | Content |
 |---|---|
-| ☐ | Row checkbox; header tri-state selects all filtered rows |
-| Organisms | Source color dot + italic name |
-| Assembly | `assemblyName ?? annotationId`, muted |
-| Release | `formatReleaseDate` |
-| Cov | `k/N` numbers only |
-| *Gene columns* | One per active gene, ordered by prevalence: ● present / ○ absent (`text-primary` / muted). Header = gene name (always horizontal, truncated; column width 72–96px via `annotationsGeneColumnWidth`; heatmap may still rotate) and clickable to select the column |
+| Species · assembly | italic species, assembly below, and a `+N more ▸` chip when the species has other annotations |
+| Source | dot **and name** ("Ensembl", "RefSeq", "GenBank"); never colour alone |
+| Released | release date |
+| Your genes | one square per gene, in typed order: ■ found, ▢ alias only, · not found, plus "k of N"; the header carries the legend and a tooltip names each gene. Above 8 genes: a bar and "k of N" |
+| *One gene*: length · copies | the gene's length with a bar (scaled to the list's 95th percentile) and `×copies` |
 
-- Row click (outside the checkbox) opens the drawer (§6.6). Present ● opens the drawer and expands that gene; absent cells stay inert. Pin from the drawer gene row (or the subject-gene row pin), not from the matrix cell.
-- **Pin button** on each row when the list has exactly one subject gene (§7.2).
-- Zero rows: `No annotations match` + `Reset`. Row height 40px; group header 32px.
-
-**Sticky group headers.** Taxonomic **labels, not folders** (no expand/collapse): a row such as `Primates · 210
-annotations · 180 species` above the group's annotations. While you scroll through a group its header stays pinned
-under the column header, then the next one pushes it away.
-
-- Rows are a flat sorted list (no taxonomic group headers).
-- Implementation: rows are absolutely positioned in a virtual window, so CSS `sticky` does not work across windowed
-  rows. Render the current group's header as an overlay computed from the first visible row, plus real header rows
-  in the flow (`aria-hidden` on the overlay).
+- Any row opens the annotation sheet (§6.6). The `+N more` chip opens the species' other annotations under it
+  (the rest of the listed ones, then the ones "best per species" left out), indented, each opening the sheet too.
+  "All annotations" uses the same grouping.
+- **FASTA icon** at the end of each row: downloads the genes of your set that the annotation has
+  (`POST /downloads` with `query: { names, annotation_ids: [id] }`). Disabled when it has none. It never opens the sheet.
+- No checkboxes: pinning happens in the sheet and in the toolbar's "Pin genes" menu.
+- Zero rows: `No annotations match` + `Reset`.
 
 ### 6.4 List filters (what selection and the heatmap produce)
 
@@ -309,68 +314,65 @@ Same gestures, same reducer and same bar as §5.3. In the table:
 - **Columns** = genes → `Show only` (with `Match: any | all`) maps to the *Genes* dimension.
 - Heatmap-style cell selection is not used here (present cells open a gene in the drawer instead). Filters apply in place (no view switch).
 
-### 6.6 Gene drawer (gene-focused from the matrix)
+### 6.6 Annotation sheet (rev 6; replaces the gene drawer)
 
-Right-side **non-modal** sheet (~560px; full-screen below `lg`); the table stays visible. Store field is
-`drawer: { annotationId, localId, species, source } | null` (not a three-level panel stack).
+The shared `FileOverviewSidebar` (right-side sheet, `min(800px, 90vw)`), opened from a row with
+`openRightSidebar("file-overview", { annotation, geneContext })`. `RightSidebar` is mounted on the Genes page.
 
 ```
-┌ Homo sapiens                    Open ↗  ✕ ┐
-│ ● Ensembl · GRCh38                        │
-│ cf8c21fc…                                 │
-│ [optional: N genes share this locus · IDs]│
-│ BRCA1  [pin]                              │
-│ locus · length · strand · source id       │
-│ transcripts / xrefs…                      │
-└───────────────────────────────────────────┘
+┌ Homo sapiens ↗                     [Files ▾] [More] [✕] ┐
+│ GRCh38.p14 ↗                                            │
+│ 8c81bbe9…  ⧉                                            │
+│ Overview | Genes                                        │
+├─────────────────────────────────────────────────────────┤
+│ [ TP53 ✕ BRCA1 ✕  add a gene or a prefix ]              │
+│ 3 genes for 3 names            [Pin all 3] [FASTA for 3]│
+│ ▸ TP53  25.8 kb  17:7,661,779–7,687,546  [Pin] [FASTA]  │
+│ ▾ EGFR  … transcripts, cross-references                 │
+└─────────────────────────────────────────────────────────┘
 ```
 
-- **Header:** species, source color + label · assembly, mono `annotationId`, Open↗, Close.
-- **Matrix cell (●)** opens an anchored **gene detail popover** (not URL-synced); the drawer stays row-oriented for now.
-  Row open without `localId` still shows “Click a filled gene cell…”.
-- Same-locus duplicates (identical `seqid/start/end/strand` among name matches) share one panel with a chooser;
-  switching updates `localId` so GFF/xrefs/pin follow the chosen `source_gene_id`.
-- Pin on the gene-detail chrome (`togglePin`). Transcript drawing (`streamAnnotationGff`) unchanged.
-- Keyboard: `↑/↓` updates the drawer annotation; `Enter` opens; `Esc` closes and returns focus to the row.
-- URL: `ann` (and `gene`). Opening pushes history; closing goes back.
+- **Header:** organism, assembly, annotation ID with copy; a **Files** menu (source GFF, BGZip, genome browser);
+  **More** (contigs, JSON, copy URLs); close. Opens on **Genes** from the Genes page, on **Overview** elsewhere.
+- **Genes tab** (`genes-sheet-genes-tab.tsx`): starts on the page's names for that annotation. Typing 3+ characters
+  searches by prefix (`GET /annotations/{id}/genes?prefix=`, symbol or alias); Enter adds an exact name. Rows expand to
+  `GenesAnnotationDetail` (transcript tracks, cross-references). **Pin** / **Pin all** use the compare store;
+  **FASTA** (per gene, and for the listed genes) uses `POST /downloads` with a dry-run estimate and the quota note.
+- Overview keeps its four sections unchanged.
 
 ### 6.7 Download
 
-One **Download TSV** button on the Annotations toolbar acting on the **post-pipeline filtered list** (use *Show
-only* to narrow first). Client-side via `hitsToTsv`, cap `GENES_TSV_DOWNLOAD_CAP` (10,000) with a visible
-"first N" note. Dual all/selection download and the GFF stub menu were removed in P4. The heatmap export lives
-in the Distribution toolbar (§5.1).
+**Download list** (Annotations toolbar) acts on the **post-pipeline filtered list** (use *Show only* to narrow first):
+
+- **Annotation list**: TSV, client-side via `hitsToTsv`, cap `GENES_TSV_DOWNLOAD_CAP` (10,000) with a visible "first N" note.
+- **Sequences (FASTA)**: one sequence per gene of the set in each listed annotation
+  (`query: { names, annotation_ids: <listed> }`). Options: CDS / Transcript (flank) / Protein, transcript per gene
+  (Longest, Longest CDS, All), exon coordinates. A dry run shows the count first; over **5,000 sequences** the form
+  says so, asks to narrow the list, and does not offer the download. Measured: 995 genes, 993 sequences, 1.3 MB
+  (242 KB gzipped), about 10 minutes with an empty queue; the file arrives as `.fa.gz`.
+- **Gene coordinates**: one row per matched gene.
+
+The same FASTA form is used by the row icon (§6.3) and by the sheet's Genes tab (per gene and for the listed genes).
+The heatmap export lives in the Distribution toolbar (§5.1).
 
 ---
 
-## 7. View: Compare
+## 7. Compare page (rev 6; replaces the Compare tab)
 
-Purpose: compare transcript structures of pinned genes. Full width. Fed only from the Annotations view.
+Purpose: compare transcript structures of pinned genes. Route `/genes/compare`, its own title and back link.
 
-### 7.1 Layout
+- Reuses `GenesCompareView` (tracks and table, grouping, feature filter, zoom, transcript picker, Clear pins with
+  Undo, Download FASTA). Pins persist in `localStorage` (`annotrieve.genes.selection`), cap `MAX_PINS` (40).
+- Empty state: "Nothing pinned yet", how to pin from an annotation, and a button back to Genes.
+- Reached from the floating pin button on the Genes page, the "Open compare" toast, and the sheet. There is no
+  navbar entry. Old `?view=selection` links redirect here.
+- The compare page reads pins from storage only; whether it should also read `sel=` is open.
 
-```
-Compare · 3 pinned                    Transcript: ( Longest | Choose per track )         [Clear]  [Add genes →]
-Homo sapiens     BRCA1   ▇▇▇▇──▇▇──▇▇▇▇▇      NM_007294 ▾    ✕
-Mus musculus     Brca1   ▇▇▇──▇▇▇─▇▇▇          NM_009764 ▾    ✕
-```
+### 7.1 How genes get pinned
 
-- Tracks: `GenesCompareTracks` with a shared bp ruler, vertical grid lines, zoom (−/+), and All / Exons / CDS
-  feature filter. Per-track download opens a stub popover (export handlers TBD). Compact centered labels sit on
-  each track; GFF resolution and longest / choose-per-track unchanged.
-- **Default = longest transcript** (`pickLongestTranscript`; `transcriptId: null` already resolves to it).
-- **No cap on pins.** Remove `COMPARE_PIN_CAP`; `pinGene` never refuses. The view is a plain list of tracks.
-- `Add genes →` returns to Annotations with the previous filters intact. The empty state explains how to pin. The
-  tab shows a badge with the pin count.
-- `Clear` → toast `Cleared 3 pins · Undo`. Pins are in memory only.
-
-### 7.2 How genes get pinned
-
-- **From the drawer**: pin button on a gene row (existing).
-- **From the list**: when exactly one *subject gene* exists — `listFilters.includeNames.length === 1`, else
-  `activeNames.length === 1` (`subjectGeneName`) — each row shows a pin button. It resolves the gene in that
-  annotation with `listAnnotationGenes(names=[gene])` (spinner on the button) and pins it. With several subject
-  genes, open the drawer.
+- **From the sheet's Genes tab**: Pin on a row, or Pin all for the listed genes.
+- **From the list**: "Pin genes" in the Annotations toolbar takes a gene from every listed annotation that has it
+  (longest transcript each).
 - Never directly from the heatmap.
 
 ---

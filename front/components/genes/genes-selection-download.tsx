@@ -16,7 +16,7 @@ import { useCompareStore } from "@/lib/genes/compare-store"
 import { useDownloadJob } from "@/lib/genes/download-job"
 import { buildSequencesBody, type SequencesDownloadParams } from "@/lib/genes/sequences-download"
 
-/** "Download selection": the sequences of the selected gene models. */
+/** "Download selection": the sequences of the pinned gene models. */
 export function GenesSelectionDownload() {
   const [open, setOpen] = useState(false)
   const pins = useCompareStore((s) => s.pins)
@@ -24,7 +24,6 @@ export function GenesSelectionDownload() {
   const busy = useDownloadJob((s) => s.job.phase === "active")
   const startDownload = useDownloadJob((s) => s.start)
   const [seq, setSeq] = useState<SequencesDownloadParams>({ action: "cds" })
-  const quotaNote = useFastaQuotaNote(open)
 
   const body = useMemo(() => buildSequencesBody(pins, resolved, seq), [pins, resolved, seq])
   const estimate = useQuery({
@@ -35,11 +34,12 @@ export function GenesSelectionDownload() {
     queryFn: ({ signal }) => estimateDownload(body!, { signal }),
   })
   const n = estimate.data?.n_genes ?? estimate.data?.n_genes_at_least
+  const quotaNote = useFastaQuotaNote(open, n ?? null)
 
   return (
     <GenesDownloadButton
-      label="Download selection"
-      context={`${pins.length} selected gene model${pins.length === 1 ? "" : "s"}, as drawn here.`}
+      label="Download FASTA"
+      context={`${pins.length} pinned gene model${pins.length === 1 ? "" : "s"}, as drawn here.`}
       disabled={!pins.length}
       open={open}
       onOpenChange={setOpen}

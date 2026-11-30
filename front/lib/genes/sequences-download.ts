@@ -5,14 +5,27 @@ import type {
   SequenceAction,
   DownloadBody,
   SequencesLocus,
+  TranscriptPreset,
 } from "@/lib/api/xrefs-types"
 
 export const MAX_SEQUENCES_BUFFER_BP = 10_000
+
+/** The server never returns more than this many sequences from one download. */
+export const MAX_FASTA_SEQUENCES = 5000
+
+/** Which transcript of each gene a gene-level download takes. The server's default is the longest. */
+export const FASTA_TRANSCRIPT_CHOICES: { id: TranscriptPreset; label: string; help: string }[] = [
+  { id: "longest", label: "Longest", help: "The longest transcript of each gene." },
+  { id: "longest_cds", label: "Longest CDS", help: "The transcript with the longest coding sequence." },
+  { id: "all", label: "All", help: "Every transcript of each gene, one sequence each." },
+]
 
 export interface SequencesDownloadParams {
   action: SequenceAction
   bufferBp?: number
   includeExonCoords?: boolean
+  /** Gene-level downloads only (loci and queries); pinned models carry their own transcript. */
+  transcript?: TranscriptPreset
 }
 
 export function triggerBlobDownload(blob: Blob, filename: string): void {
@@ -58,6 +71,45 @@ export function buildSequencesBody(
     loci,
     on_error: "skip",
     buffer_bp,
+    include_exon_coords: Boolean(params.includeExonCoords),
+  }
+}
+
+/** A `/downloads` body for genes of one annotation, from their `local_id`s. */
+export function buildLociBody(
+  annotationId: string,
+  localIds: readonly number[],
+  params: SequencesDownloadParams,
+): DownloadBody | null {
+  if (!localIds.length) return null
+  return {
+    action: params.action,
+    loci: localIds.map((id) => ({ locus_ref: `${annotationId}:${id}` })),
+    ...(params.transcript ? { transcript: params.transcript } : {}),
+    on_error: "skip",
+    buffer_bp: params.action === "transcript" ? clampBufferBp(params.bufferBp) : 0,
+    include_exon_coords: Boolean(params.includeExonCoords),
+  }
+}
+
+/**
+ * A `/downloads` body for the genes of a gene set in some annotations: one gene per name and
+ * annotation, picked by the server. `max_genes` makes an over-large request fail the count
+ * instead of being cut. Returns null with no names or no annotations.
+ */
+export function buildQueryBody(
+  names: readonly string[],
+  annotationIds: readonly string[],
+  params: SequencesDownloadParams,
+): DownloadBody | null {
+  if (!names.length || !annotationIds.length) return null
+  return {
+    action: params.action,
+    query: { names: [...names], annotation_ids: [...annotationIds], alias: "include" },
+    ...(params.transcript ? { transcript: params.transcript } : {}),
+    max_genes: MAX_FASTA_SEQUENCES,
+    on_error: "skip",
+    buffer_bp: params.action === "transcript" ? clampBufferBp(params.bufferBp) : 0,
     include_exon_coords: Boolean(params.includeExonCoords),
   }
 }

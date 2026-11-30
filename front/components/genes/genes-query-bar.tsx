@@ -36,6 +36,8 @@ export interface GenesQueryBarProps {
   onApplyText: (names: string[]) => void;
   onPreparePrefixDraft: (draft: string) => void;
   onRemoveName: (name: string) => void;
+  /** Add exact names to the gene set (from the prefix suggestions). */
+  onAddNames: (names: string[]) => void;
   onRemoveZeroHits: (names: string[]) => void;
   onClearAll: () => void;
   includeTaxa: SelectedTaxon[];
@@ -65,6 +67,7 @@ export function GenesQueryBar({
   onApplyText,
   onPreparePrefixDraft,
   onRemoveName,
+  onAddNames,
   onRemoveZeroHits,
   onClearAll,
   includeTaxa,
@@ -108,11 +111,12 @@ export function GenesQueryBar({
     focused && wildcard && tokens.length === 1 ? wildcard : null;
 
   return (
-    <div className={cn("relative min-w-0", className)}>
-      <div>
+    <div className={cn("min-w-0", className)}>
+      <div className="flex items-start gap-2">
+        <div className="relative min-w-0 flex-1">
         <div
           className={cn(
-            "flex min-h-9 items-center gap-2 rounded-md border border-border bg-background py-1 pl-2.5 pr-1 transition-shadow",
+            "flex min-h-10 items-center gap-2 rounded-md border border-border bg-background py-1 pl-2.5 pr-1 transition-shadow",
             "focus-within:ring-2 focus-within:ring-ring/40",
           )}
           onClick={(e) => {
@@ -267,12 +271,6 @@ export function GenesQueryBar({
               {nameCount}/{MAX_NAMES_GET}
             </span>
           ) : null}
-          <span className="h-5 w-px shrink-0 bg-border" aria-hidden />
-          <GenesTaxaPopover
-            includeTaxa={includeTaxa}
-            excludeTaxa={excludeTaxa}
-            onApply={onApplyTaxa}
-          />
           <GenesGeneSetEditor
             open={editorOpen}
             onOpenChange={setEditorOpen}
@@ -307,21 +305,42 @@ export function GenesQueryBar({
           />
         </div>
 
-        {atLimit ? (
-          <p className="mt-1 text-xs text-muted-foreground" role="status">
-            Gene limit reached ({MAX_NAMES_GET}). Remove a gene to add another.
-          </p>
-        ) : null}
-
         {previewToken ? (
           <GenesPrefixPreview
             token={previewToken}
             includeTaxids={includeTaxids}
             excludeTaxids={excludeTaxids}
             onPick={onOpenPrefix}
+            onAdd={onAddNames}
           />
         ) : null}
+        </div>
+
+        <GenesTaxaPopover
+          label="Search in"
+          className="h-10 gap-1.5 border border-border bg-background px-3"
+          includeTaxa={includeTaxa}
+          excludeTaxa={excludeTaxa}
+          onApply={onApplyTaxa}
+        />
+        <Button
+          type="button"
+          className="h-10 shrink-0 px-5"
+          title="Add what you typed to the gene set"
+          onClick={() => {
+            if (draftEmpty) inputRef.current?.focus();
+            else onCommitDraft();
+          }}
+        >
+          Search
+        </Button>
       </div>
+
+      {atLimit ? (
+        <p className="mt-1 text-xs text-muted-foreground" role="status">
+          Gene limit reached ({MAX_NAMES_GET}). Remove a gene to add another.
+        </p>
+      ) : null}
     </div>
   );
 }

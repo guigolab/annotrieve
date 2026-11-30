@@ -22,7 +22,7 @@ interface GenesAnnotationsDownloadProps {
   scopeTotal: number
 }
 
-/** "Download list": the listed annotations as a table, and their matched genes' coordinates. */
+/** "Export": the listed annotations as a table, and their matched genes' coordinates. FASTA is "Get sequences". */
 export function GenesAnnotationsDownload({
   adapter,
   pipeline,
@@ -43,7 +43,7 @@ export function GenesAnnotationsDownload({
 
   return (
     <GenesDownloadButton
-      label="Download list"
+      label="Export"
       context={pipeline ? `The ${n.toLocaleString()} annotation${n === 1 ? "" : "s"} listed now.` : undefined}
       disabled={!adapter}
       open={open}

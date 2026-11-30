@@ -35,13 +35,13 @@ export function GenesSelectionMenu({ genes, selectionOf, onToggle, pinCount }: G
       <PopoverTrigger asChild>
         <Button type="button" variant="outline" size="sm" className="h-8 shrink-0 gap-1.5 px-2.5">
           <Plus className="h-3.5 w-3.5" aria-hidden />
-          <span className="hidden sm:inline">Add to Selection</span>
+          <span className="hidden sm:inline">Pin genes</span>
           <ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="max-h-[min(70vh,28rem)] w-80 overflow-y-auto p-1.5">
         <p className="px-2 pb-1.5 pt-1 text-xs text-muted-foreground">
-          Take a gene from every listed annotation that has it, longest transcript each. Selection holds{" "}
+          Take a gene from every listed annotation that has it, longest transcript each. Pins hold{" "}
           {MAX_PINS} models ({pinCount} now). To add one annotation&apos;s gene, open its row.
         </p>
         <ul>
@@ -68,9 +68,9 @@ export function GenesSelectionMenu({ genes, selectionOf, onToggle, pinCount }: G
                   <span className="font-mono font-semibold uppercase">{g.name}</span>
                   <span className="ml-auto tabular-nums text-muted-foreground">
                     {sel.state === "all"
-                      ? `${sel.rows.toLocaleString()} in Selection · remove`
+                      ? `${sel.rows.toLocaleString()} pinned · remove`
                       : full
-                        ? "Selection is full"
+                        ? "Pins are full"
                         : `from ${sel.rows.toLocaleString()} listed${sel.adds < sel.rows ? ` · adds ${sel.adds}` : ""}`}
                   </span>
                 </button>

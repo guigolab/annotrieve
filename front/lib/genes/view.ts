@@ -3,6 +3,12 @@ export const GENES_VIEWS = ["presence", "length", "annotations", "selection"] as
 
 export type GenesView = (typeof GENES_VIEWS)[number]
 
+/**
+ * The tabs the page shows. "selection" stays a valid `view` value only so old links keep
+ * parsing; the page sends them to `/genes/compare`, where the pinned genes now live.
+ */
+export const TAB_VIEWS: readonly GenesView[] = GENES_VIEWS.filter((v) => v !== "selection")
+
 export const DEFAULT_VIEW: GenesView = "presence"
 
 /** What each tab is called on the page. */

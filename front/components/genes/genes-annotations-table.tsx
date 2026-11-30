@@ -1,51 +1,39 @@
 "use client"
 
-import { useCallback, useMemo, useRef, type KeyboardEvent, type ReactNode } from "react"
+import { useCallback, useMemo, useRef, type KeyboardEvent } from "react"
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from "lucide-react"
 
+import { GenesFastaPopover } from "@/components/genes/genes-fasta-popover"
 import { GeneGlyph } from "@/components/genes/genes-glyph"
+import { Checkbox } from "@/components/ui/checkbox"
 import type { ResolvedTerm } from "@/lib/genes/adapter"
 import type { AnnotationsSort, AnnotationsSortDir } from "@/lib/genes/annotations-controls"
 import { formatReleaseDate, sourceColor, sourceLabel } from "@/lib/genes/hits"
 import type { ScoredAnnotation } from "@/lib/genes/keep"
 import { formatBp } from "@/lib/genes/lengths"
-import { useVariableVirtualWindow, useVirtualColumns } from "@/lib/genes/virtual"
+import { buildQueryBody } from "@/lib/genes/sequences-download"
+import type { DisplayRow } from "@/lib/genes/species-rows"
+import { useVariableVirtualWindow } from "@/lib/genes/virtual"
 import type { OneGenePoint } from "@/lib/hooks/use-one-gene-columns"
 import { cn } from "@/lib/utils"
 
-const ROW_H = 44
-const SPECIES_W = 280
-const SPECIES_W_NARROW = 190
-const SOURCE_W = 104
-const RELEASE_W = 96
-/** Gene columns are as wide as the longest name, written horizontally (the table scrolls sideways). */
-const GENE_W_MIN = 32
-const GENE_W_MAX = 120
-const MONO_CHAR_W = 6.6
-
-/** One width for every gene column: the longest name fits on one line. */
-export function geneColumnWidth(names: readonly string[]): number {
-  const longest = names.reduce((m, n) => Math.max(m, n.length), 0)
-  return Math.round(Math.min(GENE_W_MAX, Math.max(GENE_W_MIN, longest * MONO_CHAR_W + 16)))
-}
-const LENGTH_W = 96
-const COPIES_W = 72
+const ROW_H = 48
+const CHECK_W = 36
+const SOURCE_W = 108
+const RELEASE_W = 92
+const GENES_W = 280
+const LENGTH_W = 224
+const FASTA_W = 40
 const CHEVRON_W = 32
-
-/** One line of the table: an annotation, or one of a species' other annotations ("+N more"). */
-export interface DisplayRow {
-  item: ScoredAnnotation
-  /** Shown under its species' row after "+N more". */
-  child?: boolean
-  /** On a species' row: how many other annotations it has, and whether they are open. */
-  more?: number
-  moreOpen?: boolean
-}
+/** Up to this many genes get one square each; more fall back to the "k of N" count and a bar. */
+const MAX_SQUARES = 8
+const MIN_W = 836
 
 interface GenesAnnotationsTableProps {
   rows: DisplayRow[]
+  /** The gene set, in the order typed: the "Your genes" squares follow it. */
   geneColumns: ResolvedTerm[]
-  /** One gene: Length and Copies instead of the match glyphs. */
+  /** One gene: its length and copies instead of the squares. */
   oneGene: boolean
   points: Map<string, OneGenePoint> | null
   sort: AnnotationsSort | null
@@ -53,13 +41,16 @@ interface GenesAnnotationsTableProps {
   onSortColumnClick: (key: AnnotationsSort) => void
   lengthSort: "asc" | "desc" | null
   onLengthSortClick: () => void
-  /** Open the detail panel on this annotation. */
+  /** Open the annotation sheet on this annotation. */
   onOpenRow: (item: ScoredAnnotation) => void
-  /** The annotation whose detail is open. */
-  openId: string | null
-  /** "+N more" under a species: show or hide its other annotations. */
-  onToggleMore: (speciesId: number) => void
-  narrow: boolean
+  /** Show or hide a species' other annotations. */
+  onToggleSpecies: (speciesId: number) => void
+  /** Ticked annotation ids: the rows "Get sequences" can narrow to. */
+  selected: ReadonlySet<string>
+  onToggleRow: (annotationId: string) => void
+  /** The header box: every listed annotation ticked, some, or none. */
+  allChecked: boolean | "indeterminate"
+  onToggleAll: () => void
   className?: string
 }
 
@@ -98,10 +89,62 @@ function SortHeader({
   )
 }
 
+/** Which of the set an annotation has: ■ found, ▢ alias only, · not found. */
+function GenesCell({ item, geneColumns }: { item: ScoredAnnotation; geneColumns: ResolvedTerm[] }) {
+  const matched = new Set(item.row.matchedTerms)
+  const alias = new Set((item.row.aliasTerms ?? []).filter((t) => !matched.has(t)))
+  const total = geneColumns.length
+  const found = geneColumns.filter((c) => matched.has(c.termIndex)).length
+  const aliasN = geneColumns.filter((c) => alias.has(c.termIndex)).length
+  const has = found + aliasN
+  const detail = geneColumns
+    .map((c) => `${c.name}: ${matched.has(c.termIndex) ? "found" : alias.has(c.termIndex) ? "alias only" : "not found"}`)
+    .join(", ")
+  const summary = `${has} of ${total} genes${aliasN ? `, ${aliasN} only as an alias` : ""}`
+  return (
+    <span className="flex min-w-0 items-center gap-2" title={detail} aria-label={`${summary}. ${detail}`}>
+      {total <= MAX_SQUARES ? (
+        <span className="flex shrink-0 items-center gap-1" aria-hidden>
+          {geneColumns.map((c) => (
+            <GeneGlyph key={c.id} kind={matched.has(c.termIndex) ? "found" : alias.has(c.termIndex) ? "alias" : "none"} />
+          ))}
+        </span>
+      ) : (
+        <span className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-muted" aria-hidden>
+          <span className="block h-full rounded-full bg-primary" style={{ width: `${total ? (has / total) * 100 : 0}%` }} />
+        </span>
+      )}
+      <span className="tabular-nums text-muted-foreground">
+        {has} of {total}
+      </span>
+    </span>
+  )
+}
+
+/** FASTA of the genes of the set that this annotation has (symbol or alias). */
+function RowFasta({ item, geneColumns }: { item: ScoredAnnotation; geneColumns: ResolvedTerm[] }) {
+  const id = item.row.annotationId
+  const have = useMemo(() => {
+    const matched = new Set(item.row.matchedTerms)
+    const alias = new Set(item.row.aliasTerms ?? [])
+    return geneColumns.filter((c) => matched.has(c.termIndex) || alias.has(c.termIndex)).map((c) => c.id)
+  }, [item, geneColumns])
+  const buildBody = useCallback((seq: Parameters<typeof buildQueryBody>[2]) => buildQueryBody(have, [id], seq), [have, id])
+  return (
+    <GenesFastaPopover
+      compact
+      label={`FASTA of ${have.length} gene${have.length === 1 ? "" : "s"} in ${item.speciesLabel}`}
+      idPrefix={`row-${id.slice(0, 8)}`}
+      disabled={!have.length}
+      buildBody={buildBody}
+    />
+  )
+}
+
 /**
- * The annotation list: species and assembly, source, release, then one small glyph per gene of
- * the set (■ found · ▢ alias only · · not found) or, for one gene, its length and copies. The
- * whole row opens the annotation's detail.
+ * The annotation list: one row per species, standing for its best annotation (assembly, source,
+ * release, and which of your genes it has, or the gene's length). A "+N more" chip opens the
+ * species' other annotations under it. Any row opens the annotation sheet.
  */
 export function GenesAnnotationsTable({
   rows,
@@ -114,214 +157,185 @@ export function GenesAnnotationsTable({
   lengthSort,
   onLengthSortClick,
   onOpenRow,
-  openId,
-  onToggleMore,
-  narrow,
+  onToggleSpecies,
+  selected,
+  onToggleRow,
+  allChecked,
+  onToggleAll,
   className,
 }: GenesAnnotationsTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
-  const speciesW = narrow ? SPECIES_W_NARROW : SPECIES_W
-  const identityW = narrow ? speciesW : speciesW + SOURCE_W + RELEASE_W
-  const geneW = useMemo(() => geneColumnWidth(geneColumns.map((c) => c.name)), [geneColumns])
-  const geneAreaW = oneGene ? LENGTH_W + COPIES_W : geneColumns.length * geneW
-  const headerH = 48
-
+  const headerH = 40
   const getHeight = useCallback(() => ROW_H, [])
   const win = useVariableVirtualWindow(scrollRef, rows.length, getHeight, 8)
-  const colWin = useVirtualColumns(scrollRef, oneGene ? 0 : geneColumns.length, geneW, identityW, 6)
   const sortActive = (key: AnnotationsSort) => sort === key && !lengthSort
-  const totalW = identityW + geneAreaW + CHEVRON_W
-
-  const geneHeader: ReactNode = oneGene ? (
-    <>
-      <SortHeader
-        label="Length"
-        width={LENGTH_W}
-        active={lengthSort != null}
-        dir={lengthSort ?? "desc"}
-        onClick={onLengthSortClick}
-      />
-      <div role="columnheader" className="flex shrink-0 items-center px-2" style={{ width: COPIES_W }}>
-        Copies
-      </div>
-    </>
-  ) : (
-    <div className="flex h-full flex-col" style={{ width: geneAreaW }}>
-      <SortHeader
-        label={geneAreaW < 120 ? "Found" : "Genes found"}
-        active={sortActive("coverage")}
-        dir={sortDir}
-        onClick={() => onSortColumnClick("coverage")}
-        className="h-6"
-      />
-      <div className="relative flex min-h-0 flex-1" style={{ width: colWin.totalWidth, paddingLeft: colWin.offsetX }}>
-        {colWin.visibleIndexes.map((ci) => {
-          const col = geneColumns[ci]!
-          return (
-            <div
-              key={col.id}
-              role="columnheader"
-              title={col.name}
-              className="flex shrink-0 items-end justify-center px-1 pb-1.5 font-mono text-[11px] font-semibold uppercase text-foreground"
-              style={{ width: geneW }}
-            >
-              <span className="truncate leading-none">{col.name}</span>
-            </div>
-          )
-        })}
-      </div>
-    </div>
-  )
+  const lastCol = oneGene ? LENGTH_W : GENES_W
+  const grid = `${CHECK_W}px minmax(200px,1fr) ${SOURCE_W}px ${RELEASE_W}px ${lastCol}px ${FASTA_W}px ${CHEVRON_W}px`
+  const maxLength = useMemo(() => {
+    if (!oneGene || !points) return 0
+    // The 95th percentile, so one huge outlier does not flatten every other bar.
+    const lengths = [...points.values()].map((p) => p.length).sort((a, b) => a - b)
+    return lengths.length ? lengths[Math.min(lengths.length - 1, Math.floor(lengths.length * 0.95))]! : 0
+  }, [oneGene, points])
 
   return (
-    <div className={cn("relative min-h-0 flex-1", className)} role="grid" aria-label="Annotations" aria-rowcount={rows.length}>
+    <div className={cn("relative min-h-0 flex-1", className)} role="treegrid" aria-label="Annotations by species" aria-rowcount={rows.length}>
       <div ref={scrollRef} className="h-full overflow-auto overscroll-contain [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]">
-        <div className="relative" style={{ height: win.totalHeight + headerH, width: totalW, minWidth: "100%" }}>
+        <div className="relative" style={{ height: win.totalHeight + headerH, minWidth: MIN_W }}>
           <div
             role="row"
-            className="sticky top-0 z-20 flex border-b border-border bg-background text-xs font-medium text-muted-foreground"
-            style={{ height: headerH }}
+            className="sticky top-0 z-20 grid items-stretch border-b border-border bg-background text-xs font-medium text-muted-foreground"
+            style={{ height: headerH, gridTemplateColumns: grid }}
           >
-            <div className="sticky left-0 z-30 flex shrink-0 items-end bg-background" style={{ width: identityW, height: headerH }}>
-              <div className="flex h-10 w-full">
-                <SortHeader
-                  label="Species · assembly"
-                  width={speciesW}
-                  active={sortActive("species")}
-                  dir={sortDir}
-                  onClick={() => onSortColumnClick("species")}
-                />
-                {!narrow ? (
-                  <>
-                    <SortHeader
-                      label="Source"
-                      width={SOURCE_W}
-                      active={sortActive("source")}
-                      dir={sortDir}
-                      onClick={() => onSortColumnClick("source")}
-                    />
-                    <SortHeader
-                      label="Released"
-                      width={RELEASE_W}
-                      active={sortActive("release")}
-                      dir={sortDir}
-                      onClick={() => onSortColumnClick("release")}
-                    />
-                  </>
-                ) : null}
-              </div>
+            <div role="columnheader" className="flex items-center justify-center">
+              <Checkbox
+                checked={allChecked}
+                onCheckedChange={onToggleAll}
+                aria-label="Select every listed annotation"
+              />
             </div>
-            <div className={cn("flex", oneGene ? "h-10 items-center self-end" : "h-full")}>{geneHeader}</div>
+            <SortHeader label="Species · assembly" active={sortActive("species")} dir={sortDir} onClick={() => onSortColumnClick("species")} />
+            <SortHeader label="Source" active={sortActive("source")} dir={sortDir} onClick={() => onSortColumnClick("source")} />
+            <SortHeader label="Released" active={sortActive("release")} dir={sortDir} onClick={() => onSortColumnClick("release")} />
+            {oneGene ? (
+              <SortHeader
+                label={`${geneColumns[0]?.name ?? "Gene"} length · copies`}
+                active={lengthSort != null}
+                dir={lengthSort ?? "desc"}
+                onClick={onLengthSortClick}
+              />
+            ) : (
+              <div role="columnheader" className="flex min-w-0 items-center gap-2 px-2">
+                <button
+                  type="button"
+                  className="flex shrink-0 items-center gap-1 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  onClick={() => onSortColumnClick("coverage")}
+                  aria-sort={sortActive("coverage") ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
+                >
+                  Your genes
+                  {sortActive("coverage") ? (
+                    sortDir === "asc" ? <ArrowUp className="h-3 w-3" aria-hidden /> : <ArrowDown className="h-3 w-3" aria-hidden />
+                  ) : (
+                    <ArrowUpDown className="h-3 w-3 opacity-40" aria-hidden />
+                  )}
+                </button>
+                <span className="flex items-center gap-2 truncate text-[11px] font-normal" aria-hidden>
+                  <span className="inline-flex items-center gap-1"><GeneGlyph kind="found" />found</span>
+                  <span className="inline-flex items-center gap-1"><GeneGlyph kind="alias" />alias</span>
+                  <span className="inline-flex items-center gap-1"><GeneGlyph kind="none" />none</span>
+                </span>
+              </div>
+            )}
+            <span role="columnheader" aria-hidden />
+            <span role="columnheader" aria-hidden />
           </div>
 
           <div style={{ height: win.offsetY }} />
 
           {win.visibleIndexes.map((index) => {
-            const { item, child, more, moreOpen } = rows[index]!
+            const row = rows[index]!
+            const { item } = row
             const ann = item.row
-            const matched = new Set(ann.matchedTerms)
-            const aliasOnly = new Set((ann.aliasTerms ?? []).filter((t) => !matched.has(t)))
-            const open = openId === ann.annotationId
+            const species = row.kind === "species"
             const release = formatReleaseDate(ann.releaseDate) ?? "—"
             const assembly = ann.assemblyName ?? ann.assemblyAccession ?? ann.annotationId
             const point = oneGene ? points?.get(ann.annotationId) ?? null : null
             const openRow = () => onOpenRow(item)
-            const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault()
-                openRow()
-              }
-            }
-            const rowBg = open ? "bg-primary/10" : child ? "bg-muted/30" : "bg-background"
-
             return (
               <div
-                key={ann.annotationId}
+                key={species ? `sp-${row.speciesId}` : ann.annotationId}
                 role="row"
                 tabIndex={0}
                 aria-rowindex={index + 1}
-                aria-selected={open}
-                aria-label={`${item.speciesLabel}, ${assembly}, ${sourceLabel(ann.source)}, ${release}. Open details`}
+                aria-level={species ? 1 : 2}
+                aria-expanded={species && row.more > 0 ? row.open : undefined}
+                aria-label={`${item.speciesLabel}, ${assembly}, ${sourceLabel(ann.source)}, ${release}. Open annotation`}
                 data-ann-id={ann.annotationId}
                 onClick={openRow}
-                onKeyDown={onKey}
+                onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => {
+                  if (e.target !== e.currentTarget) return
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault()
+                    openRow()
+                  }
+                }}
                 className={cn(
-                  "group/row absolute left-0 flex w-full cursor-pointer border-b border-border/40 text-xs outline-none",
-                  "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  rowBg,
-                  !open && "hover:bg-muted/60",
+                  "group/row absolute left-0 grid w-full cursor-pointer items-center border-b border-border/40 text-xs outline-none",
+                  "hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  species ? "bg-background" : "bg-muted/30",
                 )}
-                style={{ top: win.offsetForIndex(index) + headerH, height: ROW_H }}
+                style={{ top: win.offsetForIndex(index) + headerH, height: ROW_H, gridTemplateColumns: grid }}
               >
-                {open ? <span className="absolute inset-y-0 left-0 z-10 w-0.5 bg-primary" aria-hidden /> : null}
-                <div className={cn("sticky left-0 z-[5] flex shrink-0 items-center", rowBg, !open && "group-hover/row:bg-muted")} style={{ width: identityW }}>
-                  <div role="gridcell" className="flex min-w-0 items-center gap-2 px-2" style={{ width: speciesW, paddingLeft: child ? 24 : 8 }}>
-                    {narrow ? <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: sourceColor(ann.source) }} aria-hidden /> : null}
-                    <span className="min-w-0 leading-tight">
-                      <span className={cn("block truncate text-sm italic", child && "text-muted-foreground")}>{item.speciesLabel}</span>
-                      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                        <span className="truncate">{narrow ? `${sourceLabel(ann.source)} · ${release}` : assembly}</span>
-                        {more ? (
+                <span
+                  role="gridcell"
+                  className="flex h-full items-center justify-center"
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                >
+                  <Checkbox
+                    checked={selected.has(ann.annotationId)}
+                    onCheckedChange={() => onToggleRow(ann.annotationId)}
+                    aria-label={`Select ${item.speciesLabel}, ${assembly}`}
+                  />
+                </span>
+                <div role="gridcell" className={cn("min-w-0 px-2 leading-tight", !species && "pl-6")}>
+                  {species ? (
+                    <>
+                      <span className="block truncate text-sm italic">{item.speciesLabel}</span>
+                      <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                        <span className="truncate" title={assembly}>{assembly}</span>
+                        {row.more > 0 ? (
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation()
-                              onToggleMore(item.speciesId)
+                              onToggleSpecies(row.speciesId)
                             }}
-                            className="shrink-0 rounded-sm font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            aria-expanded={moreOpen}
+                            onKeyDown={(e) => e.stopPropagation()}
+                            aria-expanded={row.open}
+                            title={row.open ? "Hide the other annotations" : "Show the other annotations of this species"}
+                            className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-border px-1.5 text-[11px] font-medium text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
-                            {moreOpen ? "Hide" : `+${more.toLocaleString()} more`}
+                            {row.open ? "Hide" : `+${row.more.toLocaleString()} more`}
+                            <ChevronRight className={cn("h-3 w-3 transition-transform", row.open && "rotate-90")} aria-hidden />
                           </button>
                         ) : null}
                       </span>
-                    </span>
-                  </div>
-                  {!narrow ? (
-                    <>
-                      <span role="gridcell" className="flex items-center gap-1.5 truncate px-2 text-muted-foreground" style={{ width: SOURCE_W }}>
-                        <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: sourceColor(ann.source) }} aria-hidden />
-                        {sourceLabel(ann.source)}
-                      </span>
-                      <span role="gridcell" className="truncate px-2 tabular-nums text-muted-foreground" style={{ width: RELEASE_W }}>
-                        {release}
-                      </span>
                     </>
-                  ) : null}
+                  ) : (
+                    <span className="block truncate text-sm" title={assembly}>{assembly}</span>
+                  )}
                 </div>
-
-                {oneGene ? (
-                  <>
-                    <span role="gridcell" className="flex items-center px-2 tabular-nums" style={{ width: LENGTH_W }}>
-                      {point ? formatBp(point.length) : points == null ? <span className="block h-2.5 w-12 animate-pulse rounded bg-muted" aria-hidden /> : "—"}
-                    </span>
-                    <span role="gridcell" className={cn("flex items-center px-2 tabular-nums text-muted-foreground", point && point.copies > 1 && "font-medium text-foreground")} style={{ width: COPIES_W }}>
-                      {point ? point.copies : points == null ? "" : "—"}
-                    </span>
-                  </>
-                ) : (
-                  <div className="relative flex" style={{ width: colWin.totalWidth, paddingLeft: colWin.offsetX }}>
-                    {colWin.visibleIndexes.map((ci) => {
-                      const col = geneColumns[ci]!
-                      const found = matched.has(col.termIndex)
-                      const alias = !found && aliasOnly.has(col.termIndex)
-                      const state = found ? "found as a gene symbol" : alias ? "only as an alias" : "not found"
-                      return (
-                        <span
-                          key={col.id}
-                          role="gridcell"
-                          title={`${col.name}: ${state}`}
-                          aria-label={`${col.name}: ${state}`}
-                          className="flex shrink-0 items-center justify-center"
-                          style={{ width: geneW }}
-                        >
-                          <GeneGlyph kind={found ? "found" : alias ? "alias" : "none"} />
+                <span role="gridcell" className="flex min-w-0 items-center gap-1.5 px-2 text-muted-foreground">
+                  <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: sourceColor(ann.source) }} aria-hidden />
+                  <span className="truncate">{sourceLabel(ann.source)}</span>
+                </span>
+                <span role="gridcell" className="truncate px-2 tabular-nums text-muted-foreground">{release}</span>
+                <span role="gridcell" className="min-w-0 px-2">
+                  {oneGene ? (
+                    point ? (
+                      <span className="flex items-center gap-2">
+                        <span className="w-14 shrink-0 tabular-nums">{formatBp(point.length)}</span>
+                        <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted" aria-hidden>
+                          <span className="block h-full rounded-full bg-primary" style={{ width: `${maxLength ? Math.min(100, Math.max(4, (point.length / maxLength) * 100)) : 0}%` }} />
                         </span>
-                      )
-                    })}
-                  </div>
-                )}
-                <span className="ml-auto flex shrink-0 items-center justify-center text-muted-foreground group-hover/row:text-foreground" style={{ width: CHEVRON_W }} aria-hidden>
+                        <span className={cn("w-7 shrink-0 text-right tabular-nums", point.copies > 1 ? "font-medium text-foreground" : "text-muted-foreground")} title={`${point.copies} cop${point.copies === 1 ? "y" : "ies"}`}>
+                          ×{point.copies}
+                        </span>
+                      </span>
+                    ) : points == null ? (
+                      <span className="block h-2.5 w-24 animate-pulse rounded bg-muted" aria-hidden />
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )
+                  ) : (
+                    <GenesCell item={item} geneColumns={geneColumns} />
+                  )}
+                </span>
+                <span role="gridcell" className="flex items-center justify-center">
+                  <RowFasta item={item} geneColumns={geneColumns} />
+                </span>
+                <span className="flex items-center justify-center text-muted-foreground group-hover/row:text-foreground" aria-hidden>
                   <ChevronRight className="h-4 w-4" />
                 </span>
               </div>
@@ -331,24 +345,4 @@ export function GenesAnnotationsTable({
       </div>
     </div>
   )
-}
-
-/** The table's rows: each listed annotation, and a species' other ones under it when opened. */
-export function useAnnotationRows(
-  annotations: ScoredAnnotation[],
-  othersBySpecies: Map<number, ScoredAnnotation[]>,
-  openSpecies: Set<number>,
-): DisplayRow[] {
-  return useMemo(() => {
-    const out: DisplayRow[] = []
-    const seenSpecies = new Set<number>()
-    for (const item of annotations) {
-      const others = seenSpecies.has(item.speciesId) ? undefined : othersBySpecies.get(item.speciesId)
-      seenSpecies.add(item.speciesId)
-      const moreOpen = Boolean(others?.length) && openSpecies.has(item.speciesId)
-      out.push({ item, more: others?.length, moreOpen })
-      if (moreOpen) for (const o of others!) out.push({ item: o, child: true })
-    }
-    return out
-  }, [annotations, othersBySpecies, openSpecies])
 }

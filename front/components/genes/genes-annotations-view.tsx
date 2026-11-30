@@ -4,16 +4,22 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { FileText } from "lucide-react"
 import { toast } from "sonner"
 
-import { GenesAnnotationPanel, type PanelTarget } from "@/components/genes/genes-annotation-panel"
-import { GenesAnnotationsTable, useAnnotationRows } from "@/components/genes/genes-annotations-table"
+import { getAnnotation } from "@/lib/api/annotations"
+import { toPortalAnnotation } from "@/lib/annotation-display"
+import { buildSpeciesRows } from "@/lib/genes/species-rows"
+import { useUIStore } from "@/lib/stores/ui"
+import { GenesAnnotationsTable } from "@/components/genes/genes-annotations-table"
 import { GenesAnnotationsToolbar, type LengthRange } from "@/components/genes/genes-annotations-toolbar"
 import { GenesSelectionMenu, type GeneSelectionState } from "@/components/genes/genes-selection-menu"
 import { Button } from "@/components/ui/button"
+import { GenesSelectionBar } from "@/components/genes/genes-selection-bar"
 import { GenesStateCard } from "@/components/genes/genes-state-card"
 import { GenesTableSkeleton } from "@/components/genes/genes-table-skeleton"
 import type { FlatTreeNode } from "@/lib/api/taxons"
 import type { GenesHitsAdapter, ResolvedTerm } from "@/lib/genes/adapter"
 import { MAX_PINS, useCompareStore } from "@/lib/genes/compare-store"
+import { bestChangesList, bestIds, countSequences, poolOf } from "@/lib/genes/dataset"
+import { useDataset } from "@/lib/genes/dataset-store"
 import {
   pinKey,
   pinnedKeys as pinnedKeysFn,
@@ -45,10 +51,6 @@ import { cn } from "@/lib/utils"
 const NO_ITEMS: ScoredAnnotation[] = []
 const NO_BINS: AnnotationsPipelineResult["releaseBins"] = []
 const NO_OTHERS = new Map<number, ScoredAnnotation[]>()
-
-/** The detail panel's width; it docks beside the list from this much room, else it covers it. */
-const PANEL_W = 340
-const DOCK_MIN_W = 900
 
 /** Filters and view options shown in the toolbar. */
 export interface GenesAnnotationsControls {
@@ -195,9 +197,9 @@ export function GenesAnnotationsView({
     return list
   }, [listed, oneGene, points, lengthRange, lengthSort])
 
-  // "+N more" under a species opens its other annotations right below it.
+  // Species rows start collapsed; opening one lists its annotations.
   const [openSpecies, setOpenSpecies] = useState<Set<number>>(() => new Set())
-  const onToggleMore = useCallback((speciesId: number) => {
+  const onToggleSpecies = useCallback((speciesId: number) => {
     setOpenSpecies((cur) => {
       const next = new Set(cur)
       if (next.has(speciesId)) next.delete(speciesId)
@@ -205,78 +207,53 @@ export function GenesAnnotationsView({
       return next
     })
   }, [])
-  const displayRows = useAnnotationRows(annotationItems, pipeline?.othersBySpecies ?? NO_OTHERS, openSpecies)
-  const displayItems = useMemo(() => displayRows.map((r) => r.item), [displayRows])
+  const displayRows = useMemo(
+    () => buildSpeciesRows(annotationItems, pipeline?.othersBySpecies ?? NO_OTHERS, openSpecies),
+    [annotationItems, pipeline?.othersBySpecies, openSpecies],
+  )
 
-  // --- Side panel -----------------------------------------------------------------------
-  const [panel, setPanel] = useState<PanelTarget | null>(null)
-  const rootRef = useRef<HTMLDivElement>(null)
-  const [rootW, setRootW] = useState(0)
-  useEffect(() => {
-    const el = rootRef.current
-    if (!el) return
-    const ro = new ResizeObserver(() => setRootW(el.clientWidth))
-    ro.observe(el)
-    setRootW(el.clientWidth)
-    return () => ro.disconnect()
-  }, [])
+  // --- Ticked rows: the dataset "Get sequences" can narrow to --------------------------------
+  const selected = useDataset((st) => st.selected)
+  const toggleRow = useDataset((st) => st.toggle)
+  const setManySelected = useDataset((st) => st.setMany)
+  const replaceSelected = useDataset((st) => st.replace)
+  const clearSelected = useDataset((st) => st.clear)
+  const openDrawer = useDataset((st) => st.openDrawer)
+  const pool = useMemo(() => poolOf(annotationItems, pipeline?.othersBySpecies ?? NO_OTHERS), [annotationItems, pipeline?.othersBySpecies])
+  const ticked = useMemo(() => pool.filter((it) => selected.has(it.row.annotationId)), [pool, selected])
+  const tickedSequences = useMemo(() => countSequences(ticked), [ticked])
+  const listedIds = useMemo(() => annotationItems.map((it) => it.row.annotationId), [annotationItems])
+  const listedTicked = useMemo(() => listedIds.filter((id) => selected.has(id)).length, [listedIds, selected])
+  const allChecked: boolean | "indeterminate" =
+    listedTicked === 0 ? false : listedTicked === listedIds.length ? true : "indeterminate"
+  const onToggleAll = useCallback(() => setManySelected(listedIds, allChecked !== true), [setManySelected, listedIds, allChecked])
+  const canBest = useMemo(() => bestChangesList(annotationItems), [annotationItems])
 
-  const targetFor = useCallback(
-    (item: ScoredAnnotation, gene: string | null): PanelTarget => {
+  // --- Annotation sheet ----------------------------------------------------------------
+  // A row opens the shared annotation sheet on its Genes tab, with this row's genes of the query.
+  const openRightSidebar = useUIStore((st) => st.openRightSidebar)
+  const onOpenRow = useCallback(
+    async (item: ScoredAnnotation) => {
       const matched = new Set(item.row.matchedTerms)
       const alias = new Set((item.row.aliasTerms ?? []).filter((t) => !matched.has(t)))
       const has = geneColumns.filter((c) => matched.has(c.termIndex) || alias.has(c.termIndex))
-      return {
-        annotationId: item.row.annotationId,
-        species: item.speciesLabel,
-        source: item.row.source,
-        taxid: item.row.taxid,
-        assemblyName: item.row.assemblyName,
-        assemblyAccession: item.row.assemblyAccession ?? null,
-        releaseDate: item.row.releaseDate,
-        names: has.map((c) => c.name),
-        aliasNames: has.filter((c) => alias.has(c.termIndex)).map((c) => c.name),
-        focus: gene,
+      try {
+        const annotation = toPortalAnnotation(await getAnnotation(item.row.annotationId))
+        if (!annotation) throw new Error("annotation not readable")
+        openRightSidebar("file-overview", {
+          annotation,
+          geneContext: {
+            names: has.map((c) => c.name),
+            aliasNames: has.filter((c) => alias.has(c.termIndex)).map((c) => c.name),
+            focus: null,
+          },
+        })
+      } catch {
+        toast.error("Could not open this annotation")
       }
     },
-    [geneColumns],
+    [geneColumns, openRightSidebar],
   )
-
-  const onOpenRow = useCallback((item: ScoredAnnotation) => setPanel(targetFor(item, null)), [targetFor])
-
-  // ↑ ↓ move the panel along the list; Esc closes it.
-  useEffect(() => {
-    if (!panel) return
-    const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return
-      if (e.key === "Escape") {
-        setPanel(null)
-        return
-      }
-      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return
-      if (t?.closest("[role=application],[role=tablist]")) return
-      const at = displayItems.findIndex((it) => it.row.annotationId === panel.annotationId)
-      const next = displayItems[at + (e.key === "ArrowDown" ? 1 : -1)]
-      if (!next) return
-      e.preventDefault()
-      setPanel(targetFor(next, panel.focus))
-      requestAnimationFrame(() =>
-        document.querySelector(`[data-ann-id="${next.row.annotationId}"]`)?.scrollIntoView({ block: "nearest" }),
-      )
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [panel, displayItems, targetFor])
-
-  // Close the panel when its annotation leaves the list.
-  useEffect(() => {
-    if (panel && !displayItems.some((it) => it.row.annotationId === panel.annotationId)) setPanel(null)
-  }, [displayItems, panel])
-
-  // The panel docks beside the list when there is room (the table scrolls sideways if it must);
-  // on phones and narrow windows it covers the list.
-  const panelDocked = !narrow && rootW >= DOCK_MIN_W
 
   // --- Selection ------------------------------------------------------------------------
   const selectTerms = scopedTerms.length ? scopedTerms : activeTerms
@@ -285,7 +262,7 @@ export function GenesAnnotationsView({
     async (targets: PinTarget[]) => {
       const room = Math.max(0, MAX_PINS - useCompareStore.getState().pins.length)
       if (!room) {
-        toast.error(`Selection is full (${MAX_PINS} gene models)`)
+        toast.error(`The comparison is full (${MAX_PINS} gene models)`)
         return
       }
       if (!targets.length) return
@@ -298,9 +275,9 @@ export function GenesAnnotationsView({
         }
         const leftOut = targets.reduce((n, t) => n + t.geneNames.length, 0) - result.pinned
         toast.message(
-          `Added ${result.pinned} gene model${result.pinned === 1 ? "" : "s"}${leftOut > 0 && result.truncated ? ` · ${leftOut} left out, the selection holds ${MAX_PINS}` : ""}`,
+          `Added ${result.pinned} gene model${result.pinned === 1 ? "" : "s"}${leftOut > 0 && result.truncated ? ` · ${leftOut} left out, the comparison holds ${MAX_PINS}` : ""}`,
           {
-            action: { label: "Open Selection", onClick: onOpenSelection },
+            action: { label: "Open compare", onClick: onOpenSelection },
             cancel: { label: "Undo", onClick: () => useCompareStore.getState().setPins(before) },
           },
         )
@@ -437,7 +414,18 @@ export function GenesAnnotationsView({
         narrow={narrow}
       />
 
-      <div ref={rootRef} className="relative flex min-h-0 flex-1 overflow-hidden">
+      {ticked.length ? (
+        <GenesSelectionBar
+          annotations={ticked.length}
+          sequences={tickedSequences}
+          canSelectBest={canBest}
+          onSelectBest={() => replaceSelected(bestIds(annotationItems))}
+          onClear={clearSelected}
+          onGet={() => openDrawer("selected")}
+        />
+      ) : null}
+
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {loading && !pipeline ? (
           <GenesTableSkeleton />
         ) : !annotationItems.length ? (
@@ -466,30 +454,13 @@ export function GenesAnnotationsView({
             lengthSort={lengthSort}
             onLengthSortClick={onLengthSortClick}
             onOpenRow={onOpenRow}
-            openId={panel?.annotationId ?? null}
-            onToggleMore={onToggleMore}
-            narrow={narrow}
+            onToggleSpecies={onToggleSpecies}
+            selected={selected}
+            onToggleRow={toggleRow}
+            allChecked={allChecked}
+            onToggleAll={onToggleAll}
           />
         )}
-
-        {panel ? (
-          <GenesAnnotationPanel
-            target={panel}
-            adapter={adapter}
-            activeNames={activeNames}
-            termCount={termCount}
-            onClose={() => setPanel(null)}
-            onOpenSelection={onOpenSelection}
-            className={cn(
-              panelDocked
-                ? "shrink-0"
-                : narrow
-                  ? "absolute inset-0 z-30"
-                  : "absolute inset-y-0 right-0 z-30 shadow-[0_8px_24px_-8px_rgba(0,0,0,0.25)]",
-            )}
-            style={narrow ? undefined : { width: PANEL_W }}
-          />
-        ) : null}
       </div>
     </div>
   )

@@ -96,3 +96,48 @@ describe("clampBufferBp (text input values)", () => {
     assert.equal(clampBufferBp("12.9"), 12)
   })
 })
+
+describe("buildLociBody", () => {
+  it("builds loci refs for one annotation and skips errors", async () => {
+    const { buildLociBody } = await import("./sequences-download")
+    const body = buildLociBody("ann1", [7, 9], { action: "cds" })
+    assert.deepEqual(body?.loci, [{ locus_ref: "ann1:7" }, { locus_ref: "ann1:9" }])
+    assert.equal(body?.on_error, "skip")
+    assert.equal(body?.buffer_bp, 0)
+  })
+
+  it("sends the flank only for transcripts", async () => {
+    const { buildLociBody } = await import("./sequences-download")
+    assert.equal(buildLociBody("a", [1], { action: "transcript", bufferBp: 50 })?.buffer_bp, 50)
+    assert.equal(buildLociBody("a", [1], { action: "protein", bufferBp: 50 })?.buffer_bp, 0)
+  })
+
+  it("returns null with no genes", async () => {
+    const { buildLociBody } = await import("./sequences-download")
+    assert.equal(buildLociBody("a", [], { action: "cds" }), null)
+  })
+})
+
+describe("buildQueryBody", () => {
+  it("selects the genes by name in the given annotations, capped at 5,000", async () => {
+    const { buildQueryBody } = await import("./sequences-download")
+    const body = buildQueryBody(["tp53", "egfr"], ["a1", "a2"], { action: "protein", transcript: "longest_cds" })
+    assert.deepEqual(body?.query, { names: ["tp53", "egfr"], annotation_ids: ["a1", "a2"], alias: "include" })
+    assert.equal(body?.transcript, "longest_cds")
+    assert.equal(body?.max_genes, 5000)
+    assert.equal(body?.loci, undefined)
+  })
+
+  it("leaves the transcript to the server when none is chosen, and sends the flank only for transcripts", async () => {
+    const { buildQueryBody } = await import("./sequences-download")
+    assert.equal("transcript" in (buildQueryBody(["a"], ["x"], { action: "cds" }) ?? {}), false)
+    assert.equal(buildQueryBody(["a"], ["x"], { action: "transcript", bufferBp: 20 })?.buffer_bp, 20)
+    assert.equal(buildQueryBody(["a"], ["x"], { action: "cds", bufferBp: 20 })?.buffer_bp, 0)
+  })
+
+  it("returns null without names or annotations", async () => {
+    const { buildQueryBody } = await import("./sequences-download")
+    assert.equal(buildQueryBody([], ["x"], { action: "cds" }), null)
+    assert.equal(buildQueryBody(["a"], [], { action: "cds" }), null)
+  })
+})

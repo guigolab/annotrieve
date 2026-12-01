@@ -91,7 +91,8 @@ export function GenesAnnotationBanner({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose()
+      // An open popover (cross-references) takes the first Escape.
+      if (e.key === "Escape" && !document.querySelector("[data-radix-popper-content-wrapper]")) onClose()
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
@@ -112,7 +113,7 @@ export function GenesAnnotationBanner({
   return (
     <div
       ref={rootRef}
-      role="dialog"
+      role="region"
       aria-label={`${item.speciesLabel}, ${assembly}: your genes in this annotation`}
       className={cn(
         "absolute inset-x-0 bottom-0 z-30 flex flex-col border-t border-border bg-background shadow-[0_-12px_24px_-16px_rgba(0,0,0,0.35)]",
@@ -127,7 +128,8 @@ export function GenesAnnotationBanner({
       >
         {phone ? <div className="mx-auto mt-1.5 h-1 w-10 shrink-0 rounded-full bg-muted-foreground/30" aria-hidden /> : null}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 pb-2 pt-2.5">
-          <div className="min-w-0 flex-1 basis-60">
+          <div className="flex min-w-0 flex-1 basis-60 items-start gap-2">
+          <div className="min-w-0 flex-1">
             <p className="truncate text-sm">
               <span className="font-semibold italic">{item.speciesLabel}</span>
               <span className="text-muted-foreground"> · {assembly}</span>
@@ -145,6 +147,10 @@ export function GenesAnnotationBanner({
               </span>
             </p>
           </div>
+          <Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0 sm:hidden" aria-label="Close" onClick={onClose}>
+            <X className="h-4 w-4" aria-hidden />
+          </Button>
+          </div>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             {compareAnnotations > 0 ? (
               <Button type="button" variant="ghost" size="sm" className="h-8 gap-1.5" onClick={onOpenCompare}>
@@ -155,8 +161,8 @@ export function GenesAnnotationBanner({
             <Button
               type="button"
               size="sm"
-              variant={state === "all" ? "outline" : "default"}
-              className="h-8 gap-1.5"
+              variant="outline"
+              className={cn("h-8 gap-1.5", state === "all" && "border-primary/40 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary")}
               aria-pressed={state === "all"}
               onClick={onToggleAnnotation}
               title={
@@ -184,9 +190,10 @@ export function GenesAnnotationBanner({
               }}
             >
               <FileText className="h-3.5 w-3.5" aria-hidden />
-              Annotation details
+              <span className="hidden sm:inline">Annotation details</span>
+              <span className="sm:hidden">Details</span>
             </Button>
-            <Button type="button" variant="ghost" size="icon" className="h-8 w-8" aria-label="Close" onClick={onClose}>
+            <Button type="button" variant="ghost" size="icon" className="hidden h-8 w-8 sm:inline-flex" aria-label="Close" onClick={onClose}>
               <X className="h-4 w-4" aria-hidden />
             </Button>
           </div>

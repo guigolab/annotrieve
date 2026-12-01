@@ -2,20 +2,24 @@
 
 import { useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { Check, ChevronDown, ChevronUp, Code, Layers, Link2, Plus, Workflow, type LucideIcon } from "lucide-react"
+import { Check, ChevronDown, ChevronUp, Code, Download, Layers, Link2, Loader2, Plus, Workflow, type LucideIcon } from "lucide-react"
+import { toast } from "sonner"
 
 import { GenesGeneBrowser } from "@/components/genes/genes-gene-browser"
 import { GenesGeneXrefs } from "@/components/genes/genes-gene-xrefs"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { streamAnnotationGff } from "@/lib/api/annotations"
+import { annotationGffSliceUrl, streamAnnotationGff } from "@/lib/api/annotations"
 import type { AnnotationGeneRow } from "@/lib/api/xrefs-types"
 import { cleanProse } from "@/lib/genes/banner-genes"
 import { formatBp, formatLocus, locusLength } from "@/lib/genes/format"
 import { geneCategoryOf, GENE_CATEGORY_STYLE, type GeneCategory } from "@/lib/genes/gene-category"
-import { parseGff } from "@/lib/genes/gff"
+import { parseGff, transcriptSpan } from "@/lib/genes/gff"
 import { cn } from "@/lib/utils"
+
+/** Transcripts drawn: the longest ones. The GFF download and the cross-references hold the rest. */
+const TX_SHOWN = 3
 
 const CATEGORY_ICON: Record<GeneCategory, LucideIcon> = { coding: Code, non_coding: Layers, pseudogene: Workflow }
 
@@ -66,9 +70,35 @@ export function GenesBannerGene({ annotationId, gene, searchedAs, inCompare, onT
   const style = GENE_CATEGORY_STYLE[category]
   const Icon = CATEGORY_ICON[category]
   const count = model?.transcripts.length ?? null
+  // The longest transcripts, in the order they are drawn.
+  const longest = useMemo(
+    () => (model ? { ...model, transcripts: [...model.transcripts].sort((a, b) => transcriptSpan(b) - transcriptSpan(a)).slice(0, TX_SHOWN) } : null),
+    [model],
+  )
+
+  const [downloading, setDownloading] = useState(false)
+  const downloadGff = async () => {
+    if (!gene.seqid || downloading) return
+    setDownloading(true)
+    try {
+      const url = annotationGffSliceUrl(annotationId, { seqid: gene.seqid, start: gene.start, end: gene.end })
+      const res = await fetch(url, { headers: { Accept: "text/plain" } })
+      if (!res.ok) throw new Error(String(res.status))
+      const href = URL.createObjectURL(await res.blob())
+      const a = document.createElement("a")
+      a.href = href
+      a.download = `${name}_${gene.seqid}_${gene.start}-${gene.end}.gff3`
+      a.click()
+      URL.revokeObjectURL(href)
+    } catch {
+      toast.error("Could not download the GFF slice")
+    } finally {
+      setDownloading(false)
+    }
+  }
 
   return (
-    <li className={cn("rounded-lg border-2 transition-colors", style.borderClass)}>
+    <li className="rounded-lg border border-border">
       <div className="flex items-center gap-1 pr-1">
         <button
           type="button"
@@ -114,16 +144,15 @@ export function GenesBannerGene({ annotationId, gene, searchedAs, inCompare, onT
         </button>
         <Button
           type="button"
-          variant={inCompare ? "outline" : "default"}
-          size="sm"
-          className="h-8 shrink-0 gap-1.5"
+          variant="outline"
+          size="icon"
+          className={cn("h-8 w-8 shrink-0", inCompare && "border-primary/40 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary")}
           aria-pressed={inCompare}
           onClick={onToggleCompare}
           aria-label={`${inCompare ? "Take" : "Add"} ${name} ${inCompare ? "out of" : "to"} the comparison`}
           title={inCompare ? "In compare: click to take it out" : "Add this gene to the comparison"}
         >
-          {inCompare ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Plus className="h-3.5 w-3.5" aria-hidden />}
-          <span className="hidden sm:inline">{inCompare ? "In compare" : "Add to compare"}</span>
+          {inCompare ? <Check className="h-4 w-4" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />}
         </Button>
       </div>
 
@@ -131,18 +160,36 @@ export function GenesBannerGene({ annotationId, gene, searchedAs, inCompare, onT
         <div className="border-t border-border/50 px-3 pb-3 pt-2.5">
           <div className="mb-2 flex items-center gap-1.5">
             <h6 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Transcripts</h6>
-            {count != null ? <span className="text-xs tabular-nums text-muted-foreground">· {count.toLocaleString()}</span> : null}
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button type="button" variant="outline" size="sm" className="ml-auto h-7 gap-1.5 text-xs">
-                  <Link2 className="h-3.5 w-3.5" aria-hidden />
-                  Cross-references
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="end" className="max-h-[60vh] w-[min(40rem,92vw)] overflow-y-auto p-3">
-                <GenesGeneXrefs annotationId={annotationId} localId={gene.local_id} />
-              </PopoverContent>
-            </Popover>
+            {count != null ? (
+              <span className="text-xs tabular-nums text-muted-foreground">
+                · {count > TX_SHOWN ? `${TX_SHOWN} longest of ${count.toLocaleString()}` : count.toLocaleString()}
+              </span>
+            ) : null}
+            <span className="ml-auto flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1.5 text-xs"
+                disabled={downloading || !gene.seqid}
+                onClick={() => void downloadGff()}
+                title={count != null ? `All ${count.toLocaleString()} transcripts of ${name} as GFF3` : `The GFF3 lines of ${name}`}
+              >
+                {downloading ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Download className="h-3.5 w-3.5" aria-hidden />}
+                GFF
+              </Button>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 text-xs">
+                    <Link2 className="h-3.5 w-3.5" aria-hidden />
+                    Cross-references
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="max-h-[60vh] w-[min(40rem,92vw)] overflow-y-auto p-3">
+                  <GenesGeneXrefs annotationId={annotationId} localId={gene.local_id} />
+                </PopoverContent>
+              </Popover>
+            </span>
           </div>
           {!gene.seqid ? <p className="text-xs text-muted-foreground">No sequence id for this gene.</p> : null}
           {gene.seqid && gff.isLoading ? (
@@ -160,8 +207,8 @@ export function GenesBannerGene({ annotationId, gene, searchedAs, inCompare, onT
               </button>
             </p>
           ) : null}
-          {model ? (
-            <GenesGeneBrowser model={model} geneCategory={category} initialVisible={model.transcripts.length || 1} showAll compact noHover />
+          {longest ? (
+            <GenesGeneBrowser model={longest} geneCategory={category} initialVisible={TX_SHOWN} showAll compact noHover />
           ) : null}
           {gene.seqid && gff.data && !model && !gff.isLoading ? (
             <p className="text-xs text-muted-foreground">No transcripts in this window.</p>

@@ -147,13 +147,7 @@ export function useGenesExplorer() {
           .then((record) => {
             const annotation = toPortalAnnotation(record)
             if (!annotation) throw new Error("annotation not readable")
-            // The sheet opens on its Genes tab with the link's query, as a row click does.
-            useUIStore
-              .getState()
-              .openRightSidebar("file-overview", {
-                annotation,
-                geneContext: { names: parsed.queryNames, aliasNames: [], focus: null },
-              })
+            useUIStore.getState().openRightSidebar("file-overview", { annotation })
           })
           .catch(() => toast.error("Could not open the annotation this link points to"))
           .finally(() => setPendingSheet((cur) => (cur === wanted ? null : cur)))

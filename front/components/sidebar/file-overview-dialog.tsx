@@ -1,10 +1,8 @@
 "use client"
 
 import { Button } from "@/components/ui/button"
-import { X, Download, Copy, Check, Eye, Activity, ExternalLink, FileDown, FileJson, ChevronDown } from "lucide-react"
-import { useState, useEffect, useRef } from "react"
-import { toast } from "sonner"
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
+import { X, Download, Copy, Check, Eye, Activity, ExternalLink, MoreVertical, FileDown, FileJson, Info } from "lucide-react"
+import { useState, useEffect } from "react"
 import type { PortalAnnotation } from "@/lib/types"
 import { buildEntityDetailsUrl, cn } from "@/lib/utils"
 import { useRouter } from "next/navigation"
@@ -19,31 +17,55 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+import {
+  Chart as ChartJS,
+  CategoryScale,
+  LinearScale,
+  BarElement,
+  Title,
+  Tooltip,
+  Legend,
+  ArcElement,
+} from 'chart.js'
 import { SourceFileOverview } from "./file-overview-dialog/source-file-overview"
 import { FeaturesSummary } from "./file-overview-dialog/features-summary"
 import { BuscoScoreSection } from "./file-overview-dialog/busco-score-section"
 import { OverviewSection } from "./file-overview-dialog/overview-section"
-import { GenesSheetGenesTab } from "@/components/genes/genes-sheet-genes-tab"
-import type { GenesSheetContext } from "@/lib/genes/sheet-context"
+
+// Register Chart.js components
+ChartJS.register(
+  CategoryScale,
+  LinearScale,
+  BarElement,
+  Title,
+  Tooltip,
+  Legend,
+  ArcElement
+)
 
 interface FileOverviewSidebarProps {
   annotation: PortalAnnotation | null
-  /** Set when opened from the Genes page: the sheet then opens on its Genes tab. */
-  geneContext?: GenesSheetContext | null
   open: boolean
   onOpenChange: (open: boolean) => void
 }
 
-export function FileOverviewSidebar({ annotation, geneContext, open, onOpenChange }: FileOverviewSidebarProps) {
+export function FileOverviewSidebar({ annotation, open, onOpenChange }: FileOverviewSidebarProps) {
   const router = useRouter()
   const [copiedId, setCopiedId] = useState(false)
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null)
   const [downloadingContigs, setDownloadingContigs] = useState(false)
-  const [tab, setTab] = useState<"overview" | "genes">(geneContext ? "genes" : "overview")
+  const [copiedSource, setCopiedSource] = useState(false)
+  const [copiedBgzip, setCopiedBgzip] = useState(false)
   const [canViewInBrowser, setCanViewInBrowser] = useState(false)
   const [browserGateLoading, setBrowserGateLoading] = useState(false)
   const [hasContigsFile, setHasContigsFile] = useState(false)
-  const tabRefs = useRef<Record<"overview" | "genes", HTMLButtonElement | null>>({ overview: null, genes: null })
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
+  const [primaryActionsOpen, setPrimaryActionsOpen] = useState(false)
 
   useEffect(() => {
     if (
@@ -109,10 +131,17 @@ export function FileOverviewSidebar({ annotation, geneContext, open, onOpenChang
     open,
   ])
 
-  // Each opening starts on the tab that fits where it came from.
   useEffect(() => {
-    if (open) setTab(geneContext ? "genes" : "overview")
-  }, [open, annotation?.annotation_id, geneContext])
+    if (!open) {
+      setMoreMenuOpen(false)
+      setPrimaryActionsOpen(false)
+    }
+  }, [open])
+
+  const handleBackdropClose = () => {
+    if (moreMenuOpen || primaryActionsOpen) return
+    onOpenChange(false)
+  }
 
   const copyAnnotationId = async () => {
     if (!annotation) return
@@ -182,11 +211,23 @@ export function FileOverviewSidebar({ annotation, geneContext, open, onOpenChang
       window.URL.revokeObjectURL(url)
     } catch (error) {
       console.error("Error downloading contigs:", error)
-      toast.error(`Could not download the contigs file: ${error instanceof Error ? error.message : String(error)}`)
+      alert(`Error downloading contigs: ${error instanceof Error ? error.message : String(error)}`)
     } finally {
       setDownloadingContigs(false)
     }
   }
+
+
+  // Close on escape key
+  useEffect(() => {
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && open) {
+        onOpenChange(false)
+      }
+    }
+    window.addEventListener('keydown', handleEscape)
+    return () => window.removeEventListener('keydown', handleEscape)
+  }, [open, onOpenChange])
 
 
   if (!annotation) return null
@@ -196,193 +237,397 @@ export function FileOverviewSidebar({ annotation, geneContext, open, onOpenChang
     ? `https://genome.crg.es/annotrieve/files${annotation.indexed_file_info.bgzipped_path}`
     : undefined
   const showViewInBrowser = !browserGateLoading && canViewInBrowser
-  const TABS = ["overview", "genes"] as const
-
-  const moveTab = (from: (typeof TABS)[number], key: string) => {
-    const i = TABS.indexOf(from)
-    const next =
-      key === "ArrowRight" ? TABS[(i + 1) % TABS.length] : key === "ArrowLeft" ? TABS[(i - 1 + TABS.length) % TABS.length] : key === "Home" ? TABS[0] : key === "End" ? TABS[TABS.length - 1] : null
-    if (!next) return false
-    setTab(next)
-    tabRefs.current[next]?.focus()
-    return true
-  }
-
-  const title = annotation.organism_name || "Annotation"
-  const assemblyLabel = annotation.assembly_name || annotation.assembly_accession
+  const hasPrimaryToolbarActions = Boolean(sourceUrl || bgzipUrl || showViewInBrowser)
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" hideClose className="z-50 w-full gap-0 p-0 sm:max-w-[800px]">
-        <SheetDescription className="sr-only">Details of this annotation: source, file, statistics and genes.</SheetDescription>
+    <>
+      {/* Overlay */}
+      <div
+        className={cn(
+          "fixed inset-0 bg-black/50 z-40 transition-opacity duration-300 ease-in-out",
+          open ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
+        )}
+        onPointerDown={(e) => {
+          if (e.target === e.currentTarget) handleBackdropClose()
+        }}
+      />
 
-        <div className="shrink-0 border-b bg-muted/30">
-          <div className={"flex items-start gap-3 px-4 pb-3 pt-4"}>
-            <div className="min-w-0 flex-1 space-y-1">
-              <SheetTitle asChild>
-                <h2 className="min-w-0 text-lg font-semibold italic leading-tight">
-                  <button
-                    type="button"
-                    className="group inline-flex max-w-full items-center gap-1.5 rounded-sm text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    onClick={() => router.push(buildEntityDetailsUrl("taxon", annotation.taxid))}
-                    title="View organism details"
+      {/* Sidebar */}
+      <div
+        className={cn(
+          "fixed top-0 right-0 h-full z-50 bg-background border-l shadow-lg",
+          "transition-transform duration-300 ease-in-out",
+          "flex flex-col",
+          open ? "translate-x-0" : "translate-x-full"
+        )}
+        style={{ width: 'min(800px, 90vw)' }}
+      >
+        {/* Header */}
+        <div className="flex flex-col border-b flex-shrink-0 bg-muted/30">
+          {/* Top Bar */}
+          <div className="flex items-center justify-between p-4 pb-3">
+            <h2 className="text-lg font-semibold">Annotation Overview</h2>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => onOpenChange(false)}
+              className="h-8 w-8 p-0"
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+
+          {/* Annotation Info Header */}
+          <div className="px-4 pb-4 space-y-3">
+            {/* Annotation ID - Most prominent */}
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-border/50">
+              <div className="flex flex-col gap-1 min-w-0 flex-1">
+                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Annotation ID</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-base font-semibold text-foreground truncate">{annotation.annotation_id}</span>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 shrink-0"
+                    onClick={copyAnnotationId}
+                    title="Copy annotation ID"
                   >
-                    <span className="truncate">{title}</span>
-                    <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-50 group-hover:opacity-100" aria-hidden />
-                  </button>
-                </h2>
-              </SheetTitle>
-              {assemblyLabel ? (
-                annotation.assembly_accession ? (
-                  <button
-                    type="button"
-                    className="group flex max-w-full items-center gap-1.5 rounded-sm text-left text-sm text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    onClick={() => router.push(buildEntityDetailsUrl("assembly", annotation.assembly_accession))}
-                    title="View assembly details"
-                  >
-                    <span className="truncate">{assemblyLabel}</span>
-                    <ExternalLink className="h-3 w-3 shrink-0 opacity-50 group-hover:opacity-100" aria-hidden />
-                  </button>
-                ) : (
-                  <p className="truncate text-sm text-muted-foreground">{assemblyLabel}</p>
-                )
-              ) : null}
-              <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-                <span className="truncate font-mono" title={annotation.annotation_id}>
-                  {annotation.annotation_id}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7 shrink-0"
-                  onClick={copyAnnotationId}
-                  title="Copy annotation ID"
-                  aria-label="Copy annotation ID"
-                >
-                  {copiedId ? <Check className="h-3.5 w-3.5 text-primary" /> : <Copy className="h-3.5 w-3.5" />}
-                </Button>
+                    {copiedId ? (
+                      <Check className="h-4 w-4 text-green-600" />
+                    ) : (
+                      <Copy className="h-4 w-4" />
+                    )}
+                  </Button>
+                </div>
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm" className="h-8 gap-1.5">
-                    <Download className="h-4 w-4 shrink-0" aria-hidden />
-                    <span>Download</span>
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" aria-hidden />
+            {/* Organism and Assembly - Compact layout */}
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              {/* Organism Name */}
+              <div className="flex flex-col gap-1 min-w-0">
+                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Organism</span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-sm text-foreground font-medium truncate" title={annotation.organism_name || 'N/A'}>
+                    {annotation.organism_name || 'N/A'}
+
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-5 w-5 shrink-0"
+                    onClick={() => router.push(buildEntityDetailsUrl("taxon", annotation.taxid))}
+                    title="View organism details"
+                  >
+                    <ExternalLink className="h-3 w-3" />
                   </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="z-[100] w-72">
-                  <DropdownMenuLabel>Files</DropdownMenuLabel>
-                  {sourceUrl && (
-                    <DropdownMenuItem onClick={() => handleDownload(sourceUrl)} className="items-start">
-                      <FileDown className="mr-2 mt-0.5 h-4 w-4 shrink-0" />
-                      <span className="flex flex-col">
-                        <span>Source GFF</span>
-                        <span className="text-xs text-muted-foreground">The original file from the source.</span>
-                      </span>
-                    </DropdownMenuItem>
+                </div>
+              </div>
+
+              {/* Assembly Info */}
+              <div className="flex flex-col gap-1 min-w-0">
+                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Assembly</span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {annotation.assembly_name ? (
+                    <span className="text-sm text-foreground truncate" title={annotation.assembly_name}>
+                      {annotation.assembly_name}
+                    </span>
+                  ) : (
+                    <span className="font-mono text-xs text-muted-foreground truncate" title={annotation.assembly_accession}>
+                      {annotation.assembly_accession}
+                    </span>
                   )}
-                  {bgzipUrl && (
-                    <DropdownMenuItem onClick={() => handleDownload(bgzipUrl)} className="items-start">
-                      <Download className="mr-2 mt-0.5 h-4 w-4 shrink-0" />
-                      <span className="flex flex-col">
-                        <span>BGZip GFF</span>
-                        <span className="text-xs text-muted-foreground">Sorted and tabix-ready.</span>
-                      </span>
-                    </DropdownMenuItem>
+                  {annotation.assembly_accession && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-5 w-5 shrink-0"
+                      onClick={() => router.push(buildEntityDetailsUrl("assembly", annotation.assembly_accession))}
+                      title="View assembly details"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                    </Button>
                   )}
-                  <DropdownMenuItem onClick={handleDownloadContigs} disabled={downloadingContigs || !hasContigsFile}>
-                    {downloadingContigs ? <Activity className="mr-2 h-4 w-4 animate-pulse" /> : <Download className="mr-2 h-4 w-4" />}
-                    <span>{downloadingContigs ? "Downloading…" : "Contigs file"}</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={downloadAsJSON}>
-                    <FileJson className="mr-2 h-4 w-4" />
-                    <span>Metadata as JSON</span>
-                  </DropdownMenuItem>
-                  {sourceUrl || bgzipUrl ? <DropdownMenuSeparator /> : null}
-                  {sourceUrl && (
-                    <DropdownMenuItem onClick={() => copyToClipboard(sourceUrl, "source")}>
-                      <Copy className="mr-2 h-4 w-4" />
-                      <span>Copy source URL</span>
-                      {copiedUrl === "source" && <Check className="ml-auto h-3.5 w-3.5 text-primary" />}
-                    </DropdownMenuItem>
-                  )}
-                  {bgzipUrl && (
-                    <DropdownMenuItem onClick={() => copyToClipboard(bgzipUrl, "bgzip")}>
-                      <Copy className="mr-2 h-4 w-4" />
-                      <span>Copy BGZip URL</span>
-                      {copiedUrl === "bgzip" && <Check className="ml-auto h-3.5 w-3.5 text-primary" />}
-                    </DropdownMenuItem>
-                  )}
-                  {showViewInBrowser && (
-                    <>
-                      <DropdownMenuSeparator />
+                </div>
+              </div>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 pt-3 border-t min-w-0">
+              {hasPrimaryToolbarActions && (
+                <DropdownMenu
+                  modal={false}
+                  open={primaryActionsOpen}
+                  onOpenChange={setPrimaryActionsOpen}
+                >
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-8 gap-1.5 shrink-0 md:hidden"
+                      title="Download and view"
+                    >
+                      <Download className="h-4 w-4 shrink-0" />
+                      <span>Files</span>
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="z-[100] w-56">
+                    <DropdownMenuLabel>Download &amp; view</DropdownMenuLabel>
+                    {sourceUrl && (
+                      <DropdownMenuItem onClick={() => handleDownload(sourceUrl)}>
+                        <FileDown className="h-4 w-4 mr-2" />
+                        <span>Download source GFF</span>
+                      </DropdownMenuItem>
+                    )}
+                    {bgzipUrl && (
+                      <DropdownMenuItem onClick={() => handleDownload(bgzipUrl)}>
+                        <Download className="h-4 w-4 mr-2" />
+                        <span>Download BGZip</span>
+                      </DropdownMenuItem>
+                    )}
+                    {showViewInBrowser && (
                       <DropdownMenuItem
-                        className="items-start"
                         onClick={() =>
-                          router.push(`/jbrowse/?accession=${annotation.assembly_accession}&annotationId=${annotation.annotation_id}`)
+                          router.push(
+                            `/jbrowse/?accession=${annotation.assembly_accession}&annotationId=${annotation.annotation_id}`
+                          )
                         }
                       >
-                        <Eye className="mr-2 mt-0.5 h-4 w-4 shrink-0" />
-                        <span className="flex flex-col">
-                          <span>View in genome browser</span>
-                          <span className="text-xs text-muted-foreground">Opens JBrowse on this annotation.</span>
-                        </span>
+                        <Eye className="h-4 w-4 mr-2" />
+                        <span>View in genome browser</span>
                       </DropdownMenuItem>
-                    </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+
+              <div className="hidden md:contents">
+              {sourceUrl && (
+                <Popover>
+                  <div className="flex items-center border rounded-md overflow-hidden shadow-sm">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-9 px-4 rounded-r-none border-r border-r-background/20"
+                      onClick={() => handleDownload(sourceUrl)}
+                    >
+                      <FileDown className="h-4 w-4 mr-1.5" />
+                      Download Source
+                    </Button>
+                    <PopoverTrigger asChild>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-9 px-2 rounded-l-none"
+                      >
+                        <Info className="h-4 w-4" />
+                      </Button>
+                    </PopoverTrigger>
+                  </div>
+                  <PopoverContent className="w-80" align="start">
+                    <div className="space-y-2">
+                      <h4 className="font-medium text-sm">Download Source File</h4>
+                      <p className="text-sm text-muted-foreground">
+                        Download the original GFF file from the source.
+                      </p>
+                      <div className="pt-2 border-t">
+                        <div className="flex items-center justify-between mb-1">
+                          <p className="text-xs text-muted-foreground">URL:</p>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 px-2 text-xs"
+                            onClick={() => {
+                              copyToClipboard(sourceUrl, 'source')
+                              setCopiedSource(true)
+                              setTimeout(() => setCopiedSource(false), 2000)
+                            }}
+                          >
+                            {copiedSource ? (
+                              <>
+                                <Check className="h-3 w-3 mr-1 text-green-600" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3 mr-1" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </Button>
+                        </div>
+                        <code className="text-xs break-all text-foreground bg-muted px-2 py-1 rounded block">
+                          {sourceUrl}
+                        </code>
+                      </div>
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              )}
+
+              {bgzipUrl && (
+                <Popover>
+                  <div className="flex items-center border rounded-md overflow-hidden">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-9 px-4 rounded-r-none border-r border-r-border"
+                      onClick={() => handleDownload(bgzipUrl)}
+                    >
+                      <Download className="h-4 w-4 mr-1.5" />
+                      Download BGZip
+                    </Button>
+                    <PopoverTrigger asChild>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-9 px-2 rounded-l-none"
+                      >
+                        <Info className="h-4 w-4" />
+                      </Button>
+                    </PopoverTrigger>
+                  </div>
+                  <PopoverContent className="w-80" align="start">
+                    <div className="space-y-2">
+                      <h4 className="font-medium text-sm">Download BGZipped File</h4>
+                      <p className="text-sm text-muted-foreground">
+                        Download the sorted and bgzipped file. This file is sorted to be tabix-indexed: the lines starting with # are placed at the top and the GFF is sorted by seqid, start and end positions.
+                      </p>
+                      <div className="pt-2 border-t">
+                        <div className="flex items-center justify-between mb-1">
+                          <p className="text-xs text-muted-foreground">URL:</p>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 px-2 text-xs"
+                            onClick={() => {
+                              copyToClipboard(bgzipUrl, 'bgzip')
+                              setCopiedBgzip(true)
+                              setTimeout(() => setCopiedBgzip(false), 2000)
+                            }}
+                          >
+                            {copiedBgzip ? (
+                              <>
+                                <Check className="h-3 w-3 mr-1 text-green-600" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3 mr-1" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </Button>
+                        </div>
+                        <code className="text-xs break-all text-foreground bg-muted px-2 py-1 rounded block">
+                          {bgzipUrl}
+                        </code>
+                      </div>
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              )}
+
+              {showViewInBrowser && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-9 px-3 gap-1.5 shrink-0"
+                  onClick={() =>
+                    router.push(
+                      `/jbrowse/?accession=${annotation.assembly_accession}&annotationId=${annotation.annotation_id}`
+                    )
+                  }
+                  title="View in genome browser"
+                >
+                  <Eye className="h-4 w-4 shrink-0" />
+                  View in Browser
+                </Button>
+              )}
+              </div>
+
+              {/* More — contigs, JSON, copy URLs */}
+              <DropdownMenu modal={false} open={moreMenuOpen} onOpenChange={setMoreMenuOpen}>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 w-8 p-0 md:h-9 md:w-auto md:px-3 md:gap-1.5 shrink-0 ml-auto md:ml-0"
+                    title="More actions"
+                  >
+                    <MoreVertical className="h-4 w-4 shrink-0" />
+                    <span className="sr-only md:not-sr-only md:inline">More</span>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="z-[100] w-56">
+                  {/* Downloads */}
+                  <DropdownMenuLabel>Downloads</DropdownMenuLabel>
+                  <DropdownMenuItem
+                    onClick={handleDownloadContigs}
+                    disabled={downloadingContigs || !hasContigsFile}
+                  >
+                    {downloadingContigs ? (
+                      <>
+                        <Activity className="h-4 w-4 mr-2 animate-pulse" />
+                        <span>Downloading file...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Download className="h-4 w-4 mr-2" />
+                        <span>Contigs file</span>
+                      </>
+                    )}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={downloadAsJSON}>
+                    <FileJson className="h-4 w-4 mr-2" />
+                    <span>Metadata as JSON</span>
+                  </DropdownMenuItem>
+
+                  {/* Copy URLs */}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel>Copy URLs</DropdownMenuLabel>
+                  {sourceUrl && (
+                    <DropdownMenuItem
+                      onClick={() => copyToClipboard(sourceUrl, 'source')}
+                    >
+                      <Copy className="h-4 w-4 mr-2" />
+                      <span>Copy Source URL</span>
+                      {copiedUrl === 'source' && <Check className="h-3.5 w-3.5 ml-auto text-green-600" />}
+                    </DropdownMenuItem>
+                  )}
+                  {bgzipUrl && (
+                    <DropdownMenuItem
+                      onClick={() => copyToClipboard(bgzipUrl, 'bgzip')}
+                    >
+                      <Copy className="h-4 w-4 mr-2" />
+                      <span>Copy BGZip URL</span>
+                      {copiedUrl === 'bgzip' && <Check className="h-3.5 w-3.5 ml-auto text-green-600" />}
+                    </DropdownMenuItem>
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
-
-              <Button variant="ghost" size="icon" onClick={() => onOpenChange(false)} className="h-8 w-8" title="Close" aria-label="Close">
-                <X className="h-4 w-4" />
-              </Button>
             </div>
-          </div>
-
-          <div role="tablist" aria-label="Annotation sections" className={"flex gap-1 px-4"}>
-            {TABS.map((id) => (
-              <button
-                key={id}
-                ref={(el) => {
-                  tabRefs.current[id] = el
-                }}
-                type="button"
-                role="tab"
-                id={`sheet-tab-${id}`}
-                aria-selected={tab === id}
-                aria-controls={`sheet-panel-${id}`}
-                tabIndex={tab === id ? 0 : -1}
-                onClick={() => setTab(id)}
-                onKeyDown={(e) => {
-                  if (moveTab(id, e.key)) e.preventDefault()
-                }}
-                className={cn(
-                  "-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  tab === id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {id === "overview" ? "Overview" : "Genes"}
-              </button>
-            ))}
           </div>
         </div>
 
-        {tab === "genes" ? (
-          <div role="tabpanel" id="sheet-panel-genes" aria-labelledby="sheet-tab-genes" tabIndex={-1} className="flex min-h-0 flex-1 flex-col">
-            <GenesSheetGenesTab annotation={annotation} context={geneContext ?? null} open={open} />
-          </div>
-        ) : (
-          <div role="tabpanel" id="sheet-panel-overview" aria-labelledby="sheet-tab-overview" tabIndex={0} className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4 focus-visible:outline-none">
-            <SourceFileOverview annotation={annotation} />
-            <FeaturesSummary annotation={annotation} />
-            {annotation.busco && <BuscoScoreSection annotation={annotation} />}
-            {(annotation as any).features_statistics && <OverviewSection stats={(annotation as any).features_statistics} />}
-          </div>
-        )}
-      </SheetContent>
-    </Sheet>
+        {/* Content */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-6">
+
+          <SourceFileOverview annotation={annotation} />
+
+          <FeaturesSummary annotation={annotation} />
+
+          {annotation.busco && (
+            <BuscoScoreSection annotation={annotation} />
+          )}
+
+          {(annotation as any).features_statistics && (
+            <OverviewSection
+              stats={(annotation as any).features_statistics}
+            />
+          )}
+        </div>
+      </div>
+    </>
   )
 }

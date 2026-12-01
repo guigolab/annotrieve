@@ -218,29 +218,19 @@ export function GenesAnnotationsView({
   const canBest = useMemo(() => bestChangesList(annotationItems), [annotationItems])
 
   // --- Annotation sheet ----------------------------------------------------------------
-  // A row opens the shared annotation sheet on its Genes tab, with this row's genes of the query.
+  // A row opens the annotation overview, the same sheet the Annotations page uses.
   const openRightSidebar = useUIStore((st) => st.openRightSidebar)
   const onOpenRow = useCallback(
     async (item: ScoredAnnotation) => {
-      const matched = new Set(item.row.matchedTerms)
-      const alias = new Set((item.row.aliasTerms ?? []).filter((t) => !matched.has(t)))
-      const has = geneColumns.filter((c) => matched.has(c.termIndex) || alias.has(c.termIndex))
       try {
         const annotation = toPortalAnnotation(await getAnnotation(item.row.annotationId))
         if (!annotation) throw new Error("annotation not readable")
-        openRightSidebar("file-overview", {
-          annotation,
-          geneContext: {
-            names: has.map((c) => c.name),
-            aliasNames: has.filter((c) => alias.has(c.termIndex)).map((c) => c.name),
-            focus: null,
-          },
-        })
+        openRightSidebar("file-overview", { annotation })
       } catch {
         toast.error("Could not open this annotation")
       }
     },
-    [geneColumns, openRightSidebar],
+    [openRightSidebar],
   )
 
   // --- Filters --------------------------------------------------------------------------

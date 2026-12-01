@@ -112,3 +112,30 @@ export function groupNamespaces(
     }
   }).filter((g) => g.namespaces.length > 0)
 }
+
+/** Names people know the database by; anything else shows as stored. */
+const NS_LABEL: Record<string, string> = {
+  go: "GO",
+  goa: "GOA",
+  interpro: "InterPro",
+  pfam: "Pfam",
+  hgnc: "HGNC",
+  mgi: "MGI",
+  rgd: "RGD",
+  zfin: "ZFIN",
+  vgnc: "VGNC",
+  geneid: "NCBI Gene",
+  genbank: "GenBank",
+  refseq_protein: "RefSeq protein",
+  refseq_transcript: "RefSeq transcript",
+  locus_tag: "Locus tag",
+  mirbase: "miRBase",
+  rfam: "Rfam",
+  ensembl: "Ensembl",
+  symbol: "Symbol",
+  alias: "Alias",
+}
+
+/** The database as people call it; anything unknown shows as stored. */
+export const namespaceLabel = (ns: string): string => NS_LABEL[ns] ?? ns
+

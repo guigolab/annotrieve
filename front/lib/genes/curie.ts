@@ -21,3 +21,8 @@ export function accessionToCurie(namespace: string, accession: string): string {
 export function formatLocus(seqid: string, start: number, end: number): string {
   return `${seqid}:${start.toLocaleString()}-${end.toLocaleString()}`
 }
+
+/** `database:accession`, such as `GO:0006915` or `geneid:7157`; a gene name has no colon. */
+export function isCurie(text: string): boolean {
+  return /^[A-Za-z][\w./-]*:[^\s:][^\s]*$/.test(text.trim())
+}

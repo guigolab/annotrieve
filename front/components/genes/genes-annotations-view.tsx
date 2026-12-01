@@ -86,8 +86,8 @@ interface GenesAnnotationsViewProps {
   sorting: GenesAnnotationsSorting
   /** This tab's Download button (built by the page, which knows the scope). */
   download?: ReactNode
-  /** Go to the Compare tab: the gene (null = the first of the search) and the annotations to draw. */
-  onCompare: (gene: string | null, annotationIds: string[]) => void
+  /** Go to the Compare tab with these annotations. */
+  onCompare: (annotationIds: string[]) => void
   loading?: boolean
   className?: string
 }
@@ -245,16 +245,6 @@ export function GenesAnnotationsView({
   }, [active, openRightSidebar])
 
   const tickedIds = useMemo(() => ticked.map((it) => it.row.annotationId), [ticked])
-  const compareGene = useCallback(
-    (gene: string) => {
-      if (!active) return
-      const id = active.row.annotationId
-      setManySelected([id], true)
-      onCompare(gene, [...new Set([...tickedIds, id])])
-    },
-    [active, tickedIds, setManySelected, onCompare],
-  )
-
   // --- Filters --------------------------------------------------------------------------
   const showReset = useMemo(() => {
     if (hasExcludedNames) return true
@@ -337,7 +327,7 @@ export function GenesAnnotationsView({
           onSelectBest={() => replaceSelected(bestIds(annotationItems))}
           onClear={clearSelected}
           onGet={() => openDrawer("selected")}
-          onCompare={() => onCompare(null, tickedIds)}
+          onCompare={() => onCompare(tickedIds)}
         />
       ) : null}
 
@@ -387,8 +377,7 @@ export function GenesAnnotationsView({
             inCompare={selected.has(active.row.annotationId)}
             compareCount={ticked.length}
             onToggleCompare={() => toggleRow(active.row.annotationId)}
-            onCompareGene={compareGene}
-            onOpenCompare={() => onCompare(null, tickedIds)}
+            onOpenCompare={() => onCompare(tickedIds)}
             onDetails={openDetails}
             onClose={closeBanner}
             onHeight={setBannerH}

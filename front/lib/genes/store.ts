@@ -72,7 +72,6 @@ export interface GenesState {
   /** Heatmap count unit. */
   unit: CountUnit
   /** Compare tab: the gene drawn (one at a time) and the annotations chosen; none chosen = the list's first rows. */
-  compareGene: string | null
   comparePicks: string[]
   /** Hydrated from URL once. */
   urlReady: boolean
@@ -95,7 +94,7 @@ export interface GenesState {
   setViewRank: (rank: string | null) => void
   setView: (view: GenesView) => void
   setUnit: (unit: CountUnit) => void
-  setCompare: (gene: string | null, picks: string[]) => void
+  setCompare: (picks: string[]) => void
   /**
    * Annotations list Reset: clears list filters, sources, coverage, keep,
    * group, sort, search, excluded, selections. Does not touch query,
@@ -120,7 +119,6 @@ export interface GenesState {
     sort: AnnotationsSort | null
     sortDir: AnnotationsSortDir
     search: string
-    compareGene: string | null
     comparePicks: string[]
   }>) => void
   setUrlReady: (ready: boolean) => void
@@ -153,7 +151,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
   excludeTaxa: [],
   viewRank: null,
   view: DEFAULT_VIEW,
-  compareGene: null,
   comparePicks: [],
   unit: DEFAULT_COUNT_UNIT,
   urlReady: false,
@@ -271,7 +268,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
       expanded: new Set(),
       view: DEFAULT_VIEW,
       unit: DEFAULT_COUNT_UNIT,
-      compareGene: null,
       comparePicks: [],
         }),
 
@@ -305,11 +301,10 @@ export const useGenesStore = create<GenesState>((set, get) => ({
       ...(partial.sort !== undefined ? { sort: partial.sort } : {}),
       ...(partial.sortDir !== undefined ? { sortDir: partial.sortDir } : {}),
       ...(partial.search !== undefined ? { search: partial.search } : {}),
-      ...(partial.compareGene !== undefined ? { compareGene: partial.compareGene } : {}),
       ...(partial.comparePicks !== undefined ? { comparePicks: partial.comparePicks } : {}),
     })
   },
-  setCompare: (gene, picks) => set({ compareGene: gene, comparePicks: picks }),
+  setCompare: (picks) => set({ comparePicks: picks }),
   setUrlReady: (ready) => set({ urlReady: ready }),
 }))
 

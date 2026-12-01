@@ -1,5 +1,5 @@
-import { listAnnotationGenes } from "@/lib/api/xrefs"
-import type { AnnotationGeneRow } from "@/lib/api/xrefs-types"
+import { listAnnotationGenes, searchLoci } from "@/lib/api/xrefs"
+import type { AnnotationGeneRow, LocusRow } from "@/lib/api/xrefs-types"
 import type { PinGeneInput } from "@/lib/genes/compare-store"
 
 function uniqueLower(names: Iterable<string>): string[] {
@@ -109,13 +109,13 @@ export async function resolveGenesForNames(
   return { byName, ambiguousNames, missingNames }
 }
 
-/** What the Compare tab found for one gene across a set of annotations. */
+/** What the Compare tab found for the searched genes across a set of annotations. */
 export interface CompareModelsResult {
-  /** One model per annotation that has the gene (the first when several carry the name). */
+  /** One model per gene found in each annotation (the first when several carry the name). */
   models: PinGeneInput[]
-  /** Annotation ids with no gene of that name, or none with a locus. */
+  /** Annotation ids with none of the genes placed (or whose lookup failed). */
   missing: string[]
-  /** Annotations where the name matched more than one gene. */
+  /** Gene names that matched more than one gene in an annotation. */
   ambiguous: number
 }
 
@@ -123,6 +123,43 @@ export interface CompareTarget {
   annotationId: string
   species: string
   source: number
+}
+
+/** A locus row of `/loci` as a model to draw. */
+export function pinInputFromLocus(t: CompareTarget, row: LocusRow, fallbackName: string): PinGeneInput | null {
+  if (!row.seqid) return null
+  const geneName = row.primary_name || row.symbol || fallbackName
+  return {
+    annotationId: row.annotation_id,
+    localId: row.local_id,
+    species: t.species,
+    source: t.source,
+    geneName,
+    queryNames: uniqueLower([...(row.matched_names ?? []), geneName, fallbackName]),
+    seqid: row.seqid,
+    geneStart: row.start,
+    geneEnd: row.end,
+    strand: row.strand || ".",
+    sourceGeneId: row.gene_id ?? null,
+    viaAlias: row.matched_via === "alias",
+  }
+}
+
+/** Annotations asked about in one `/loci` request. */
+const LOCI_CHUNK = 100
+/** Rows per `/loci` page. */
+const LOCI_PAGE = 1000
+
+/** Every locus of these genes in these annotations: one request (more only when the rows run over a page). */
+export async function fetchLociFor(annotationIds: string[], names: string[]): Promise<LocusRow[]> {
+  const rows: LocusRow[] = []
+  let cursor: string | null = null
+  do {
+    const page = await searchLoci({ names, annotation_ids: annotationIds, alias: "include", limit: LOCI_PAGE, cursor })
+    rows.push(...(page.rows ?? []))
+    cursor = page.next_cursor ?? null
+  } while (cursor)
+  return rows
 }
 
 /** Lookups in flight at once: the server serves 3 annotation requests at a time and refuses the rest. */
@@ -145,46 +182,66 @@ async function withRetry<T>(run: () => Promise<T>, wait: (ms: number) => Promise
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 /**
- * The gene in each annotation, a couple of requests at a time. `lookup` fetches one annotation's
- * genes and is where a cache sits; one that still fails after the retries counts as missing.
+ * Every searched gene in each annotation, from one `/loci` request per hundred annotations.
+ * Models come annotation by annotation (the order of `targets`), genes in the order given. When
+ * a name reaches several genes in one annotation the first is drawn and the name is counted as
+ * ambiguous. A chunk that still fails after the retries leaves its annotations missing.
  */
 export async function resolveCompareModels(
   targets: readonly CompareTarget[],
-  gene: string,
-  lookup: (annotationId: string, name: string) => Promise<ResolveGenesForNamesResult> = (id, name) =>
-    resolveGenesForNames(id, [name]),
+  genes: readonly string[],
+  fetchLoci: (annotationIds: string[], names: string[]) => Promise<LocusRow[]> = fetchLociFor,
   wait: (ms: number) => Promise<void> = sleep,
 ): Promise<CompareModelsResult> {
-  const name = gene.trim().toLowerCase()
-  const slots: (PinGeneInput | "missing" | "ambiguous")[] = new Array(targets.length)
-  const flags = new Array<boolean>(targets.length).fill(false)
+  const names = uniqueLower(genes)
+  const rank = new Map(names.map((n, i) => [n, i]))
+  const rowsByAnnotation = new Map<string, LocusRow[]>()
+  const chunks: CompareTarget[][] = []
+  for (let i = 0; i < targets.length; i += LOCI_CHUNK) chunks.push(targets.slice(i, i + LOCI_CHUNK))
   let next = 0
-  const workers = Array.from({ length: Math.min(COMPARE_CONCURRENCY, targets.length) }, async () => {
+  const workers = Array.from({ length: Math.min(COMPARE_CONCURRENCY, chunks.length) }, async () => {
     while (true) {
-      const i = next++
-      if (i >= targets.length) return
-      const t = targets[i]!
+      const c = next++
+      if (c >= chunks.length) return
+      const ids = chunks[c]!.map((t) => t.annotationId)
       try {
-        const r = await withRetry(() => lookup(t.annotationId, name), wait)
-        const g = r.byName.get(name)
-        const input = g ? pinInputFromGene(t.annotationId, t.species, t.source, g, name) : null
-        slots[i] = input ?? "missing"
-        flags[i] = r.ambiguousNames.includes(name)
+        const rows = await withRetry(() => fetchLoci(ids, names), wait)
+        for (const row of rows) {
+          const list = rowsByAnnotation.get(row.annotation_id) ?? []
+          list.push(row)
+          rowsByAnnotation.set(row.annotation_id, list)
+        }
       } catch {
-        slots[i] = "missing"
+        // These annotations get no rows, so they count as missing below.
       }
     }
   })
   await Promise.all(workers)
+
   const models: PinGeneInput[] = []
   const missing: string[] = []
   let ambiguous = 0
-  slots.forEach((s, i) => {
-    if (s === "missing" || s == null) missing.push(targets[i]!.annotationId)
-    else if (typeof s === "object") {
-      models.push(s)
-      if (flags[i]) ambiguous += 1
+  for (const t of targets) {
+    const found: { input: PinGeneInput; order: number }[] = []
+    const seenName = new Set<string>()
+    const seenGene = new Set<number>()
+    const rows = [...(rowsByAnnotation.get(t.annotationId) ?? [])].sort((a, b) => a.start - b.start)
+    for (const row of rows) {
+      const matched = (row.matched_names ?? []).map((n) => n.toLowerCase()).filter((n) => rank.has(n))
+      if (!matched.length || seenGene.has(row.local_id)) continue
+      const name = [...matched].sort((x, y) => rank.get(x)! - rank.get(y)!)[0]!
+      if (seenName.has(name)) {
+        ambiguous += 1
+        continue
+      }
+      const input = pinInputFromLocus(t, row, name)
+      if (!input) continue
+      for (const n of matched) seenName.add(n)
+      seenGene.add(row.local_id)
+      found.push({ input, order: rank.get(name)! })
     }
-  })
+    if (!found.length) missing.push(t.annotationId)
+    else models.push(...found.sort((x, y) => x.order - y.order).map((f) => f.input))
+  }
   return { models, missing, ambiguous }
 }

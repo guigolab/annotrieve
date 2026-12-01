@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 
 import { GenesAnnotationsDownload } from "@/components/genes/genes-annotations-download"
 import { GenesCompareView } from "@/components/genes/genes-compare-view"
@@ -18,6 +18,8 @@ import { GenesGetSequences } from "@/components/genes/genes-get-sequences"
 import { GenesTabs } from "@/components/genes/genes-tabs"
 import { GenesZeroHitsBanner } from "@/components/genes/genes-zero-hits-banner"
 import { SCOPE_CELL_TAXID } from "@/lib/genes/filters"
+import { selectCompare } from "@/lib/genes/compare"
+import { poolOf } from "@/lib/genes/dataset"
 import { useDataset } from "@/lib/genes/dataset-store"
 import { useListIntent } from "@/lib/genes/list-intent"
 import { useGeneSetActions } from "@/lib/hooks/use-gene-set-input"
@@ -123,15 +125,31 @@ export function GenesPageContent() {
       setView("annotations")
   }, [patchListFilters, setKeep, setView])
 
-  /** The Annotations tab's "Compare": one gene (null = the first of the search) across these annotations. */
+  /** The Annotations tab's "Compare": the searched genes across these annotations. */
   const { setCompare, comparePicks } = explorer
   const onCompare = useCallback(
-    (gene: string | null, annotationIds: string[]) => {
-      setCompare(gene, annotationIds)
+    (annotationIds: string[]) => {
+      setCompare(annotationIds)
       setView("compare")
     },
     [setCompare, setView],
   )
+
+  // The Compare tab's count: gene tracks of the annotations it would draw.
+  const ticked = useDataset((s) => s.selected)
+  const compareCount = useMemo(() => {
+    const pipeline = explorer.annotationsPipeline
+    if (!pipeline) return null
+    const listed = pipeline.annotations
+    const sel = selectCompare({
+      pool: poolOf(listed, pipeline.othersBySpecies),
+      listed,
+      picks: comparePicks,
+      ticked,
+      termIndexes: explorer.adapterTerms.map((t) => t.termIndex),
+    })
+    return sel.totalTracks ? { shown: sel.tracks, total: sel.totalTracks } : null
+  }, [explorer.annotationsPipeline, explorer.adapterTerms, comparePicks, ticked])
 
   // A link carries the compared annotations; ticks start empty on a reload. Seed them once, so
   // ticking one more row in Annotations adds to the comparison instead of replacing it.
@@ -237,6 +255,7 @@ export function GenesPageContent() {
                   annotations: listPipeline
                     ? { shown: listPipeline.visibleTotal, total: explorer.overviewAnnotationTotal }
                     : { shown: explorer.overviewAnnotationTotal, total: explorer.overviewAnnotationTotal },
+                  compare: compareCount,
                 }}
                 trailing={
                   <>
@@ -339,7 +358,6 @@ export function GenesPageContent() {
                   pipeline={explorer.annotationsPipeline}
                   terms={explorer.adapterTerms}
                   queryNames={explorer.queryNames}
-                  gene={explorer.compareGene}
                   picks={explorer.comparePicks}
                   onChange={explorer.setCompare}
                   onOpenAnnotations={() => setView("annotations")}

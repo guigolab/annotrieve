@@ -57,7 +57,6 @@ export function useGenesExplorer() {
   const sort = useGenesStore((s) => s.sort)
   const sortDir = useGenesStore((s) => s.sortDir)
   const search = useGenesStore((s) => s.search)
-  const compareGene = useGenesStore((s) => s.compareGene)
   const comparePicks = useGenesStore((s) => s.comparePicks)
   const setCompare = useGenesStore((s) => s.setCompare)
   const urlReady = useGenesStore((s) => s.urlReady)
@@ -130,7 +129,6 @@ export function useGenesExplorer() {
         release: parsed.release,
         keep: parsed.keep,
         search: parsed.search,
-        compareGene: parsed.compareGene,
         comparePicks: parsed.comparePicks,
       })
       const ignored = describeIgnored(parsed.raw.ignored)
@@ -369,7 +367,6 @@ export function useGenesExplorer() {
       unit,
       keep,
       search,
-      compareGene,
       comparePicks,
       sheet: sheetId,
       ready: urlReady,
@@ -442,7 +439,6 @@ export function useGenesExplorer() {
     effectiveViewRank: effectiveRank,
     view,
     unit,
-    compareGene,
     comparePicks,
     rankOptions,
     hideAutoRank: includeTaxids.length === 0,

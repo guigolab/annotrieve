@@ -24,8 +24,6 @@ interface GenesAnnotationBannerProps {
   /** How many annotations are ticked in all. */
   compareCount: number
   onToggleCompare: () => void
-  /** Compare this searched gene across the chosen annotations (adds this one). */
-  onCompareGene: (geneName: string) => void
   /** Go to the Compare tab with the chosen annotations. */
   onOpenCompare: () => void
   /** Open the annotation's overview sheet. */
@@ -46,7 +44,6 @@ export function GenesAnnotationBanner({
   inCompare,
   compareCount,
   onToggleCompare,
-  onCompareGene,
   onOpenCompare,
   onDetails,
   onClose,
@@ -215,7 +212,6 @@ export function GenesAnnotationBanner({
                     annotationId={ann.annotationId}
                     gene={gene}
                     searchedAs={alias}
-                    onCompare={() => onCompareGene(term?.name ?? gene.primary_name ?? names[0]!)}
                   />
                 )
               })}

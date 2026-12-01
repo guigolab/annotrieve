@@ -356,18 +356,16 @@ describe("ignored parts of a link", () => {
 describe("compare params", () => {
   const ID = "b9bffc2b17ac67101cf567bd3549641c"
 
-  it("reads the gene and the chosen annotations, dropping invalid and repeated ids", () => {
-    const parsed = parseGenesSearchParams(new URLSearchParams(`view=compare&cg=TP53&cp=${ID},${ID},bad,${ID.replace("b9", "c1")}`))
-    assert.equal(parsed.cg, "TP53")
+  it("reads the chosen annotations, dropping invalid and repeated ids", () => {
+    const parsed = parseGenesSearchParams(new URLSearchParams(`view=compare&cp=${ID},${ID},bad,${ID.replace("b9", "c1")}`))
     assert.deepEqual(parsed.cp, [ID, ID.replace("b9", "c1")])
   })
 
   it("writes them only on the Compare tab", () => {
-    const base = { names: ["TP53"], exclude: [], sources: new Set([1, 2, 3]), coverage: null, termCount: 1, compareGene: "TP53", comparePicks: [ID] }
+    const base = { names: ["TP53"], exclude: [], sources: new Set([1, 2, 3]), coverage: null, termCount: 1, comparePicks: [ID] }
     const onCompare = buildGenesQueryString({ ...base, view: "compare" })
-    assert.match(onCompare, /cg=TP53/)
     assert.match(onCompare, new RegExp(`cp=${ID}`))
     const elsewhere = buildGenesQueryString({ ...base, view: "annotations" })
-    assert.doesNotMatch(elsewhere, /cg=|cp=/)
+    assert.doesNotMatch(elsewhere, /cp=/)
   })
 })

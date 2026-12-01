@@ -61,7 +61,6 @@ export interface GenesUrlState {
   keep: KeepPolicy | null
   q: string | null
   /** Compare tab: the gene drawn. */
-  cg: string | null
   /** Compare tab: the chosen annotations (ids); empty = the first rows of the list. */
   cp: string[]
   /** The annotation whose sheet is open (its id); null when closed or not a valid id. */
@@ -152,7 +151,6 @@ export function parseGenesSearchParams(
   const unit = parseCountUnit(searchParams.get("unit"))
   const keep = parseKeepPolicy(searchParams.get("keep"))
   const q = searchParams.get("q")?.trim() || null
-  const cg = searchParams.get("cg")?.trim() || null
   const cp = parseComparePicks(searchParams.get("cp"))
   const aRaw = searchParams.get("a")?.trim() || null
   const a = aRaw && /^[\w-]{8,64}$/.test(aRaw) ? aRaw : null
@@ -175,7 +173,6 @@ export function parseGenesSearchParams(
     unit,
     keep,
     q,
-    cg,
     cp,
     a,
     ignored: { wildcards, extraNames, sources: badSources },
@@ -209,7 +206,6 @@ export function buildGenesQueryString(state: {
   search?: string | null
   release?: ReleaseYears | null
   /** Compare tab: the gene drawn and the annotations chosen; written only on that tab. */
-  compareGene?: string | null
   comparePicks?: string[]
   /** Id of the annotation whose sheet is open. */
   sheet?: string | null
@@ -277,7 +273,6 @@ export function buildGenesQueryString(state: {
   if (state.release) usp.set("ry", formatReleaseYears(state.release))
   if (state.sheet) usp.set("a", state.sheet)
   if (state.view === "compare") {
-    if (state.compareGene) usp.set("cg", state.compareGene)
     if (state.comparePicks?.length) usp.set("cp", state.comparePicks.join(","))
   }
   // Commas and colons are legal in a query and read the same back: leave them unescaped, three

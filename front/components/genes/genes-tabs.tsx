@@ -8,6 +8,8 @@ import { cn } from "@/lib/utils"
 export interface TabCounts {
   /** Annotations after the list filters, and before them. */
   annotations: { shown: number; total: number } | null
+  /** Gene tracks the Compare tab draws, and how many the annotations chosen would give. */
+  compare?: { shown: number; total: number } | null
 }
 
 interface GenesTabsProps {
@@ -20,8 +22,8 @@ interface GenesTabsProps {
 }
 
 /**
- * The page's three tabs: Presence · Length · Annotations. Each is a view of its own; only
- * Annotations carries a count. An ARIA tablist with arrow-key navigation.
+ * The page's tabs: Presence · Length · Annotations · Compare. Each is a view of its own; Annotations
+ * (annotations) and Compare (gene tracks) carry a count. An ARIA tablist with arrow-key navigation.
  */
 export function GenesTabs({ view, onViewChange, counts, trailing, className }: GenesTabsProps) {
   const current = TAB_VIEWS.indexOf(view)
@@ -40,7 +42,7 @@ export function GenesTabs({ view, onViewChange, counts, trailing, className }: G
     requestAnimationFrame(() => document.getElementById(`genes-tab-${id}`)?.focus())
   }
 
-  const a = counts.annotations
+  const countOf = (id: string) => (id === "annotations" ? counts.annotations : id === "compare" ? counts.compare : null)
   return (
     <div className={cn("flex min-w-0 items-end gap-3", className)}>
       <div
@@ -51,6 +53,7 @@ export function GenesTabs({ view, onViewChange, counts, trailing, className }: G
       >
         {TAB_VIEWS.map((id, i) => {
           const active = i === current
+          const n = countOf(id)
           return (
             <button
               key={id}
@@ -70,11 +73,9 @@ export function GenesTabs({ view, onViewChange, counts, trailing, className }: G
               )}
             >
               {VIEW_LABELS[id]}
-              {id === "annotations" && a ? (
+              {n ? (
                 <span className="hidden tabular-nums text-muted-foreground sm:inline">
-                  {a.shown === a.total
-                    ? a.total.toLocaleString()
-                    : `${a.shown.toLocaleString()} of ${a.total.toLocaleString()}`}
+                  {n.shown === n.total ? n.total.toLocaleString() : `${n.shown.toLocaleString()} of ${n.total.toLocaleString()}`}
                 </span>
               ) : null}
             </button>

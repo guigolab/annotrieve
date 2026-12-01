@@ -1,7 +1,7 @@
 "use client"
 
 import { forwardRef, Fragment, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react"
-import { useQueries } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, ArrowLeft, ArrowRight, Copy, Loader2, X } from "lucide-react"
 import { toast } from "sonner"
 
@@ -27,6 +27,7 @@ import {
   type GffTranscript,
 } from "@/lib/genes/gff"
 import { formatBp, formatTick, niceTicks } from "@/lib/genes/format"
+import { useVariableVirtualWindow } from "@/lib/genes/virtual"
 import {
   codingSummary,
   featureCard,
@@ -41,7 +42,7 @@ import { cn } from "@/lib/utils"
 
 export type { CompareFeatureMode }
 
-/** How the selected models are listed: one gene's models together, or annotation by annotation. */
+/** How the models are listed: one gene's models together, or annotation by annotation. */
 export type CompareGrouping = "gene" | "annotation"
 
 const TRACK_H = 32
@@ -50,13 +51,19 @@ const PAD_X = 12
 const RULER_H = 28
 const TICK_MIN_GAP = 48
 const LABEL_GUTTER_W = 12
+/** Heights of the rows the list draws: a gene heading, a track (label, drawing, rules), a table row. */
+const HEAD_H = 32
+const ROW_H = 57
+const TABLE_ROW_H = 33
 
 interface GenesCompareTracksProps {
   pins: TranscriptPin[]
   onSetTranscript: (pinId: string, transcriptId: string | null) => void
   onRemovePin: (pinId: string) => void
-  /** Emits displayed transcript ids (null while GFF is loading/failed). */
+  /** The transcript drawn for each track whose slice has loaded, so a download sends what was drawn. */
   onResolvedTranscripts?: (map: Record<string, string | null>) => void
+  /** The genes searched, lowercased, in the order typed: the order of the gene groups. */
+  geneOrder?: string[]
   zoom?: number
   featureMode?: CompareFeatureMode
   grouping?: CompareGrouping
@@ -68,7 +75,7 @@ interface GenesCompareTracksProps {
 
 /**
  * One stable `select` per pin object, so react-query reuses the parsed model instead of
- * re-parsing the GFF text on every render (the raw text stays shared with the gene detail).
+ * re-parsing the GFF text on every render.
  */
 const gffSelectors = new WeakMap<TranscriptPin, (text: string) => GffModel | null>()
 
@@ -83,6 +90,40 @@ function gffSelectorFor(pin: TranscriptPin): (text: string) => GffModel | null {
     gffSelectors.set(pin, select)
   }
   return select
+}
+
+/** The GFF slice of one gene model; shared with the cache the gene rows of the banner use. */
+function gffSliceQuery(pin: TranscriptPin) {
+  return {
+    queryKey: ["genes-gff", pin.annotationId, pin.seqid, pin.geneStart, pin.geneEnd] as const,
+    enabled: Boolean(pin.seqid),
+    staleTime: 5 * 60 * 1000,
+    queryFn: async ({ signal }: { signal?: AbortSignal }) => {
+      const response = await streamAnnotationGff(
+        pin.annotationId,
+        { region: pin.seqid, start: Math.max(0, pin.geneStart - 1), end: pin.geneEnd + 1 },
+        { signal },
+      )
+      if (!response.ok) throw new Error(`GFF request failed (${response.status})`)
+      return response.text()
+    },
+  }
+}
+
+/**
+ * A track's model, read while its row is mounted: the list draws only the rows on screen, so
+ * only their slices are requested, and a row scrolled away abandons a slice still in flight.
+ */
+function useTrackModel(pin: TranscriptPin) {
+  const q = useQuery({ ...gffSliceQuery(pin), select: gffSelectorFor(pin) })
+  const model = (q.data as GffModel | null | undefined) ?? null
+  const transcripts = model?.transcripts ?? []
+  const selected = useMemo(
+    () => findTranscriptById(transcripts, pin.transcriptId) ?? pickLongestTranscript(transcripts),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [model, pin.transcriptId],
+  )
+  return { query: q, transcripts, selected }
 }
 
 interface HoverState {
@@ -315,15 +356,8 @@ function ScaleRuler({
   )
 }
 
-interface ResolvedRow {
-  pin: TranscriptPin
-  query: { isLoading: boolean; isError: boolean } | undefined
-  transcripts: GffTranscript[]
-  selected: GffTranscript | null
-}
-
 /** One TSV row per model, for the Table view's copy button. */
-function tableTsv(rows: ResolvedRow[]): string {
+function tableTsv(rows: { pin: TranscriptPin; selected: GffTranscript | null }[]): string {
   const head = ["species", "annotation_id", "gene", "transcript", "strand", "span_bp", "exons", "cds_bp", "aa", "whole_codons"]
   const lines = rows.map(({ pin, selected }) => {
     const c = selected ? codingSummary(selected) : null
@@ -343,11 +377,197 @@ function tableTsv(rows: ResolvedRow[]): string {
   return [head.join("\t"), ...lines].join("\n") + "\n"
 }
 
+type ListItem = { kind: "head"; key: string; gene: string; count: number } | { kind: "track"; pin: TranscriptPin }
+
+const itemHeight = (item: ListItem | undefined) => (item?.kind === "head" ? HEAD_H : ROW_H)
+
+/** Which searched gene a model answers to: its place in the order typed, else its own symbol. */
+function typedKeyOf(pin: TranscriptPin, geneOrder: readonly string[]): string {
+  return geneOrder.find((n) => pin.queryNames.includes(n)) ?? pin.geneName.toLowerCase()
+}
+
+/** The list of rows: tracks as given, or under a heading per gene (genes in the order typed). */
+function buildItems(pins: readonly TranscriptPin[], grouping: CompareGrouping, geneOrder: readonly string[]): ListItem[] {
+  if (grouping === "annotation") return pins.map((pin) => ({ kind: "track", pin }))
+  const byGene = new Map<string, TranscriptPin[]>()
+  for (const pin of pins) {
+    const key = typedKeyOf(pin, geneOrder)
+    const list = byGene.get(key) ?? []
+    list.push(pin)
+    byGene.set(key, list)
+  }
+  const rank = (k: string) => {
+    const i = geneOrder.indexOf(k)
+    return i < 0 ? geneOrder.length : i
+  }
+  const out: ListItem[] = []
+  for (const [key, list] of [...byGene.entries()].sort((a, b) => rank(a[0]) - rank(b[0]))) {
+    out.push({ kind: "head", key, gene: list[0]!.geneName, count: list.length })
+    for (const pin of list) out.push({ kind: "track", pin })
+  }
+  return out
+}
+
+interface TrackRowProps {
+  pin: TranscriptPin
+  top: number
+  scale: StructureScale
+  plotWidth: number
+  baseWidth: number
+  featureMode: CompareFeatureMode
+  grouping: CompareGrouping
+  layout: StructureLayoutOptions
+  tipRef: RefObject<TrackTooltipHandle | null>
+  onSetTranscript: (pinId: string, transcriptId: string | null) => void
+  onRemovePin: (pinId: string) => void
+  onLoaded: (pinId: string, transcript: GffTranscript | null) => void
+}
+
+/** One track: its label line, transcript picker and drawing. Mounted only while on screen. */
+const TrackRow = memo(function TrackRow({
+  pin,
+  top,
+  scale,
+  plotWidth,
+  baseWidth,
+  featureMode,
+  grouping,
+  layout,
+  tipRef,
+  onSetTranscript,
+  onRemovePin,
+  onLoaded,
+}: TrackRowProps) {
+  const { query, transcripts, selected } = useTrackModel(pin)
+  useEffect(() => {
+    if (!query.isLoading) onLoaded(pin.id, selected)
+  }, [pin.id, selected, query.isLoading, onLoaded])
+  const c = selected ? codingSummary(selected) : null
+  const strand = selected?.strand ?? pin.strand
+  const meta = selected
+    ? `${formatBp(transcriptSpan(selected))} · ${selected.exons.length} exon${selected.exons.length === 1 ? "" : "s"}${
+        c && c.cdsBp > 0 ? ` · ${formatBp(c.cdsBp)} CDS · ${c.aa.toLocaleString()} aa` : ""
+      }`
+    : query.isLoading
+      ? "Loading…"
+      : query.isError
+        ? "Load failed"
+        : !pin.sourceGeneId
+          ? "No source gene id"
+          : "No transcripts"
+  return (
+    <div className="absolute inset-x-0 flex border-b border-border/40 py-0.5" style={{ top, height: ROW_H }}>
+      <div className="shrink-0" style={{ width: LABEL_GUTTER_W }} aria-hidden />
+      <div className="min-w-0 flex-1" style={{ width: plotWidth }}>
+        <div className="sticky left-0 z-[2] flex h-5 items-center gap-2 px-2" style={{ width: baseWidth }}>
+          <p className="flex min-w-0 flex-1 items-center gap-1 truncate text-xs leading-none">
+            {pin.viaAlias ? <GeneGlyph kind="alias" label="This gene has the name only as an alias" /> : null}
+            <span className="italic text-foreground">{pin.species}</span>
+            {grouping === "annotation" ? (
+              <>
+                <span className="text-muted-foreground">·</span>
+                <span className="font-mono font-medium">{pin.geneName}</span>
+              </>
+            ) : null}
+            <span className="ml-1 tabular-nums text-muted-foreground">{meta}</span>
+            {c && c.cdsBp > 0 && !c.frameOk ? (
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-label="CDS is not a whole number of codons" />
+            ) : null}
+            <span className="shrink-0 text-muted-foreground" title={strand === "-" ? "Minus strand" : "Plus strand"}>
+              {strand === "-" ? <ArrowLeft className="h-3 w-3" aria-label="minus strand" /> : <ArrowRight className="h-3 w-3" aria-label="plus strand" />}
+            </span>
+          </p>
+          <div className="flex shrink-0 items-center gap-0.5 rounded-md bg-background/90">
+            <GenesCompareTranscriptPicker
+              geneName={pin.geneName}
+              species={pin.species}
+              transcripts={transcripts}
+              selected={selected}
+              pinnedTranscriptId={pin.transcriptId}
+              onSelect={(id) => onSetTranscript(pin.id, id)}
+              onUseLongest={() => onSetTranscript(pin.id, null)}
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
+              aria-label={`Remove ${pin.geneName} in ${pin.species}`}
+              onClick={() => onRemovePin(pin.id)}
+            >
+              <X className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </div>
+        <div className="w-full overflow-hidden">
+          {query.isLoading ? (
+            <div className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground" style={{ height: TRACK_H, width: plotWidth }}>
+              <Loader2 className="h-3 w-3 animate-spin" />
+              Loading…
+            </div>
+          ) : selected ? (
+            <StructureTrack
+              transcript={selected}
+              scale={scale}
+              width={plotWidth}
+              featureMode={featureMode}
+              layout={layout}
+              label={`${pin.species} · ${pin.geneName}`}
+              tipRef={tipRef}
+            />
+          ) : (
+            <div className="flex items-center justify-center text-xs text-muted-foreground" style={{ height: TRACK_H, width: plotWidth }}>
+              —
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+})
+
+/** One row of the Table view; like a track, it reads its slice only while on screen. */
+const TableRow = memo(function TableRow({
+  pin,
+  onLoaded,
+}: {
+  pin: TranscriptPin
+  onLoaded: (pinId: string, transcript: GffTranscript | null) => void
+}) {
+  const { query, selected } = useTrackModel(pin)
+  useEffect(() => {
+    if (!query.isLoading) onLoaded(pin.id, selected)
+  }, [pin.id, selected, query.isLoading, onLoaded])
+  const c = selected ? codingSummary(selected) : null
+  return (
+    <tr className="border-b border-border/40 hover:bg-muted/40" style={{ height: TABLE_ROW_H }}>
+      <td className="px-2 italic">{pin.species}</td>
+      <td className="px-2 font-mono text-xs font-semibold uppercase">{pin.geneName}</td>
+      <td className="px-2 font-mono text-xs">{selected?.id ?? (query.isLoading ? "…" : "—")}</td>
+      <td className="px-2">{selected?.strand ?? pin.strand}</td>
+      <td className="px-2 text-right tabular-nums">{selected ? formatBp(transcriptSpan(selected)) : "—"}</td>
+      <td className="px-2 text-right tabular-nums">{selected?.exons.length ?? "—"}</td>
+      <td className="px-2 text-right tabular-nums">{c?.cdsBp ? formatBp(c.cdsBp) : "—"}</td>
+      <td className="px-2 text-right tabular-nums">
+        {c?.cdsBp ? (
+          <span className="inline-flex items-center gap-1">
+            {c.aa.toLocaleString()} aa
+            {!c.frameOk ? <AlertTriangle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" aria-label="CDS is not a whole number of codons" /> : null}
+          </span>
+        ) : (
+          "—"
+        )}
+      </td>
+    </tr>
+  )
+})
+
 export function GenesCompareTracks({
   pins,
   onSetTranscript,
   onRemovePin,
   onResolvedTranscripts,
+  geneOrder = [],
   zoom = 1,
   featureMode = "all",
   grouping = "gene",
@@ -355,7 +575,9 @@ export function GenesCompareTracks({
   view = "tracks",
   className,
 }: GenesCompareTracksProps) {
+  const queryClient = useQueryClient()
   const viewportRef = useRef<HTMLDivElement>(null)
+  const tableRef = useRef<HTMLDivElement>(null)
   const [baseWidth, setBaseWidth] = useState(480)
   const tipRef = useRef<TrackTooltipHandle | null>(null)
 
@@ -367,69 +589,57 @@ export function GenesCompareTracks({
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [])
+  }, [view])
 
   const plotWidth = Math.max(280, Math.round(baseWidth * zoom))
-
-  const gffQueries = useQueries({
-    queries: pins.map((pin) => ({
-      queryKey: ["genes-gff", pin.annotationId, pin.seqid, pin.geneStart, pin.geneEnd] as const,
-      enabled: Boolean(pin.seqid),
-      staleTime: 5 * 60 * 1000,
-      select: gffSelectorFor(pin),
-      queryFn: async ({ signal }: { signal: AbortSignal }) => {
-        const response = await streamAnnotationGff(
-          pin.annotationId,
-          { region: pin.seqid, start: Math.max(0, pin.geneStart - 1), end: pin.geneEnd + 1 },
-          { signal },
-        )
-        if (!response.ok) throw new Error(`GFF request failed (${response.status})`)
-        return response.text()
-      },
-    })),
-  })
-
-  const resolved = useMemo((): ResolvedRow[] => {
-    return pins.map((pin, i) => {
-      const q = gffQueries[i]
-      const model = (q?.data as GffModel | null | undefined) ?? null
-      const transcripts = model?.transcripts ?? []
-      const selected = findTranscriptById(transcripts, pin.transcriptId) ?? pickLongestTranscript(transcripts)
-      return { pin, query: q, transcripts, selected }
-    })
-  }, [pins, gffQueries])
-
-  // useQueries returns a new array each render — emit only when ids change.
-  const resolvedKey = resolved.map((row) => `${row.pin.id}=${row.selected?.id ?? ""}`).join("\0")
-  const resolvedTranscriptMap = useMemo(() => {
-    const map: Record<string, string | null> = {}
-    for (const row of resolved) map[row.pin.id] = row.selected?.id ?? null
-    return map
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resolvedKey])
-
-  useEffect(() => {
-    onResolvedTranscripts?.(resolvedTranscriptMap)
-  }, [resolvedTranscriptMap, onResolvedTranscripts])
-
-  // Group by gene (all EGFR models together) or keep the order they were selected in.
-  const groups = useMemo(() => {
-    if (grouping === "annotation") return [{ key: "all", gene: null as string | null, rows: resolved }]
-    const byGene = new Map<string, ResolvedRow[]>()
-    for (const row of resolved) {
-      const key = row.pin.geneName.toLowerCase()
-      const list = byGene.get(key) ?? []
-      list.push(row)
-      byGene.set(key, list)
-    }
-    return [...byGene.entries()].map(([key, rows]) => ({ key, gene: rows[0]!.pin.geneName as string | null, rows }))
-  }, [resolved, grouping])
-
   const drawW = Math.max(40, plotWidth - PAD_X * 2)
-  const scale = useMemo(
-    () => structureScale(resolved.map((r) => r.selected).filter((t): t is GffTranscript => t != null), drawW, PAD_X, layout),
-    [resolved, drawW, layout],
+
+  // What the loaded slices say: the transcript drawn for each, gathered as rows report in (a
+  // short delay batches a scroll's worth), for the downloads, the legend and the compressed axis.
+  const loadedRef = useRef(new Map<string, GffTranscript | null>())
+  const [loadedVersion, setLoadedVersion] = useState(0)
+  const flushTimer = useRef<number | null>(null)
+  const onLoaded = useCallback((id: string, transcript: GffTranscript | null) => {
+    if (loadedRef.current.has(id) && loadedRef.current.get(id) === transcript) return
+    loadedRef.current.set(id, transcript)
+    if (flushTimer.current == null) {
+      flushTimer.current = window.setTimeout(() => {
+        flushTimer.current = null
+        setLoadedVersion((v) => v + 1)
+      }, 150)
+    }
+  }, [])
+  useEffect(
+    () => () => {
+      if (flushTimer.current != null) window.clearTimeout(flushTimer.current)
+    },
+    [],
   )
+  const loaded = useMemo(() => {
+    const out: { pin: TranscriptPin; transcript: GffTranscript | null }[] = []
+    for (const pin of pins) if (loadedRef.current.has(pin.id)) out.push({ pin, transcript: loadedRef.current.get(pin.id) ?? null })
+    return out
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pins, loadedVersion])
+
+  const resolvedMap = useMemo(() => {
+    const map: Record<string, string | null> = {}
+    for (const { pin, transcript } of loaded) map[pin.id] = transcript?.id ?? null
+    return map
+  }, [loaded])
+  useEffect(() => {
+    onResolvedTranscripts?.(resolvedMap)
+  }, [resolvedMap, onResolvedTranscripts])
+
+  // One shared axis. True length: the longest placed gene, known before any slice loads, so the
+  // axis holds still while scrolling. Compressed: the longest exonic length loaded so far.
+  const scale = useMemo((): StructureScale => {
+    if (layout.compressIntrons) {
+      return structureScale(loaded.map((l) => l.transcript).filter((t): t is GffTranscript => t != null), drawW, PAD_X, layout)
+    }
+    const axisMax = Math.max(1, ...pins.map((p) => p.geneEnd - p.geneStart + 1))
+    return { pxPerBp: drawW / axisMax, pad: PAD_X, axisMax }
+  }, [pins, loaded, drawW, layout])
   const axisMax = scale.axisMax
 
   const ticks = useMemo(() => {
@@ -446,10 +656,10 @@ export function GenesCompareTracks({
 
   const legendCategories = useMemo(() => {
     const seen = new Set<"coding" | "non_coding" | "pseudogene">()
-    for (const row of resolved) {
-      if (!row.selected) continue
+    for (const { transcript } of loaded) {
+      if (!transcript) continue
       seen.add(
-        geneCategoryOf({ feature_type: row.selected.type, biotype: row.selected.biotype, hasCds: row.selected.cds.length > 0 }) as
+        geneCategoryOf({ feature_type: transcript.type, biotype: transcript.biotype, hasCds: transcript.cds.length > 0 }) as
           | "coding"
           | "non_coding"
           | "pseudogene",
@@ -457,54 +667,52 @@ export function GenesCompareTracks({
     }
     const order = ["coding", "non_coding", "pseudogene"] as const
     return order.filter((c) => seen.has(c) || c !== "pseudogene")
-  }, [resolved])
+  }, [loaded])
 
-  const metaOf = (row: ResolvedRow) => {
-    const { selected, query } = row
-    if (!selected) {
-      return query?.isLoading ? "Loading…" : query?.isError ? "Load failed" : !row.pin.sourceGeneId ? "No source gene id" : "No transcripts"
-    }
-    const c = codingSummary(selected)
-    const exons = selected.exons.length
-    return `${formatBp(transcriptSpan(selected))} · ${exons} exon${exons === 1 ? "" : "s"}${c.cdsBp > 0 ? ` · ${formatBp(c.cdsBp)} CDS · ${c.aa.toLocaleString()} aa` : ""}`
-  }
+  const items = useMemo(() => buildItems(pins, grouping, geneOrder), [pins, grouping, geneOrder])
+  const getItemHeight = useCallback((i: number) => itemHeight(items[i]), [items])
+  const win = useVariableVirtualWindow(viewportRef, view === "tracks" ? items.length : 0, getItemHeight, 6)
 
-  const groupLine = (rows: ResolvedRow[]) => {
-    const sel = rows.map((r) => r.selected).filter((t): t is GffTranscript => t != null)
-    if (!sel.length) return ""
-    const cds = sel.map((t) => codingSummary(t).cdsBp).filter((n) => n > 0)
-    const exons = sel.map((t) => t.exons.length)
-    const range = (vals: number[], fmt: (n: number) => string) => {
-      const lo = Math.min(...vals)
-      const hi = Math.max(...vals)
-      return lo === hi ? fmt(lo) : `${fmt(lo)}–${fmt(hi)}`
+  const tablePins = useMemo(() => items.flatMap((i) => (i.kind === "track" ? [i.pin] : [])), [items])
+  const getTableHeight = useCallback(() => TABLE_ROW_H, [])
+  const tableWin = useVariableVirtualWindow(tableRef, view === "table" ? tablePins.length : 0, getTableHeight, 8)
+
+  // Copy as TSV reads every model, not just the rows on screen: fetch what is missing, 3 at a time.
+  const copyTsv = async () => {
+    try {
+      const rows: { pin: TranscriptPin; selected: GffTranscript | null }[] = new Array(tablePins.length)
+      let next = 0
+      const worker = async () => {
+        while (true) {
+          const i = next++
+          if (i >= tablePins.length) return
+          const pin = tablePins[i]!
+          let model: GffModel | null = null
+          try {
+            const text = await queryClient.fetchQuery(gffSliceQuery(pin))
+            model = gffSelectorFor(pin)(text)
+          } catch {
+            model = null
+          }
+          const t = model?.transcripts ?? []
+          rows[i] = { pin, selected: findTranscriptById(t, pin.transcriptId) ?? pickLongestTranscript(t) }
+        }
+      }
+      if (tablePins.length > 12) toast.message(`Reading ${tablePins.length} gene models…`)
+      await Promise.all(Array.from({ length: 3 }, worker))
+      await navigator.clipboard.writeText(tableTsv(rows))
+      toast.message("Table copied as TSV")
+    } catch {
+      toast.error("Could not copy to the clipboard")
     }
-    return [
-      cds.length ? `CDS ${range(cds, formatBp)}` : null,
-      `${range(exons, String)} exons${new Set(exons).size === 1 && rows.length > 1 ? " each" : ""}`,
-    ]
-      .filter(Boolean)
-      .join(" · ")
   }
 
   if (view === "table") {
+    const bottom = Math.max(0, tableWin.totalHeight - (tableWin.offsetForIndex(tableWin.end) ?? 0))
     return (
-      <div className={cn("flex min-h-0 flex-1 flex-col overflow-auto", className)}>
+      <div ref={tableRef} className={cn("flex min-h-0 flex-1 flex-col overflow-auto", className)}>
         <div className="flex items-center justify-end py-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8 gap-1.5"
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(tableTsv(resolved))
-                toast.message("Table copied as TSV")
-              } catch {
-                toast.error("Could not copy to the clipboard")
-              }
-            }}
-          >
+          <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" onClick={() => void copyTsv()}>
             <Copy className="h-3.5 w-3.5" /> Copy as TSV
           </Button>
         </div>
@@ -522,32 +730,11 @@ export function GenesCompareTracks({
             </tr>
           </thead>
           <tbody>
-            {groups.flatMap((g) => g.rows).map(({ pin, selected, query }) => {
-              const c = selected ? codingSummary(selected) : null
-              return (
-                <tr key={pin.id} className="border-b border-border/40 hover:bg-muted/40">
-                  <td className="px-2 py-1.5 italic">{pin.species}</td>
-                  <td className="px-2 py-1.5 font-mono text-xs font-semibold uppercase">{pin.geneName}</td>
-                  <td className="px-2 py-1.5 font-mono text-xs">{selected?.id ?? (query?.isLoading ? "…" : "—")}</td>
-                  <td className="px-2 py-1.5">{selected?.strand ?? pin.strand}</td>
-                  <td className="px-2 py-1.5 text-right tabular-nums">{selected ? formatBp(transcriptSpan(selected)) : "—"}</td>
-                  <td className="px-2 py-1.5 text-right tabular-nums">{selected?.exons.length ?? "—"}</td>
-                  <td className="px-2 py-1.5 text-right tabular-nums">{c?.cdsBp ? formatBp(c.cdsBp) : "—"}</td>
-                  <td className="px-2 py-1.5 text-right tabular-nums">
-                    {c?.cdsBp ? (
-                      <span className="inline-flex items-center gap-1">
-                        {c.aa.toLocaleString()} aa
-                        {!c.frameOk ? (
-                          <AlertTriangle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" aria-label="CDS is not a whole number of codons" />
-                        ) : null}
-                      </span>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                </tr>
-              )
-            })}
+            {tableWin.offsetY > 0 ? <tr aria-hidden style={{ height: tableWin.offsetY }} /> : null}
+            {tableWin.visibleIndexes.map((i) => (
+              <TableRow key={tablePins[i]!.id} pin={tablePins[i]!} onLoaded={onLoaded} />
+            ))}
+            {bottom > 0 ? <tr aria-hidden style={{ height: bottom }} /> : null}
           </tbody>
         </table>
       </div>
@@ -564,109 +751,52 @@ export function GenesCompareTracks({
           </div>
         </div>
 
-        <div className="relative flex min-h-0 flex-1 flex-col">
-          {groups.map((group) => (
-            <Fragment key={group.key}>
-              {group.gene ? (
-                <div className="sticky left-0 flex items-baseline gap-2 px-3 pb-1 pt-3 text-xs" style={{ width: baseWidth }}>
-                  <span className="font-mono font-semibold uppercase">{group.gene}</span>
-                  <span className="text-muted-foreground">
-                    {group.rows.length} model{group.rows.length === 1 ? "" : "s"}
-                    {groupLine(group.rows) ? ` · ${groupLine(group.rows)}` : ""}
-                  </span>
-                </div>
-              ) : null}
-              {group.rows.map((row) => {
-                const { pin, query, transcripts, selected } = row
-                const c = selected ? codingSummary(selected) : null
-                const strand = selected?.strand ?? pin.strand
-                return (
-                  <div key={pin.id} className="flex border-b border-border/40 py-0.5">
-                    <div className="shrink-0" style={{ width: LABEL_GUTTER_W }} aria-hidden />
-                    <div className="min-w-0 flex-1" style={{ width: plotWidth }}>
-                      <div className="sticky left-0 z-[2] flex h-5 items-center gap-2 px-2" style={{ width: baseWidth }}>
-                        <p className="flex min-w-0 flex-1 items-center gap-1 truncate text-xs leading-none">
-                          {pin.viaAlias ? <GeneGlyph kind="alias" label="This gene has the name only as an alias" /> : null}
-                          <span className="italic text-foreground">{pin.species}</span>
-                          {grouping === "annotation" ? (
-                            <>
-                              <span className="text-muted-foreground">·</span>
-                              <span className="font-mono font-medium">{pin.geneName}</span>
-                            </>
-                          ) : null}
-                          <span className="ml-1 tabular-nums text-muted-foreground">{metaOf(row)}</span>
-                          {c && c.cdsBp > 0 && !c.frameOk ? (
-                            <AlertTriangle
-                              className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400"
-                              aria-label="CDS is not a whole number of codons"
-                            />
-                          ) : null}
-                          <span className="shrink-0 text-muted-foreground" title={strand === "-" ? "Minus strand" : "Plus strand"}>
-                            {strand === "-" ? (
-                              <ArrowLeft className="h-3 w-3" aria-label="minus strand" />
-                            ) : (
-                              <ArrowRight className="h-3 w-3" aria-label="plus strand" />
-                            )}
-                          </span>
-                        </p>
-                        <div className="flex shrink-0 items-center gap-0.5 rounded-md bg-background/90">
-                          <GenesCompareTranscriptPicker
-                            geneName={pin.geneName}
-                            species={pin.species}
-                            transcripts={transcripts}
-                            selected={selected}
-                            pinnedTranscriptId={pin.transcriptId}
-                            onSelect={(id) => onSetTranscript(pin.id, id)}
-                            onUseLongest={() => onSetTranscript(pin.id, null)}
-                          />
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
-                            aria-label={`Remove ${pin.geneName} in ${pin.species}`}
-                            onClick={() => onRemovePin(pin.id)}
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>
-                      </div>
-                      <div className="w-full overflow-hidden">
-                        {query?.isLoading ? (
-                          <div className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground" style={{ height: TRACK_H, width: plotWidth }}>
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                            Loading…
-                          </div>
-                        ) : selected ? (
-                          <StructureTrack
-                            transcript={selected}
-                            scale={scale}
-                            width={plotWidth}
-                            featureMode={featureMode}
-                            layout={layout}
-                            label={`${pin.species} · ${pin.geneName}`}
-                            tipRef={tipRef}
-                          />
-                        ) : (
-                          <div className="flex items-center justify-center text-xs text-muted-foreground" style={{ height: TRACK_H, width: plotWidth }}>
-                            —
-                          </div>
-                        )}
-                      </div>
-                    </div>
+        <div className="relative shrink-0" style={{ height: win.totalHeight }} role="list" aria-label="Gene models">
+          {win.visibleIndexes.map((index) => {
+            const item = items[index]!
+            const top = win.offsetForIndex(index)
+            if (item.kind === "head") {
+              return (
+                <div
+                  key={`h-${item.key}`}
+                  className="absolute inset-x-0 flex items-end"
+                  style={{ top, height: HEAD_H }}
+                >
+                  <div className="sticky left-0 flex items-baseline gap-2 px-3 pb-1 text-xs" style={{ width: baseWidth }}>
+                    <span className="font-mono font-semibold uppercase">{item.gene}</span>
+                    <span className="tabular-nums text-muted-foreground">
+                      {item.count.toLocaleString()} model{item.count === 1 ? "" : "s"}
+                    </span>
                   </div>
-                )
-              })}
-            </Fragment>
-          ))}
-
-          <GenesCompareLegend
-            featureMode={featureMode}
-            categories={legendCategories}
-            className="mt-auto"
-            style={{ width: baseWidth + LABEL_GUTTER_W }}
-          />
+                </div>
+              )
+            }
+            return (
+              <TrackRow
+                key={item.pin.id}
+                pin={item.pin}
+                top={top}
+                scale={scale}
+                plotWidth={plotWidth}
+                baseWidth={baseWidth}
+                featureMode={featureMode}
+                grouping={grouping}
+                layout={layout}
+                tipRef={tipRef}
+                onSetTranscript={onSetTranscript}
+                onRemovePin={onRemovePin}
+                onLoaded={onLoaded}
+              />
+            )
+          })}
         </div>
+
+        <GenesCompareLegend
+          featureMode={featureMode}
+          categories={legendCategories}
+          className="mt-auto"
+          style={{ width: baseWidth + LABEL_GUTTER_W }}
+        />
       </div>
 
       <TrackTooltip ref={tipRef} />

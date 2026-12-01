@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { ChevronDown, ChevronUp, Code, GitCompareArrows, Layers, Workflow, type LucideIcon } from "lucide-react"
+import { ChevronDown, ChevronUp, Code, Layers, Workflow, type LucideIcon } from "lucide-react"
 
 import { GenesGeneBrowser } from "@/components/genes/genes-gene-browser"
 import { Badge } from "@/components/ui/badge"
@@ -25,14 +25,13 @@ interface GenesBannerGeneProps {
   gene: AnnotationGeneRow
   /** The name as searched, when it differs from the gene's own symbol (an alias). */
   searchedAs: string | null
-  onCompare: () => void
 }
 
 /**
  * One searched gene in one annotation: its name, type, length and locus, and, opened, its
- * transcripts. "Compare" puts this gene beside the same gene in the other chosen annotations.
+ * transcripts.
  */
-export function GenesBannerGene({ annotationId, gene, searchedAs, onCompare }: GenesBannerGeneProps) {
+export function GenesBannerGene({ annotationId, gene, searchedAs }: GenesBannerGeneProps) {
   const [open, setOpen] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const name = gene.primary_name || `Gene ${gene.local_id}`
@@ -69,7 +68,7 @@ export function GenesBannerGene({ annotationId, gene, searchedAs, onCompare }: G
 
   return (
     <li className={cn("rounded-lg border-2 transition-colors", style.borderClass)}>
-      <div className="flex items-center gap-1 pr-2">
+      <div className="flex items-center gap-1 pr-1">
         <button
           type="button"
           aria-expanded={open}
@@ -112,18 +111,6 @@ export function GenesBannerGene({ annotationId, gene, searchedAs, onCompare }: G
             <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
           )}
         </button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-8 shrink-0 gap-1.5"
-          onClick={onCompare}
-          title={`Compare ${searchedAs ?? name} across the chosen annotations`}
-          aria-label={`Compare ${searchedAs ?? name} across annotations`}
-        >
-          <GitCompareArrows className="h-3.5 w-3.5" aria-hidden />
-          <span className="hidden sm:inline">Compare</span>
-        </Button>
       </div>
 
       {open ? (

@@ -38,7 +38,6 @@ export type GenesHydratePayload = {
   unit: CountUnit
   keep: KeepPolicy
   search: string
-  compareGene: string | null
   comparePicks: string[]
   /** Annotation whose sheet the link opens. */
   sheet: string | null
@@ -64,7 +63,6 @@ function payloadFromSearchParams(
     unit: raw.unit ?? DEFAULT_COUNT_UNIT,
     keep: raw.keep ?? DEFAULT_KEEP,
     search: raw.q ?? "",
-    compareGene: raw.cg,
     comparePicks: raw.cp,
     sheet: raw.a,
     raw,
@@ -107,7 +105,6 @@ export function useGenesUrlSync(
     unit: CountUnit
       keep: KeepPolicy
     search: string
-    compareGene: string | null
     comparePicks: string[]
     /** Id of the annotation whose sheet is open (or being opened from the URL). */
     sheet: string | null
@@ -219,7 +216,6 @@ export function useGenesUrlSync(
     state.unit,
     state.keep,
     state.search,
-    state.compareGene,
     state.comparePicks,
     state.sheet,
     state.ready,

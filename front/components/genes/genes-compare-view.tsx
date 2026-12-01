@@ -14,8 +14,8 @@ import { GenesStateCard } from "@/components/genes/genes-state-card"
 import { Button } from "@/components/ui/button"
 import type { AnnotationsPipelineResult } from "@/lib/genes/annotations-pipeline"
 import type { ResolvedTerm } from "@/lib/genes/adapter"
-import { COMPARE_MAX } from "@/lib/genes/compare"
-import { resolveCompareModels, resolveGenesForNames, type CompareTarget } from "@/lib/genes/compare-models"
+import { COMPARE_MAX, selectCompare } from "@/lib/genes/compare"
+import { resolveCompareModels, type CompareTarget } from "@/lib/genes/compare-models"
 import { pinIdFor, toPin, useCompareStore, type TranscriptPin } from "@/lib/genes/compare-store"
 import { poolOf } from "@/lib/genes/dataset"
 import { useDataset } from "@/lib/genes/dataset-store"
@@ -34,13 +34,11 @@ interface GenesCompareViewProps {
   pipeline: AnnotationsPipelineResult | null
   /** The search's genes. */
   terms: ResolvedTerm[]
-  /** The names as typed: they set the order and the spelling of the gene chips. */
+  /** The names as typed: they set the order of the genes. */
   queryNames: string[]
-  /** The gene drawn (from the URL); the first of the search when null or not in it. */
-  gene: string | null
   /** Annotations chosen (from the URL); empty = the ticked rows, else the list's first rows. */
   picks: string[]
-  onChange: (gene: string | null, picks: string[]) => void
+  onChange: (picks: string[]) => void
   /** Back to the Annotations tab, where annotations are added. */
   onOpenAnnotations?: () => void
   /** This tab's Download button. */
@@ -48,16 +46,12 @@ interface GenesCompareViewProps {
   className?: string
 }
 
-/** Does this annotation carry the gene (by its symbol or as an alias)? */
-function hasGene(item: ScoredAnnotation, termIndex: number): boolean {
-  return item.row.matchedTerms.includes(termIndex) || Boolean(item.row.aliasTerms?.includes(termIndex))
-}
-
 /**
- * Compare: one gene, drawn in each annotation of the list ("Gene structures"). The annotations are
- * the ones chosen in the link, else the ticked rows, else the first rows of the list.
+ * Compare: every searched gene, drawn in each chosen annotation ("Gene structures"). The
+ * annotations are the ones in the link, else the ticked rows, else the first rows of the list.
+ * Genes are placed for all annotations; the gene slices are read only for the tracks on screen.
  */
-export function GenesCompareView({ pipeline, terms: found, queryNames, gene, picks, onChange, onOpenAnnotations, download, className }: GenesCompareViewProps) {
+export function GenesCompareView({ pipeline, terms: found, queryNames, picks, onChange, onOpenAnnotations, download, className }: GenesCompareViewProps) {
   const queryClient = useQueryClient()
   const setPins = useCompareStore((s) => s.setPins)
   const setResolved = useCompareStore((s) => s.setResolved)
@@ -70,7 +64,7 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, gene, pic
   const [layout, setLayout] = useState<StructureLayoutOptions>({ orient: "tx", compressIntrons: false })
   const [choices, setChoices] = useState<Record<string, string | null>>({})
 
-  // Chips in the order typed, spelled as typed.
+  // The genes in the order typed.
   const terms = useMemo(() => {
     const order = new Map(queryNames.map((n, i) => [n.toLowerCase(), i]))
     const spelled = new Map(queryNames.map((n) => [n.toLowerCase(), n]))
@@ -78,29 +72,17 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, gene, pic
       .map((t) => ({ ...t, name: spelled.get(t.name.toLowerCase()) ?? t.name }))
       .sort((a, b) => (order.get(a.name.toLowerCase()) ?? 99) - (order.get(b.name.toLowerCase()) ?? 99))
   }, [found, queryNames])
-
-  const term = useMemo(
-    () => terms.find((t) => gene != null && t.name.toLowerCase() === gene.toLowerCase()) ?? terms[0] ?? null,
-    [terms, gene],
-  )
-  const geneName = term?.name ?? null
+  const termIndexes = useMemo(() => terms.map((t) => t.termIndex), [terms])
+  const geneNames = useMemo(() => terms.map((t) => t.name), [terms])
+  const geneOrder = useMemo(() => geneNames.map((n) => n.toLowerCase()), [geneNames])
 
   const listed = pipeline?.annotations ?? NO_ITEMS
   const pool = useMemo(() => poolOf(listed, pipeline?.othersBySpecies ?? NO_OTHERS), [listed, pipeline?.othersBySpecies])
-
-  // Which annotations: the link's, else the ticked ones, else the list's own order.
-  const wanted = useMemo(() => {
-    if (picks.length) {
-      const byId = new Map(pool.map((i) => [i.row.annotationId, i]))
-      return picks.map((id) => byId.get(id)).filter((i): i is ScoredAnnotation => i != null)
-    }
-    const t = pool.filter((i) => ticked.has(i.row.annotationId))
-    return t.length ? t : listed
-  }, [picks, pool, ticked, listed])
-  const unknownPicks = picks.length ? picks.length - wanted.length : 0
-
-  const withGene = useMemo(() => (term ? wanted.filter((i) => hasGene(i, term.termIndex)) : []), [wanted, term])
-  const shown = useMemo(() => withGene.slice(0, COMPARE_MAX), [withGene])
+  const sel = useMemo(
+    () => selectCompare({ pool, listed, picks, ticked, termIndexes }),
+    [pool, listed, picks, ticked, termIndexes],
+  )
+  const { shown, unknownPicks } = sel
   const shownIds = useMemo(() => shown.map((i) => i.row.annotationId), [shown])
 
   // Ticked rows are the comparison: on arrival they replace the link's picks (removing a track
@@ -110,13 +92,13 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, gene, pic
     if (adopted.current || !pipeline) return
     adopted.current = true
     const ids = pool.filter((i) => ticked.has(i.row.annotationId)).map((i) => i.row.annotationId).slice(0, COMPARE_MAX)
-    if (ids.length && ids.join(",") !== picks.join(",")) onChange(geneName, ids)
+    if (ids.length && ids.join(",") !== picks.join(",")) onChange(ids)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pipeline])
 
   const models = useQuery({
-    queryKey: ["genes-compare-models", geneName?.toLowerCase() ?? "", shownIds.join(",")],
-    enabled: Boolean(geneName) && shown.length > 0,
+    queryKey: ["genes-compare-models", geneOrder.join(","), shownIds.join(",")],
+    enabled: geneNames.length > 0 && shown.length > 0,
     placeholderData: keepPreviousData,
     staleTime: 10 * 60 * 1000,
     retry: false,
@@ -126,13 +108,7 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, gene, pic
         species: i.speciesLabel,
         source: i.row.source,
       }))
-      return resolveCompareModels(targets, geneName!, (annotationId, name) =>
-        queryClient.fetchQuery({
-          queryKey: ["genes-compare-gene", annotationId, name],
-          staleTime: 10 * 60 * 1000,
-          queryFn: ({ signal }) => resolveGenesForNames(annotationId, [name], { signal }),
-        }),
-      )
+      return resolveCompareModels(targets, geneNames)
     },
   })
 
@@ -156,9 +132,9 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, gene, pic
       if (!pin) return
       const base = picks.length ? picks : shownIds
       useDataset.getState().setMany([pin.annotationId], false)
-      onChange(geneName, base.filter((id) => id !== pin.annotationId))
+      onChange(base.filter((id) => id !== pin.annotationId))
     },
-    [pins, picks, shownIds, geneName, onChange],
+    [pins, picks, shownIds, onChange],
   )
   const onSetTranscript = useCallback((id: string, tx: string | null) => setChoices((c) => ({ ...c, [id]: tx })), [])
 
@@ -171,7 +147,7 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, gene, pic
         className={className}
         icon={<Dna />}
         title="Search a gene to compare it"
-        hint="Compare draws one gene's structure in each annotation of the list."
+        hint="Compare draws each searched gene's structure in each chosen annotation."
       />
     )
   }
@@ -179,7 +155,7 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, gene, pic
   const missing = models.data?.missing.length ?? 0
   const loading = models.isFetching && !models.data
   const note = [
-    withGene.length > shown.length ? `Showing the first ${shown.length} of ${withGene.length.toLocaleString()} annotations` : null,
+    sel.withGenes > shown.length ? `Showing the first ${shown.length} of ${sel.withGenes.toLocaleString()} annotations` : null,
     missing ? `${missing} without a placed gene` : null,
     unknownPicks ? `${unknownPicks} chosen annotation${unknownPicks === 1 ? "" : "s"} not in the current list` : null,
   ].filter(Boolean)
@@ -187,26 +163,10 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, gene, pic
   return (
     <section className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", className)} aria-label="Gene structures">
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border py-2 text-sm">
-        <span className="text-muted-foreground">Gene</span>
-        <div role="group" aria-label="Gene to compare" className="flex flex-wrap gap-1">
-          {terms.map((t) => {
-            const active = t.termIndex === term?.termIndex
-            return (
-              <button
-                key={t.termIndex}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onChange(t.name, picks)}
-                className={cn(
-                  "rounded-md border px-2 py-0.5 font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  active ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:bg-muted/60",
-                )}
-              >
-                {t.name}
-              </button>
-            )
-          })}
-        </div>
+        <span className="tabular-nums text-muted-foreground" role="status">
+          {terms.length.toLocaleString()} gene{terms.length === 1 ? "" : "s"} · {shown.length.toLocaleString()} annotation
+          {shown.length === 1 ? "" : "s"}
+        </span>
         {note.length ? <span className="text-xs text-muted-foreground">{note.join(" · ")}</span> : null}
         {picks.length ? (
           <Button
@@ -217,7 +177,7 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, gene, pic
             title="Clear the chosen annotations and show the list again"
             onClick={() => {
               useDataset.getState().clear()
-              onChange(geneName, [])
+              onChange([])
             }}
           >
             Use the list
@@ -241,12 +201,12 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, gene, pic
         <GenesStateCard
           className="flex-1"
           icon={<Dna />}
-          title={`No annotation of the list has ${geneName}`}
-          hint="Pick another gene above, or widen the list's filters."
+          title="No chosen annotation has any of your genes"
+          hint="Choose other annotations, or widen the list's filters."
         />
       ) : loading ? (
         <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground" role="status">
-          Placing {geneName} in {shown.length} annotation{shown.length === 1 ? "" : "s"}…
+          Placing your genes in {shown.length} annotation{shown.length === 1 ? "" : "s"}…
         </div>
       ) : (
         <>
@@ -275,6 +235,7 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, gene, pic
             zoom={zoom}
             featureMode={featureMode}
             grouping={grouping}
+            geneOrder={geneOrder}
             layout={layout}
             view={view}
           />

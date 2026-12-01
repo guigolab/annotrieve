@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { ArrowLeft } from "lucide-react"
 
 import { GenesCompareView } from "@/components/genes/genes-compare-view"
+import { GenesSharedSelectionPrompt, GenesShareSelection, useCaptureSharedSelection } from "@/components/genes/genes-shared-selection"
 import { GenesSelectionDownload } from "@/components/genes/genes-selection-download"
 import { usePinValidation } from "@/lib/hooks/use-pin-validation"
 
@@ -12,6 +13,7 @@ import { usePinValidation } from "@/lib/hooks/use-pin-validation"
 export function GenesComparePageContent() {
   const router = useRouter()
   usePinValidation()
+  useCaptureSharedSelection()
   return (
     <div className="mx-auto flex h-[calc(100dvh-4rem)] max-w-[1400px] flex-col gap-3 px-3 py-3">
       <header className="shrink-0 space-y-1">
@@ -27,6 +29,7 @@ export function GenesComparePageContent() {
           Gene models you pinned from annotations, side by side. Pins stay in this browser.
         </p>
       </header>
+      <GenesSharedSelectionPrompt />
       <section
         aria-label="Pinned genes"
         className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-background px-3 sm:px-4"
@@ -34,7 +37,12 @@ export function GenesComparePageContent() {
         <GenesCompareView
           className="h-full min-h-0"
           onGoToAnnotations={() => router.push("/genes")}
-          download={<GenesSelectionDownload />}
+          download={
+            <>
+              <GenesShareSelection />
+              <GenesSelectionDownload />
+            </>
+          }
         />
       </section>
     </div>

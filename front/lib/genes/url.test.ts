@@ -3,6 +3,8 @@ import { describe, it } from "node:test"
 
 import {
   buildGenesQueryString,
+  describeIgnored,
+  listFiltersFromUrlState,
   parseGenesSearchParams,
   resolveCoverageFromUrl,
 } from "./url"
@@ -43,7 +45,7 @@ describe("buildGenesQueryString", () => {
       coverage: { min: 2, max: 2 },
       termCount: 2,
     })
-    assert.equal(qs, "names=A%2CB&lo=2&hi=2")
+    assert.equal(qs, "names=A,B&lo=2&hi=2")
   })
 
   it("writes lo/hi, t, g, exclude via listFilters", () => {
@@ -76,7 +78,7 @@ describe("buildGenesQueryString", () => {
       includeTaxids: [9606, 10090],
       excludeTaxids: [7227],
     })
-    assert.equal(qs, "names=TP53&itax=9606%2C10090&etax=7227")
+    assert.equal(qs, "names=TP53&itax=9606,10090&etax=7227")
   })
 
   it("writes view rank", () => {
@@ -101,7 +103,7 @@ describe("buildGenesQueryString", () => {
       termCount: 2,
       viewRank: null,
     })
-    assert.equal(qs, "names=TP53%2CEGFR")
+    assert.equal(qs, "names=TP53,EGFR")
   })
 
   it("omits view when presence (default)", () => {
@@ -182,7 +184,7 @@ describe("buildGenesQueryString", () => {
     assert.equal(qs.includes("rank="), false)
   })
 
-  it("writes keep/group/sort/q when non-default", () => {
+  it("writes keep and q when non-default, and never sort or group", () => {
     const qs = buildGenesQueryString({
       names: ["TP53"],
       exclude: [],
@@ -190,40 +192,9 @@ describe("buildGenesQueryString", () => {
       coverage: null,
       termCount: 1,
       keep: "all",
-      group: "order",
-      sort: "species",
       search: "homo",
     })
-    assert.equal(
-      qs,
-      "names=TP53&keep=all&group=order&sort=species&q=homo",
-    )
-  })
-
-  it("writes sort=none and non-primary dir", () => {
-    assert.equal(
-      buildGenesQueryString({
-        names: ["TP53"],
-        exclude: [],
-        sources: new Set([1, 2, 3]),
-        coverage: null,
-        termCount: 1,
-        sort: null,
-      }),
-      "names=TP53&sort=none",
-    )
-    assert.equal(
-      buildGenesQueryString({
-        names: ["TP53"],
-        exclude: [],
-        sources: new Set([1, 2, 3]),
-        coverage: null,
-        termCount: 1,
-        sort: "coverage",
-        sortDir: "asc",
-      }),
-      "names=TP53&sort=coverage&dir=asc",
-    )
+    assert.equal(qs, "names=TP53&keep=all&q=homo")
   })
 })
 
@@ -280,15 +251,104 @@ describe("parseGenesSearchParams", () => {
     )
   })
 
-  it("reads sort=none and dir", () => {
-    const none = parseGenesSearchParams(new URLSearchParams("sort=none"))
-    assert.equal(none.sort, null)
-    const withDir = parseGenesSearchParams(
-      new URLSearchParams("sort=coverage&dir=asc"),
+  it("has no sort, dir or group: old links carrying them load as if absent", () => {
+    const parsed = parseGenesSearchParams(
+      new URLSearchParams("names=TP53&sort=coverage&dir=asc&group=order"),
     )
-    assert.equal(withDir.sort, "coverage")
-    assert.equal(withDir.sortDir, "asc")
-    const absent = parseGenesSearchParams(new URLSearchParams("names=TP53"))
-    assert.equal(absent.sort, undefined)
+    assert.deepEqual(parsed.names, ["TP53"])
+    assert.equal("sort" in parsed, false)
+    assert.equal("sortDir" in parsed, false)
+    assert.equal("group" in parsed, false)
+  })
+})
+
+describe("long lists in the URL", () => {
+  // Gene symbols run 3 to 8 characters; 50 of them is the page's limit.
+  const names = Array.from({ length: 50 }, (_, i) => `ZNF${i}-AS1`.slice(0, 5 + (i % 4)))
+  const seed = (() => {
+    let s = 11
+    return () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff
+  })()
+  const taxa = (n: number) => Array.from({ length: n }, () => 2 + Math.floor(seed() * 3_000_000))
+  const cells = Array.from({ length: 150 }, (_, i) => ({ taxid: String(2 + Math.floor(seed() * 3_000_000)), gene: names[i % 50]! }))
+  const base = { exclude: [] as string[], sources: new Set([1, 2, 3]), coverage: null, termCount: 50 }
+
+  it("round-trips 200 + 200 taxa and 150 cells with nothing dropped", () => {
+    const include = taxa(200)
+    const exclude = taxa(200)
+    const qs = buildGenesQueryString({
+      ...base,
+      names,
+      includeTaxids: include,
+      excludeTaxids: exclude,
+      listFilters: { includeTaxids: [], includeNames: [], nameMatch: "any", includeCells: cells },
+    })
+    const parsed = parseGenesSearchParams(new URLSearchParams(qs))
+    assert.deepEqual(parsed.includeTaxids, include)
+    assert.deepEqual(parsed.excludeTaxids, exclude)
+    assert.deepEqual(listFiltersFromUrlState(parsed).includeCells, cells)
+  })
+
+  it("keeps a heavy session (50 names, 30 + 30 taxa, 100 cells) under the 2,000-character budget", () => {
+    const qs = buildGenesQueryString({
+      ...base,
+      names,
+      includeTaxids: taxa(30),
+      excludeTaxids: taxa(30),
+      listFilters: { includeTaxids: [], includeNames: [], nameMatch: "any", includeCells: cells.slice(0, 100) },
+    })
+    assert.ok(qs.length < 2000, `${qs.length}`)
+  })
+
+  it("keeps the extreme session (200 + 200 taxa, 150 cells) under 3,500", () => {
+    const qs = buildGenesQueryString({
+      ...base,
+      names,
+      includeTaxids: taxa(200),
+      excludeTaxids: taxa(200),
+      listFilters: { includeTaxids: [], includeNames: [], nameMatch: "any", includeCells: cells },
+    })
+    assert.ok(qs.length < 3500, `${qs.length}`)
+  })
+
+  it("keeps a typical session short and readable", () => {
+    const qs = buildGenesQueryString({
+      ...base,
+      names: ["TP53", "MDM2", "BRCA1"],
+      termCount: 3,
+      includeTaxids: [40674, 8782],
+    })
+    assert.equal(qs, "names=TP53,MDM2,BRCA1&itax=40674,8782")
+  })
+
+  it("still reads the plain lists older links carry", () => {
+    const parsed = parseGenesSearchParams(
+      new URLSearchParams("names=TP53,MDM2&itax=40674,8782&c=40674:TP53,all:MDM2&t=40674"),
+    )
+    assert.deepEqual(parsed.includeTaxids, [40674, 8782])
+    const lf = listFiltersFromUrlState(parsed)
+    assert.deepEqual(lf.includeCells, [
+      { taxid: "40674", gene: "TP53" },
+      { taxid: "all", gene: "MDM2" },
+    ])
+    assert.deepEqual(lf.includeTaxids, ["40674"])
+  })
+})
+
+describe("ignored parts of a link", () => {
+  it("counts wildcards, names past the limit and unknown sources, and tells so", () => {
+    const names = Array.from({ length: 55 }, (_, i) => `G${i}`).concat("seleno*")
+    const parsed = parseGenesSearchParams(new URLSearchParams({ names: names.join(","), sources: "1,9,x" }))
+    assert.deepEqual(parsed.ignored, { wildcards: 1, extraNames: 5, sources: 2 })
+    assert.deepEqual(parsed.sources, [1])
+    assert.match(describeIgnored(parsed.ignored) ?? "", /5 gene names over the limit of 50.*1 prefix name.*2 unknown sources/)
+  })
+
+  it("falls back to every source when none of the codes is valid", () => {
+    assert.equal(parseGenesSearchParams(new URLSearchParams("sources=9")).sources, null)
+  })
+
+  it("says nothing about a clean link", () => {
+    assert.equal(describeIgnored(parseGenesSearchParams(new URLSearchParams("names=TP53")).ignored), null)
   })
 })

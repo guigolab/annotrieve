@@ -39,31 +39,6 @@ export function parseNameMatch(
   return raw?.trim().toLowerCase() === "all" ? "all" : "any"
 }
 
-/** Encode cells as `taxid:gene` pairs (gene may contain colons → join rest). */
-export function encodeListFilterCells(cells: ListFilterCell[]): string {
-  return cells
-    .map((c) => `${c.taxid}:${c.gene}`)
-    .join(",")
-}
-
-export function parseListFilterCells(
-  raw: string | null | undefined,
-): ListFilterCell[] {
-  if (!raw?.trim()) return []
-  const out: ListFilterCell[] = []
-  for (const part of raw.split(",")) {
-    const trimmed = part.trim()
-    if (!trimmed) continue
-    const colon = trimmed.indexOf(":")
-    if (colon <= 0) continue
-    const taxid = trimmed.slice(0, colon).trim()
-    const gene = trimmed.slice(colon + 1).trim()
-    if (!taxid || !gene) continue
-    out.push({ taxid, gene })
-  }
-  return out
-}
-
 export function parseCommaList(raw: string | null | undefined): string[] {
   if (!raw?.trim()) return []
   return raw
@@ -71,6 +46,3 @@ export function parseCommaList(raw: string | null | undefined): string[] {
     .map((s) => s.trim())
     .filter(Boolean)
 }
-
-/** Cap for writing `c` to the URL (pairs beyond this stay in memory only). */
-export const LIST_FILTER_CELLS_URL_CAP = 100

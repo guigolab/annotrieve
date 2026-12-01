@@ -5,30 +5,18 @@ import {
   isDefaultCoverageRange,
 } from "@/lib/genes/coverage"
 import { ALL_SOURCE_CODES } from "@/lib/genes/filters"
+import { MAX_NAMES_GET } from "@/lib/genes/prefix"
 import {
-  DEFAULT_GROUP,
   DEFAULT_KEEP,
-  DEFAULT_SORT,
-  DEFAULT_SORT_DIR,
-  isDefaultAnnotationsSort,
-  parseAnnotationsSort,
-  parseAnnotationsSortDir,
-  parseGroupMode,
   parseKeepPolicy,
-  primarySortDir,
-  type AnnotationsSort,
-  type AnnotationsSortDir,
-  type GroupMode,
   type KeepPolicy,
 } from "@/lib/genes/annotations-controls"
 import {
-  encodeListFilterCells,
-  LIST_FILTER_CELLS_URL_CAP,
   parseCommaList,
-  parseListFilterCells,
   parseNameMatch,
   type GenesListFilters,
 } from "@/lib/genes/list-filters"
+import { decodeCells, decodeIdList, encodeCells, encodeIdList } from "@/lib/genes/url-pack"
 import {
   formatReleaseYears,
   parseReleaseYears,
@@ -70,24 +58,40 @@ export interface GenesUrlState {
   /** Count unit; null when missing or invalid. */
   unit: CountUnit | null
   keep: KeepPolicy | null
-  group: GroupMode | null
-  /**
-   * Parsed sort key. `undefined` = param absent (use default).
-   * `null` = explicit `sort=none`.
-   */
-  sort: AnnotationsSort | null | undefined
-  sortDir: AnnotationsSortDir | null
   q: string | null
   /** Selected gene models, `annotationId:localId[~transcriptId]` (see `selection-url.ts`). */
   sel: string | null
+  /** The annotation whose sheet is open (its id); null when closed or not a valid id. */
+  a: string | null
+  /** What the link asked for and the page will not do, to tell the visitor. */
+  ignored: LinkIgnored
+}
+
+export interface LinkIgnored {
+  /** Names with a `*` (a prefix is picked into exact names in the sheet). */
+  wildcards: number
+  /** Names past the page's limit. */
+  extraNames: number
+  /** Source codes that are not a source. */
+  sources: number
+}
+
+/** One sentence for a link that asked for more than the page does; null when nothing was ignored. */
+export function describeIgnored(i: LinkIgnored): string | null {
+  const parts: string[] = []
+  if (i.extraNames) parts.push(`${i.extraNames} gene name${i.extraNames === 1 ? "" : "s"} over the limit of ${MAX_NAMES_GET}`)
+  if (i.wildcards) parts.push(`${i.wildcards} prefix name${i.wildcards === 1 ? "" : "s"} (pick prefixes in the search instead)`)
+  if (i.sources) parts.push(`${i.sources} unknown source${i.sources === 1 ? "" : "s"}`)
+  return parts.length ? `Parts of this link were ignored: ${parts.join(", ")}.` : null
 }
 
 export function listFiltersFromUrlState(
-  state: Pick<GenesUrlState, "t" | "g" | "gm" | "c">,
+  state: Pick<GenesUrlState, "t" | "g" | "gm" | "c" | "names">,
 ): GenesListFilters {
-  const includeTaxids = parseCommaList(state.t)
+  // A list-filter clade is a taxid string; a long list is packed (see url-pack.ts).
+  const includeTaxids = state.t?.startsWith("~") ? decodeIdList(state.t).map(String) : parseCommaList(state.t)
   const includeNames = parseCommaList(state.g)
-  const includeCells = parseListFilterCells(state.c)
+  const includeCells = decodeCells(state.c, state.names)
   return {
     includeTaxids,
     includeNames,
@@ -100,13 +104,11 @@ export function parseGenesSearchParams(
   searchParams: URLSearchParams,
 ): GenesUrlState {
   const namesRaw = searchParams.get("names") ?? ""
-  const names = namesRaw
-    ? namesRaw
-        .split(",")
-        .map((n) => n.trim())
-        // A prefix is picked into exact names in the sheet; a wildcard in a link is dropped.
-        .filter((n) => Boolean(n) && !n.includes("*"))
-    : []
+  const nameParts = namesRaw ? namesRaw.split(",").map((n) => n.trim()).filter(Boolean) : []
+  // A prefix is picked into exact names in the sheet; a wildcard in a link is dropped.
+  const names = nameParts.filter((n) => !n.includes("*"))
+  const wildcards = nameParts.length - names.length
+  const extraNames = Math.max(0, new Set(names.map((n) => n.toLowerCase())).size - MAX_NAMES_GET)
   const excludeRaw = searchParams.get("exclude") ?? ""
   const exclude = excludeRaw
     ? excludeRaw.split(",").map((n) => n.trim()).filter(Boolean)
@@ -119,11 +121,13 @@ export function parseGenesSearchParams(
 
   const sourcesRaw = searchParams.get("sources")
   let sources: number[] | null = null
+  let badSources = 0
   if (sourcesRaw) {
-    sources = sourcesRaw
-      .split(",")
-      .map((s) => Number(s.trim()))
-      .filter((n) => Number.isFinite(n))
+    const codes = sourcesRaw.split(",").map((s) => Number(s.trim()))
+    sources = codes.filter((n) => (ALL_SOURCE_CODES as readonly number[]).includes(n))
+    badSources = codes.length - sources.length
+    // Nothing valid left: the default (every source), not an empty page.
+    if (!sources.length) sources = null
   }
 
   const ry = parseReleaseYears(searchParams.get("ry"))
@@ -132,15 +136,8 @@ export function parseGenesSearchParams(
   const lo = loRaw != null && /^\d+$/.test(loRaw) ? Number(loRaw) : null
   const hi = hiRaw != null && /^\d+$/.test(hiRaw) ? Number(hiRaw) : null
 
-  const parseTaxids = (raw: string | null): number[] => {
-    if (!raw) return []
-    return raw
-      .split(",")
-      .map((s) => Number(s.trim()))
-      .filter((n) => Number.isFinite(n) && n > 0)
-  }
-  const includeTaxids = parseTaxids(searchParams.get("itax"))
-  const excludeTaxids = parseTaxids(searchParams.get("etax"))
+  const includeTaxids = decodeIdList(searchParams.get("itax"))
+  const excludeTaxids = decodeIdList(searchParams.get("etax"))
 
   const viewRankRaw = searchParams.get("rank")?.trim().toLowerCase() || null
   const viewRank =
@@ -151,11 +148,10 @@ export function parseGenesSearchParams(
   const view = parseView(searchParams.get("view"))
   const unit = parseCountUnit(searchParams.get("unit"))
   const keep = parseKeepPolicy(searchParams.get("keep"))
-  const group = parseGroupMode(searchParams.get("group"))
-  const sort = parseAnnotationsSort(searchParams.get("sort"))
-  const sortDir = parseAnnotationsSortDir(searchParams.get("dir"))
   const q = searchParams.get("q")?.trim() || null
   const sel = searchParams.get("sel")?.trim() || null
+  const aRaw = searchParams.get("a")?.trim() || null
+  const a = aRaw && /^[\w-]{8,64}$/.test(aRaw) ? aRaw : null
 
   return {
     names,
@@ -174,11 +170,10 @@ export function parseGenesSearchParams(
     view,
     unit,
     keep,
-    group,
-    sort,
-    sortDir,
     q,
     sel,
+    a,
+    ignored: { wildcards, extraNames, sources: badSources },
   }
 }
 
@@ -206,13 +201,12 @@ export function buildGenesQueryString(state: {
   view?: GenesView | null
   unit?: CountUnit | null
   keep?: KeepPolicy | null
-  group?: GroupMode | null
-  sort?: AnnotationsSort | null
-  sortDir?: AnnotationsSortDir | null
   search?: string | null
   release?: ReleaseYears | null
   /** Encoded selection; written last so it never pushes the readable params out of view. */
   sel?: string | null
+  /** Id of the annotation whose sheet is open. */
+  sheet?: string | null
 }): string {
   const usp = new URLSearchParams()
   if (state.names.length) usp.set("names", state.names.join(","))
@@ -221,16 +215,17 @@ export function buildGenesQueryString(state: {
 
   const lf = state.listFilters
   if (lf) {
-    if (lf.includeTaxids.length) usp.set("t", lf.includeTaxids.join(","))
+    if (lf.includeTaxids.length) {
+      const nums = lf.includeTaxids.map(Number)
+      usp.set("t", nums.every((n) => Number.isSafeInteger(n) && n > 0) ? encodeIdList(nums) : lf.includeTaxids.join(","))
+    }
     if (lf.includeNames.length) usp.set("g", lf.includeNames.join(","))
     if (lf.nameMatch === "all" && lf.includeNames.length > 0) {
       usp.set("gm", "all")
     }
-    if (
-      lf.includeCells.length > 0 &&
-      lf.includeCells.length <= LIST_FILTER_CELLS_URL_CAP
-    ) {
-      usp.set("c", encodeListFilterCells(lf.includeCells))
+    // Never dropped for length: a long list is packed instead (see url-pack.ts).
+    if (lf.includeCells.length > 0) {
+      usp.set("c", encodeCells(lf.includeCells, state.names))
     }
   }
 
@@ -249,10 +244,10 @@ export function buildGenesQueryString(state: {
   }
 
   if (state.includeTaxids?.length) {
-    usp.set("itax", state.includeTaxids.join(","))
+    usp.set("itax", encodeIdList(state.includeTaxids))
   }
   if (state.excludeTaxids?.length) {
-    usp.set("etax", state.excludeTaxids.join(","))
+    usp.set("etax", encodeIdList(state.excludeTaxids))
   }
   if (state.viewRank) {
     usp.set("rank", state.viewRank)
@@ -270,25 +265,13 @@ export function buildGenesQueryString(state: {
   if (state.keep && state.keep !== DEFAULT_KEEP) {
     usp.set("keep", state.keep)
   }
-  if (state.group && state.group !== DEFAULT_GROUP) {
-    usp.set("group", state.group)
-  }
-  const sort = state.sort === undefined ? DEFAULT_SORT : state.sort
-  const sortDir =
-    state.sortDir ??
-    (sort != null ? primarySortDir(sort) : DEFAULT_SORT_DIR)
-  if (sort == null) {
-    usp.set("sort", "none")
-  } else if (!isDefaultAnnotationsSort(sort, sortDir)) {
-    usp.set("sort", sort)
-    if (sortDir !== primarySortDir(sort)) {
-      usp.set("dir", sortDir)
-    }
-  }
   if (state.search?.trim()) {
     usp.set("q", state.search.trim())
   }
   if (state.release) usp.set("ry", formatReleaseYears(state.release))
+  if (state.sheet) usp.set("a", state.sheet)
   if (state.sel) usp.set("sel", state.sel)
-  return usp.toString()
+  // Commas and colons are legal in a query and read the same back: leave them unescaped, three
+  // characters shorter each (`%2C`, `%3A`), which adds up in a list of 50 names.
+  return usp.toString().replace(/%2C/g, ",").replace(/%3A/g, ":")
 }

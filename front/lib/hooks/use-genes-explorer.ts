@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import type { HitTerm } from "@/lib/api/xrefs-types"
 import { createClientHitsAdapter } from "@/lib/genes/adapter"
@@ -24,21 +24,20 @@ import {
   allowedGenesViewRanks,
   type HitRankStat,
 } from "@/lib/genes/tree"
-import { resolveCoverageFromUrl } from "@/lib/genes/url"
+import { getAnnotation } from "@/lib/api/annotations"
+import { toPortalAnnotation } from "@/lib/annotation-display"
+import { useUIStore } from "@/lib/stores/ui"
+import { describeIgnored, resolveCoverageFromUrl } from "@/lib/genes/url"
 import {
   useGenesUrlSync,
   type GenesHydratePayload,
 } from "@/lib/hooks/use-genes-url-sync"
 import { useGenesHits } from "@/lib/hooks/use-genes-hits"
 import { useFlattenedTreeStore } from "@/lib/stores/flattened-tree"
+import { toast } from "sonner"
 import { useCompareStore } from "@/lib/genes/compare-store"
-import {
-  decodeSelection,
-  encodeSelection,
-  hydrateSelection,
-  selectionMatches,
-  type SelectionRef,
-} from "@/lib/genes/selection-url"
+import { decodeSelection, selectionMatches } from "@/lib/genes/selection-url"
+import { useSharedSelection } from "@/lib/genes/shared-selection"
 
 /** Stable empty list so memo deps keyed on the hit terms do not churn before data arrives. */
 const EMPTY_TERMS: HitTerm[] = []
@@ -85,10 +84,15 @@ export function useGenesExplorer() {
   const excludeTaxids = useMemo(() => excludeTaxidsOf({ excludeTaxa }), [excludeTaxa])
 
   const pendingUrl = useRef<GenesHydratePayload | null>(null)
-  /** A shared link's selection, rebuilt once the hits can name the organisms. */
-  const pendingSel = useRef<SelectionRef[] | null>(null)
-  const pins = useCompareStore((s) => s.pins)
-  const selEncoded = useMemo(() => encodeSelection(pins), [pins])
+  // The annotation sheet is part of the URL: `a=<annotation id>`. A link that carries it opens the
+  // sheet once the annotation is fetched; until then the id is held so the URL keeps it.
+  const openSheetId = useUIStore((s) =>
+    s.rightSidebar.isOpen && s.rightSidebar.view === "file-overview"
+      ? ((s.rightSidebar.data.annotation as { annotation_id?: string } | undefined)?.annotation_id ?? null)
+      : null,
+  )
+  const [pendingSheet, setPendingSheet] = useState<string | null>(null)
+  const sheetId = openSheetId ?? pendingSheet
 
   const flatNodes = useFlattenedTreeStore((s) => s.flatNodes)
   const fetchFlattenedTree = useFlattenedTreeStore((s) => s.fetchFlattenedTree)
@@ -125,14 +129,39 @@ export function useGenesExplorer() {
         unit: parsed.unit,
         release: parsed.release,
         keep: parsed.keep,
-        group: parsed.group,
-        sort: parsed.sort,
-        sortDir: parsed.sortDir,
         search: parsed.search,
       })
+      const ignored = describeIgnored(parsed.raw.ignored)
+      if (ignored) toast.warning(ignored, { id: "genes-link-ignored", duration: 8000 })
+      const wanted = parsed.sheet
+      const ui = useUIStore.getState()
+      const showing =
+        ui.rightSidebar.isOpen && ui.rightSidebar.view === "file-overview"
+          ? ((ui.rightSidebar.data.annotation as { annotation_id?: string } | undefined)?.annotation_id ?? null)
+          : null
+      if (!wanted && showing) {
+        ui.closeRightSidebar()
+      } else if (wanted && wanted !== showing) {
+        setPendingSheet(wanted)
+        void getAnnotation(wanted)
+          .then((record) => {
+            const annotation = toPortalAnnotation(record)
+            if (!annotation) throw new Error("annotation not readable")
+            // The sheet opens on its Genes tab with the link's query, as a row click does.
+            useUIStore
+              .getState()
+              .openRightSidebar("file-overview", {
+                annotation,
+                geneContext: { names: parsed.queryNames, aliasNames: [], focus: null },
+              })
+          })
+          .catch(() => toast.error("Could not open the annotation this link points to"))
+          .finally(() => setPendingSheet((cur) => (cur === wanted ? null : cur)))
+      }
+      // A shared selection waits for the visitor's answer; it never replaces their pins by itself.
       const refs = decodeSelection(parsed.raw.sel)
       if (refs.length && !selectionMatches(useCompareStore.getState().pins, refs)) {
-        pendingSel.current = refs
+        useSharedSelection.getState().capture(refs)
       }
       setUrlReady(true)
     },
@@ -161,17 +190,6 @@ export function useGenesExplorer() {
     () => adapter?.termCount(excluded) ?? 0,
     [adapter, excluded],
   )
-  // Rebuild a shared selection; species names come from the hits when the annotation is there.
-  useEffect(() => {
-    const refs = pendingSel.current
-    if (!refs || (queryNames.length && !adapter)) return
-    pendingSel.current = null
-    const byId = new Map(
-      (adapter?.rows ?? []).map((r) => [r.annotationId, { species: r.organismName ?? "Unknown organism", source: r.source }]),
-    )
-    void hydrateSelection(refs, (id) => byId.get(id) ?? null)
-  }, [adapter, queryNames.length])
-
   const active = useMemo(
     () => activeNames(resolvedNames, excluded),
     [resolvedNames, excluded],
@@ -359,11 +377,8 @@ export function useGenesExplorer() {
       view,
       unit,
       keep,
-      group,
-      sort,
-      sortDir,
       search,
-      sel: selEncoded,
+      sheet: sheetId,
       ready: urlReady,
     },
     onHydrate,

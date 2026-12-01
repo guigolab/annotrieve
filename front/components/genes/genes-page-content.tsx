@@ -10,6 +10,7 @@ import { GenesEmptyState } from "@/components/genes/genes-empty-state"
 import { GenesErrorAlert } from "@/components/genes/genes-error-alert"
 import { GenesAnnotationsView } from "@/components/genes/genes-annotations-view"
 import { GenesTaxonomyView } from "@/components/genes/genes-taxonomy-view"
+import { GenesSharedSelectionPrompt } from "@/components/genes/genes-shared-selection"
 import { GenesPrefixSheet } from "@/components/genes/genes-prefix-sheet"
 import { RightSidebar } from "@/components/sidebar/right-sidebar"
 import { GenesQueryBarConnected } from "@/components/genes/genes-query-bar"
@@ -162,6 +163,8 @@ export function GenesPageContent() {
           <h1 className="text-xl font-semibold leading-tight">Genes</h1>
           {explorer.showResults ? null : <p className="text-sm text-muted-foreground">{DESCRIPTION}</p>}
         </div>
+
+        <GenesSharedSelectionPrompt />
 
         <section
           aria-label="Gene search"

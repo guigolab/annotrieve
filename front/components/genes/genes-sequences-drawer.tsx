@@ -16,7 +16,13 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { estimateDownload, xrefsErrorMessage } from "@/lib/api/xrefs"
 import type { DownloadBody } from "@/lib/api/xrefs-types"
 import { useDownloadJob } from "@/lib/genes/download-job"
-import { MAX_FASTA_SEQUENCES, type SequencesDownloadParams } from "@/lib/genes/sequences-download"
+import {
+  formatSequenceCount,
+  MAX_FASTA_SEQUENCES,
+  sequenceCount,
+  skippedNote,
+  type SequencesDownloadParams,
+} from "@/lib/genes/sequences-download"
 import { cn } from "@/lib/utils"
 
 /** A short stable key for a request body (a list of 1,600 annotation ids is not a good query key). */
@@ -48,17 +54,19 @@ function SequencesForm({ buildBody, idPrefix, note, withTranscript = true }: Seq
   const start = useDownloadJob((s) => s.start)
   const body = useMemo(() => buildBody(seq), [buildBody, seq])
   const estimate = useQuery({
-    queryKey: ["genes-fasta-size", bodyKey(body && { ...body, action: "cds", buffer_bp: 0, include_exon_coords: false })],
+    queryKey: ["genes-fasta-size", bodyKey(body)],
     enabled: body != null,
     staleTime: 5 * 60 * 1000,
     retry: false,
-    queryFn: ({ signal }) => estimateDownload({ ...body!, action: "cds", buffer_bp: 0, include_exon_coords: false }, { signal }),
+    queryFn: ({ signal }) => estimateDownload(body!, { signal }),
   })
   const over = estimate.data != null && (estimate.data.over_limit || !estimate.data.complete)
-  const n = estimate.data?.n_genes ?? estimate.data?.n_genes_at_least
-  // "All transcripts" can give several sequences per gene, so only the other presets are known to be small.
-  const quotaNote = useFastaQuotaNote(true, seq.transcript === "all" ? null : (n ?? null))
-  const sequences = n != null && seq.transcript === "all" ? `at least ${n.toLocaleString()}` : n?.toLocaleString()
+  // The server counts the sequences from the GFFs for this sequence type and transcript choice.
+  const count = estimate.data ? sequenceCount(estimate.data, seq.transcript) : null
+  const n = count?.n
+  const skipped = count ? skippedNote(count) : null
+  // The quota is charged on the larger of genes and sequences; only an exact count says which.
+  const quotaNote = useFastaQuotaNote(true, count?.kind === "exact" ? Math.max(count.n, estimate.data?.n_genes ?? 0) : null)
 
   return (
     <>
@@ -78,8 +86,10 @@ function SequencesForm({ buildBody, idPrefix, note, withTranscript = true }: Seq
               ? "Counting…"
               : estimate.error
                 ? "Count failed"
-                : n != null
-                  ? `${sequences}${over ? "+" : ""}`
+                : count
+                  ? over
+                    ? `${count.n.toLocaleString()}+`
+                    : formatSequenceCount(count, { noun: false })
                   : "–"}
           </span>
         </p>
@@ -94,6 +104,7 @@ function SequencesForm({ buildBody, idPrefix, note, withTranscript = true }: Seq
         ) : estimate.isSuccess && n ? (
           <p className="text-xs text-muted-foreground">{durationNote(n)}</p>
         ) : null}
+        {skipped && !over ? <p className="text-xs text-muted-foreground">{skipped}.</p> : null}
         {quotaNote ? <p className="text-xs text-amber-600 dark:text-amber-400">{quotaNote}</p> : null}
         <Button
           type="button"
@@ -148,7 +159,7 @@ export function GenesSequencesButton({ label, compact = false, buttonText, disab
         onKeyDown={stop.onKeyDown}
       >
         <Dna className={compact ? "h-3.5 w-3.5" : "h-4 w-4"} aria-hidden />
-        {compact ? buttonText : label}
+        {buttonText ?? (compact ? null : label)}
       </Button>
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="right" className="z-[100] w-full gap-0 p-0 sm:max-w-[480px]" {...stop}>

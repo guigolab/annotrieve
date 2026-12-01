@@ -5,8 +5,26 @@ import { pinIdFor, type TranscriptPin } from "./compare-store"
 import {
   buildSequencesBody,
   clampBufferBp,
+  formatSequenceCount,
   MAX_SEQUENCES_BUFFER_BP,
+  sequenceCount,
+  skippedNote,
 } from "./sequences-download"
+import type { DownloadEstimate } from "@/lib/api/xrefs-types"
+
+const estimate = (o: Partial<DownloadEstimate>): DownloadEstimate => ({
+  id: "x",
+  data_version: "v",
+  n_genes: 10,
+  n_genes_at_least: 10,
+  complete: true,
+  est_bp_upper_bound: 0,
+  max_genes: 1000,
+  max_sequences: 5000,
+  over_limit: false,
+  cached: false,
+  ...o,
+})
 
 function pin(n: number, overrides: Partial<TranscriptPin> = {}): TranscriptPin {
   return {
@@ -142,5 +160,36 @@ describe("buildQueryBody", () => {
     const { buildQueryBody } = await import("./sequences-download")
     assert.equal(buildQueryBody([], ["x"], { action: "cds" }), null)
     assert.equal(buildQueryBody(["a"], [], { action: "cds" }), null)
+  })
+})
+
+describe("sequenceCount", () => {
+  it("uses the server's sequence count and says what is skipped", () => {
+    const c = sequenceCount(estimate({ n_sequences: 7, n_skipped: 3, skip_reasons: { no_cds: 3 } }))
+    assert.deepEqual(c, { n: 7, kind: "exact", skipped: 3, skipReason: "no coding sequence" })
+    assert.equal(formatSequenceCount(c), "7 sequences")
+    assert.equal(skippedNote(c), "3 genes skipped: no coding sequence")
+  })
+
+  it("counts every transcript when the server does", () => {
+    const c = sequenceCount(estimate({ n_genes: 7, n_sequences: 41, n_skipped: 0, skip_reasons: {} }), "all")
+    assert.equal(formatSequenceCount(c), "41 sequences")
+    assert.equal(skippedNote(c), null)
+  })
+
+  it("falls back to the gene count as a ceiling, or a floor for all transcripts", () => {
+    assert.equal(formatSequenceCount(sequenceCount(estimate({}), "longest")), "up to 10 sequences")
+    assert.equal(formatSequenceCount(sequenceCount(estimate({}), "all")), "at least 10 sequences")
+  })
+
+  it("is a lower bound when the count stopped above the limit", () => {
+    const c = sequenceCount(estimate({ complete: true, n_sequences: null, n_sequences_at_least: 5001, over_limit: true }))
+    assert.equal(formatSequenceCount(c), "at least 5,001 sequences")
+    const over = sequenceCount(estimate({ complete: false, n_genes: null, n_genes_at_least: 1001 }))
+    assert.equal(formatSequenceCount(over), "at least 1,001 sequences")
+  })
+
+  it("names one sequence in the singular", () => {
+    assert.equal(formatSequenceCount(sequenceCount(estimate({ n_sequences: 1, n_skipped: 0 }))), "1 sequence")
   })
 })

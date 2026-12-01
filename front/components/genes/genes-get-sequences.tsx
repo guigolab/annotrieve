@@ -27,7 +27,10 @@ import type { ScoredAnnotation } from "@/lib/genes/keep"
 import {
   buildQueryBody,
   buildSequencesBody,
+  formatSequenceCount,
   MAX_FASTA_SEQUENCES,
+  sequenceCount,
+  skippedNote,
   type SequencesDownloadParams,
 } from "@/lib/genes/sequences-download"
 import { cn } from "@/lib/utils"
@@ -106,18 +109,21 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
 
   const idle = job.phase === "idle"
   const estimate = useQuery({
-    queryKey: ["genes-dataset-size", bodyKey(body && { ...body, action: "cds", buffer_bp: 0, include_exon_coords: false })],
+    queryKey: ["genes-dataset-size", bodyKey(body)],
     enabled: open && idle && body != null,
     staleTime: 5 * 60 * 1000,
     retry: false,
-    queryFn: ({ signal }) => estimateDownload({ ...body!, action: "cds", buffer_bp: 0, include_exon_coords: false }, { signal }),
+    queryFn: ({ signal }) => estimateDownload(body!, { signal }),
   })
-  const exact = estimate.data ? (estimate.data.n_genes ?? estimate.data.n_genes_at_least) : null
-  const count = exact ?? localCount
-  // "All transcripts" can give several sequences per gene, so the local count is a lower bound.
-  const lowerBound = exact == null || (estimate.data != null && !estimate.data.complete) || seq.transcript === "all"
+  // The server counts the sequences from the GFFs for this sequence type and transcript choice;
+  // until it answers (or when it cannot), the count from the list is a rough stand-in.
+  const counted = estimate.data ? sequenceCount(estimate.data, seq.transcript) : null
+  const count = counted?.n ?? localCount
+  const lowerBound = counted == null || counted.kind !== "exact"
   const over = estimate.data ? estimate.data.over_limit || !estimate.data.complete : localCount > MAX_FASTA_SEQUENCES
-  const quotaNote = useFastaQuotaNote(open && idle, over ? null : count)
+  const skipped = counted ? skippedNote(counted) : null
+  // The quota is charged on the larger of genes and sequences; only an exact count says which.
+  const quotaNote = useFastaQuotaNote(open && idle, over || counted?.kind !== "exact" ? null : Math.max(count, estimate.data?.n_genes ?? 0))
 
   const fixes = useMemo(() => {
     if (!over) return []
@@ -361,11 +367,13 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                     {plural(geneCount, "gene")} · {plural(annotationCount, "annotation")}
                   </span>
                   <span className="font-medium tabular-nums">
-                    {estimate.isFetching && exact == null
+                    {estimate.isFetching && counted == null
                       ? "Counting…"
                       : estimate.error
                         ? "Count failed"
-                        : `${lowerBound && !over ? "at least " : ""}${count.toLocaleString()} sequence${count === 1 && !lowerBound ? "" : "s"}`}
+                        : counted && !over
+                          ? formatSequenceCount(counted)
+                          : `${lowerBound && !over ? "at least " : ""}${count.toLocaleString()} sequence${count === 1 && !lowerBound ? "" : "s"}`}
                   </span>
                 </p>
                 {estimate.error ? (
@@ -381,6 +389,7 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                 ) : estimate.isSuccess && !over && count > 0 ? (
                   <p className="text-xs text-muted-foreground">{durationNote(count)}</p>
                 ) : null}
+                {skipped && !over ? <p className="text-xs text-muted-foreground">{skipped}.</p> : null}
                 {quotaNote ? <p className="text-xs text-amber-600 dark:text-amber-400">{quotaNote}</p> : null}
                 <Button
                   type="button"

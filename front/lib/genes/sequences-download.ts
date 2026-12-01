@@ -1,6 +1,7 @@
 import type { TranscriptPin } from "@/lib/genes/compare-store"
 import { XrefsApiError } from "@/lib/api/xrefs"
 import type {
+  DownloadEstimate,
   DownloadStatus,
   SequenceAction,
   DownloadBody,
@@ -160,4 +161,62 @@ export function downloadErrorMessage(err: unknown): string {
   }
   if (err instanceof Error) return err.message
   return "The request failed. Check your connection and try again."
+}
+
+
+/** Why the server skips a gene, in words a person can use. */
+const SKIP_REASON_TEXT: Record<string, string> = {
+  no_cds: "no coding sequence",
+  no_transcript: "no transcript with exons",
+  filtered_out: "no transcript passed the filters",
+  annotation_not_found: "annotation not found",
+  locus_not_found: "gene not found",
+}
+
+/** What a dry run says the FASTA will hold. */
+export interface SequenceCount {
+  /** Sequences: exact, or a bound when `kind` says so. */
+  n: number
+  /** exact: counted from the GFFs · at_least: counting stopped or was not done · up_to: genes, some may be skipped. */
+  kind: "exact" | "at_least" | "up_to"
+  /** Genes the download will skip, with the reason; null when unknown. */
+  skipped: number | null
+  skipReason: string | null
+}
+
+/**
+ * The count to show for an estimate. The server counts the sequences when it can (genes without a
+ * coding sequence give none, "all transcripts" gives several). An older server, or a request too
+ * large to count, only knows the genes: that is a ceiling for one transcript per gene and a floor
+ * for all of them.
+ */
+export function sequenceCount(e: DownloadEstimate, transcript?: TranscriptPreset): SequenceCount {
+  if (e.n_sequences != null) {
+    const reasons = Object.entries(e.skip_reasons ?? {}).sort((a, b) => b[1] - a[1])
+    return {
+      n: e.n_sequences,
+      kind: "exact",
+      skipped: e.n_skipped ?? 0,
+      skipReason: reasons.length ? reasons.map(([r]) => SKIP_REASON_TEXT[r] ?? r.replace(/_/g, " ")).join(", ") : null,
+    }
+  }
+  // Counting stopped above the limit: what it had counted is a floor.
+  if (e.n_sequences_at_least != null) {
+    return { n: e.n_sequences_at_least, kind: "at_least", skipped: null, skipReason: null }
+  }
+  const genes = e.n_genes ?? e.n_genes_at_least
+  return { n: genes, kind: transcript === "all" || !e.complete ? "at_least" : "up_to", skipped: null, skipReason: null }
+}
+
+/** "41 sequences", "at least 7 sequences", "up to 10 sequences" (or only the number part with `noun: false`). */
+export function formatSequenceCount(c: SequenceCount, { noun = true }: { noun?: boolean } = {}): string {
+  const prefix = c.kind === "exact" ? "" : c.kind === "at_least" ? "at least " : "up to "
+  const word = noun ? ` sequence${c.n === 1 && c.kind === "exact" ? "" : "s"}` : ""
+  return `${prefix}${c.n.toLocaleString()}${word}`
+}
+
+/** "3 genes skipped: no coding sequence", or null when none are. */
+export function skippedNote(c: SequenceCount): string | null {
+  if (!c.skipped) return null
+  return `${c.skipped.toLocaleString()} gene${c.skipped === 1 ? "" : "s"} skipped${c.skipReason ? `: ${c.skipReason}` : ""}`
 }

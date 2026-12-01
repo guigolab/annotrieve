@@ -49,37 +49,53 @@ function tooltip(x: GeneXrefRow): string {
 /** One identifier: click copies it as `database:accession`; the arrow opens it in its own database. */
 function XrefChip({ x, copied, onCopy }: { x: GeneXrefRow; copied: boolean; onCopy: () => void }) {
   const url = xrefUrl(x.namespace, x.accession)
+  const curie = accessionToCurie(x.namespace, x.accession)
+  const site = /^ensembl/i.test(x.namespace) ? "Ensembl" : nsLabel(x.namespace)
+  const label = (
+    <>
+      <span className="min-w-0 truncate font-mono">{x.accession}</span>
+      {x.display && x.display !== x.accession ? (
+        <span className="min-w-0 max-w-[14rem] truncate text-muted-foreground">{x.display}</span>
+      ) : null}
+    </>
+  )
+  const copyIcon = copied ? (
+    <Check className="h-3 w-3 shrink-0 text-primary" aria-hidden />
+  ) : (
+    <Copy className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
+  )
+  const ring = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+  // A database we know: the identifier opens its page in a new tab, and a small button copies it.
+  // One we do not know: the identifier copies.
   return (
     <span className="inline-flex max-w-full items-stretch overflow-hidden rounded-md border border-border bg-background text-xs">
-      <button
-        type="button"
-        onClick={onCopy}
-        title={tooltip(x)}
-        aria-label={`Copy ${accessionToCurie(x.namespace, x.accession)}`}
-        className="group inline-flex min-w-0 items-center gap-1.5 px-2 py-0.5 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      >
-        <span className="min-w-0 truncate font-mono">{x.accession}</span>
-        {x.display && x.display !== x.accession ? (
-          <span className="min-w-0 max-w-[14rem] truncate text-muted-foreground">{x.display}</span>
-        ) : null}
-        {copied ? (
-          <Check className="h-3 w-3 shrink-0 text-primary" aria-hidden />
-        ) : (
-          <Copy className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-70 group-focus-visible:opacity-70" aria-hidden />
-        )}
-      </button>
       {url ? (
         <a
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          title={`Open ${x.accession} in ${nsLabel(x.namespace)} (new tab)`}
-          aria-label={`Open ${x.accession} in ${nsLabel(x.namespace)}, new tab`}
-          className="flex shrink-0 items-center border-l border-border px-1.5 text-muted-foreground hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          title={`Open ${x.accession} in ${site} (new tab)`}
+          aria-label={`Open ${x.accession} in ${site}, new tab`}
+          className={cn("inline-flex min-w-0 items-center gap-1.5 px-2 py-0.5 hover:bg-muted/60", ring)}
         >
-          <ExternalLink className="h-3 w-3" aria-hidden />
+          {label}
+          <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
         </a>
       ) : null}
+      <button
+        type="button"
+        onClick={onCopy}
+        title={url ? `Copy ${curie}` : tooltip(x)}
+        aria-label={`Copy ${curie}`}
+        className={cn(
+          "inline-flex min-w-0 items-center gap-1.5 text-left hover:bg-muted/60",
+          url ? "shrink-0 border-l border-border px-1.5" : "px-2 py-0.5",
+          ring,
+        )}
+      >
+        {url ? null : label}
+        {copyIcon}
+      </button>
     </span>
   )
 }

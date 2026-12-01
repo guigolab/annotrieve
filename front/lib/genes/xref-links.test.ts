@@ -21,8 +21,14 @@ describe("xrefUrl", () => {
     assert.match(xrefUrl("genbank", "BC012345.1")!, /\/nuccore\//)
   })
 
+  it("sends every Ensembl identifier to Ensembl's /id route", () => {
+    for (const ns of ["ensembl", "ensembl_transcript", "ensembl_protein"]) {
+      assert.match(xrefUrl(ns, "Dexi1B01G0005430.1:cds")!, /^https:\/\/www\.ensembl\.org\/id\/Dexi1B01G0005430\.1:cds$/)
+    }
+  })
+
   it("has no link for an unknown database or an empty identifier", () => {
-    assert.equal(xrefUrl("ensembl_transcript", "ENST1"), null)
+    assert.equal(xrefUrl("tigrfam", "TIGR00001"), null)
     assert.equal(xrefUrl("geneid", " "), null)
   })
 })

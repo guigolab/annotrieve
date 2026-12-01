@@ -8,12 +8,21 @@ function ncbiSequence(acc: string): string {
   return `https://www.ncbi.nlm.nih.gov/${protein ? "protein" : "nuccore"}/${enc(acc)}`
 }
 
+const ensemblId = (a: string) => `https://www.ensembl.org/id/${enc(a).replace(/%3A/g, ":")}`
+
 const LINKS: Partial<Record<string, (acc: string) => string>> = {
   geneid: (a) => `https://www.ncbi.nlm.nih.gov/gene/${enc(a)}`,
   genbank: ncbiSequence,
   refseq_protein: (a) => `https://www.ncbi.nlm.nih.gov/protein/${enc(a)}`,
   refseq_transcript: (a) => `https://www.ncbi.nlm.nih.gov/nuccore/${enc(a)}`,
-  ensembl: (a) => `https://www.ensembl.org/id/${enc(a)}`,
+  // Ensembl's own /id route finds genes, transcripts and proteins of every genome it hosts (main
+  // and Rapid Release alike), and takes a version or ":cds" tail.
+  ensembl: ensemblId,
+  ensembl_gene: ensemblId,
+  ensembl_transcript: ensemblId,
+  ensembl_protein: ensemblId,
+  ensemblgenomes: ensemblId,
+  "ensemblgenomes-tr": ensemblId,
   hgnc: (a) => `https://www.genenames.org/data/gene-symbol-report/#!/hgnc_id/HGNC:${enc(strip(a, "HGNC:"))}`,
   vgnc: (a) => `https://vertebrate.genenames.org/data/gene-symbol-report/#!/vgnc_id/VGNC:${enc(strip(a, "VGNC:"))}`,
   "uniprot/swiss-prot": (a) => `https://www.uniprot.org/uniprotkb/${enc(a)}`,

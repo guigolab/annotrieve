@@ -25,7 +25,8 @@ describe("parseView", () => {
     assert.equal(parseView("heatmap"), null)
     // Old ids are not mapped: they open the default tab.
     assert.equal(parseView("taxonomy"), null)
-    assert.equal(parseView("compare"), null)
+    // The old Selection tab is gone; its links open the default tab.
+    assert.equal(parseView("selection"), null)
     assert.equal(parseView("distribution"), null)
     assert.equal(parseView("lengths"), null)
     assert.equal(parseView("grid"), null)
@@ -34,7 +35,7 @@ describe("parseView", () => {
 
 describe("resolveViewFromUrl", () => {
   it("prefers an explicit valid view", () => {
-    assert.equal(resolveViewFromUrl({ view: "selection" }), "selection")
+    assert.equal(resolveViewFromUrl({ view: "compare" }), "compare")
   })
 
   it("defaults to presence", () => {
@@ -50,9 +51,9 @@ describe("isMatrixView", () => {
 })
 
 describe("TAB_VIEWS", () => {
-  it("leaves out the legacy selection view, which still parses", async () => {
+  it("lists the four tabs in order", async () => {
     const { TAB_VIEWS, parseView } = await import("./view")
-    assert.deepEqual([...TAB_VIEWS], ["presence", "length", "annotations"])
-    assert.equal(parseView("selection"), "selection")
+    assert.deepEqual([...TAB_VIEWS], ["presence", "length", "annotations", "compare"])
+    assert.equal(parseView("compare"), "compare")
   })
 })

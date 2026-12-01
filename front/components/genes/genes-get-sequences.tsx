@@ -186,8 +186,8 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
       ? [
           {
             id: "pins" as const,
-            title: "Pinned gene models",
-            detail: "The models you pinned for comparing",
+            title: "Compared gene models",
+            detail: "The models drawn on the Compare tab",
             sequences: pins.length,
           },
         ]
@@ -258,7 +258,7 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                 <section className="space-y-2" aria-label="Genes">
                   <p className="text-xs font-medium">Genes</p>
                   {active === "pins" ? (
-                    <p className="text-xs leading-snug text-muted-foreground">Pinned gene models carry their own genes.</p>
+                    <p className="text-xs leading-snug text-muted-foreground">The compared gene models carry their own genes.</p>
                   ) : (
                     <>
                       <div className="flex flex-wrap gap-1.5">

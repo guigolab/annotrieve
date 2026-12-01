@@ -35,9 +35,6 @@ import {
 import { useGenesHits } from "@/lib/hooks/use-genes-hits"
 import { useFlattenedTreeStore } from "@/lib/stores/flattened-tree"
 import { toast } from "sonner"
-import { useCompareStore } from "@/lib/genes/compare-store"
-import { decodeSelection, selectionMatches } from "@/lib/genes/selection-url"
-import { useSharedSelection } from "@/lib/genes/shared-selection"
 
 /** Stable empty list so memo deps keyed on the hit terms do not churn before data arrives. */
 const EMPTY_TERMS: HitTerm[] = []
@@ -60,6 +57,9 @@ export function useGenesExplorer() {
   const sort = useGenesStore((s) => s.sort)
   const sortDir = useGenesStore((s) => s.sortDir)
   const search = useGenesStore((s) => s.search)
+  const compareGene = useGenesStore((s) => s.compareGene)
+  const comparePicks = useGenesStore((s) => s.comparePicks)
+  const setCompare = useGenesStore((s) => s.setCompare)
   const urlReady = useGenesStore((s) => s.urlReady)
 
   const setCoverage = useGenesStore((s) => s.setCoverage)
@@ -130,6 +130,8 @@ export function useGenesExplorer() {
         release: parsed.release,
         keep: parsed.keep,
         search: parsed.search,
+        compareGene: parsed.compareGene,
+        comparePicks: parsed.comparePicks,
       })
       const ignored = describeIgnored(parsed.raw.ignored)
       if (ignored) toast.warning(ignored, { id: "genes-link-ignored", duration: 8000 })
@@ -151,11 +153,6 @@ export function useGenesExplorer() {
           })
           .catch(() => toast.error("Could not open the annotation this link points to"))
           .finally(() => setPendingSheet((cur) => (cur === wanted ? null : cur)))
-      }
-      // A shared selection waits for the visitor's answer; it never replaces their pins by itself.
-      const refs = decodeSelection(parsed.raw.sel)
-      if (refs.length && !selectionMatches(useCompareStore.getState().pins, refs)) {
-        useSharedSelection.getState().capture(refs)
       }
       setUrlReady(true)
     },
@@ -372,6 +369,8 @@ export function useGenesExplorer() {
       unit,
       keep,
       search,
+      compareGene,
+      comparePicks,
       sheet: sheetId,
       ready: urlReady,
     },
@@ -443,6 +442,8 @@ export function useGenesExplorer() {
     effectiveViewRank: effectiveRank,
     view,
     unit,
+    compareGene,
+    comparePicks,
     rankOptions,
     hideAutoRank: includeTaxids.length === 0,
     rankSelectDisabled: rankAllowance.mixed,
@@ -461,6 +462,7 @@ export function useGenesExplorer() {
     setViewRank,
     setView,
     setUnit,
+    setCompare,
     toggleExpanded,
     setExpanded,
     resetViewFilters,

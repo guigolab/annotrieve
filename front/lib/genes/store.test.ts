@@ -101,12 +101,12 @@ describe("view", () => {
   })
 
   it("hydrateFromUrl accepts view", () => {
-    useGenesStore.getState().hydrateFromUrl({ view: "selection" })
-    assert.equal(useGenesStore.getState().view, "selection")
+    useGenesStore.getState().hydrateFromUrl({ view: "compare" })
+    assert.equal(useGenesStore.getState().view, "compare")
   })
 
   it("clearGeneSet resets view to presence", () => {
-    useGenesStore.getState().setView("selection")
+    useGenesStore.getState().setView("compare")
     useGenesStore.getState().clearGeneSet()
     const st = useGenesStore.getState()
     assert.equal(st.view, "presence")

@@ -38,6 +38,8 @@ export type GenesHydratePayload = {
   unit: CountUnit
   keep: KeepPolicy
   search: string
+  compareGene: string | null
+  comparePicks: string[]
   /** Annotation whose sheet the link opens. */
   sheet: string | null
   raw: GenesUrlState
@@ -62,6 +64,8 @@ function payloadFromSearchParams(
     unit: raw.unit ?? DEFAULT_COUNT_UNIT,
     keep: raw.keep ?? DEFAULT_KEEP,
     search: raw.q ?? "",
+    compareGene: raw.cg,
+    comparePicks: raw.cp,
     sheet: raw.a,
     raw,
   }
@@ -103,6 +107,8 @@ export function useGenesUrlSync(
     unit: CountUnit
       keep: KeepPolicy
     search: string
+    compareGene: string | null
+    comparePicks: string[]
     /** Id of the annotation whose sheet is open (or being opened from the URL). */
     sheet: string | null
     ready: boolean
@@ -161,8 +167,6 @@ export function useGenesUrlSync(
       skipWriteRef.current = false
       return
     }
-    // A legacy `view=selection` link is on its way to /genes/compare: do not rewrite its URL.
-    if (state.view === "selection") return
     const qs = buildGenesQueryString(state)
     const written = canonical(qs)
     const current = canonical(searchParams.toString())
@@ -215,6 +219,8 @@ export function useGenesUrlSync(
     state.unit,
     state.keep,
     state.search,
+    state.compareGene,
+    state.comparePicks,
     state.sheet,
     state.ready,
     pathname,

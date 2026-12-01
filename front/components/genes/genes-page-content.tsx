@@ -1,21 +1,20 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { useRouter } from "next/navigation"
 
 import { GenesAnnotationsDownload } from "@/components/genes/genes-annotations-download"
+import { GenesCompareView } from "@/components/genes/genes-compare-view"
+import { GenesSelectionDownload } from "@/components/genes/genes-selection-download"
 import { GenesCaveatPill } from "@/components/genes/genes-caveat"
 import { GenesCopyLink } from "@/components/genes/genes-copy-link"
 import { GenesEmptyState } from "@/components/genes/genes-empty-state"
 import { GenesErrorAlert } from "@/components/genes/genes-error-alert"
 import { GenesAnnotationsView } from "@/components/genes/genes-annotations-view"
 import { GenesTaxonomyView } from "@/components/genes/genes-taxonomy-view"
-import { GenesSharedSelectionPrompt } from "@/components/genes/genes-shared-selection"
 import { GenesPrefixSheet } from "@/components/genes/genes-prefix-sheet"
 import { RightSidebar } from "@/components/sidebar/right-sidebar"
 import { GenesQueryBarConnected } from "@/components/genes/genes-query-bar"
 import { GenesGetSequences } from "@/components/genes/genes-get-sequences"
-import { GenesPinFloatingButton } from "@/components/genes/genes-pin-floating-button"
 import { GenesTabs } from "@/components/genes/genes-tabs"
 import { GenesZeroHitsBanner } from "@/components/genes/genes-zero-hits-banner"
 import { SCOPE_CELL_TAXID } from "@/lib/genes/filters"
@@ -23,7 +22,6 @@ import { useListIntent } from "@/lib/genes/list-intent"
 import { useGeneSetActions } from "@/lib/hooks/use-gene-set-input"
 import { isMatrixView } from "@/lib/genes/view"
 import { useGenesExplorer } from "@/lib/hooks/use-genes-explorer"
-import { usePinValidation } from "@/lib/hooks/use-pin-validation"
 import { cn } from "@/lib/utils"
 
 /** What the points card adds when it opens the list. */
@@ -41,9 +39,7 @@ const DESCRIPTION =
  */
 export function GenesPageContent() {
   const explorer = useGenesExplorer()
-  usePinValidation()
   const geneSet = useGeneSetActions()
-  const router = useRouter()
   const [editorOpenSignal, setEditorOpenSignal] = useState(0)
 
   const { setCoverage, termCount, setView, patchListFilters, setKeep } = explorer
@@ -74,12 +70,6 @@ export function GenesPageContent() {
     },
     [setCoverage, termCount],
   )
-
-  // Old links to the Selection tab land on the compare page.
-  const legacySelection = explorer.view === "selection"
-  useEffect(() => {
-    if (legacySelection) router.replace("/genes/compare")
-  }, [legacySelection, router])
 
   /** "List these" in the points card: the annotations of that clade that have that name. */
   const onOpenCell = useCallback(
@@ -161,8 +151,6 @@ export function GenesPageContent() {
           <h1 className="text-xl font-semibold leading-tight">Genes</h1>
           {explorer.showResults ? null : <p className="text-sm text-muted-foreground">{DESCRIPTION}</p>}
         </div>
-
-        <GenesSharedSelectionPrompt />
 
         <section
           aria-label="Gene search"
@@ -322,6 +310,19 @@ export function GenesPageContent() {
                   }
                 />
               ) : null}
+
+              {explorer.view === "compare" ? (
+                <GenesCompareView
+                  className="h-full min-h-0"
+                  pipeline={explorer.annotationsPipeline}
+                  terms={explorer.adapterTerms}
+                  queryNames={explorer.queryNames}
+                  gene={explorer.compareGene}
+                  picks={explorer.comparePicks}
+                  onChange={explorer.setCompare}
+                  download={<GenesSelectionDownload />}
+                />
+              ) : null}
               </div>
             </div>
           </section>
@@ -331,7 +332,6 @@ export function GenesPageContent() {
       </div>
 
       <RightSidebar />
-      <GenesPinFloatingButton />
       <GenesPrefixSheet
         open={geneSet.prefixSheet.open}
         onClose={geneSet.cancelPrefix}

@@ -56,7 +56,6 @@ interface GenesCompareToolbarProps {
   zoomMax: number
   onZoomOut: () => void
   onZoomIn: () => void
-  onClear: () => void
   /** Right-aligned: this tab's Download. */
   download?: ReactNode
   className?: string
@@ -81,7 +80,6 @@ export function GenesCompareToolbar({
   zoomMax,
   onZoomOut,
   onZoomIn,
-  onClear,
   download,
   className,
 }: GenesCompareToolbarProps) {
@@ -160,9 +158,6 @@ export function GenesCompareToolbar({
           </PopoverContent>
         </Popover>
       ) : null}
-      <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs text-muted-foreground" onClick={onClear}>
-        Clear pins
-      </Button>
     </GenesViewToolbar>
   )
 }

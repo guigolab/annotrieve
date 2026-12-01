@@ -1,7 +1,8 @@
 "use client"
 
-import { useCallback, useEffect, useState, type ReactNode } from "react"
-import { Pin } from "lucide-react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
+import { Dna } from "lucide-react"
 
 import {
   GenesCompareTracks,
@@ -9,118 +10,251 @@ import {
   type CompareGrouping,
 } from "@/components/genes/genes-compare-tracks"
 import { GenesCompareToolbar } from "@/components/genes/genes-compare-toolbar"
-import { Button } from "@/components/ui/button"
 import { GenesStateCard } from "@/components/genes/genes-state-card"
-import { useCompareStore } from "@/lib/genes/compare-store"
+import { Button } from "@/components/ui/button"
+import type { AnnotationsPipelineResult } from "@/lib/genes/annotations-pipeline"
+import type { ResolvedTerm } from "@/lib/genes/adapter"
+import { COMPARE_MAX } from "@/lib/genes/compare"
+import { resolveCompareModels, resolveGenesForNames, type CompareTarget } from "@/lib/genes/compare-models"
+import { pinIdFor, toPin, useCompareStore, type TranscriptPin } from "@/lib/genes/compare-store"
+import { poolOf } from "@/lib/genes/dataset"
+import { useDataset } from "@/lib/genes/dataset-store"
+import type { ScoredAnnotation } from "@/lib/genes/keep"
 import type { StructureLayoutOptions } from "@/lib/genes/structure-layout"
-import { toastUndo } from "@/lib/genes/toast-undo"
 import { cn } from "@/lib/utils"
 
 const ZOOM_MIN = 1
 const ZOOM_MAX = 8
 const ZOOM_STEP = 1.5
+const NO_ITEMS: ScoredAnnotation[] = []
+const NO_OTHERS = new Map<number, ScoredAnnotation[]>()
+const NO_PINS: TranscriptPin[] = []
 
 interface GenesCompareViewProps {
-  onGoToAnnotations: () => void
+  pipeline: AnnotationsPipelineResult | null
+  /** The search's genes. */
+  terms: ResolvedTerm[]
+  /** The names as typed: they set the order and the spelling of the gene chips. */
+  queryNames: string[]
+  /** The gene drawn (from the URL); the first of the search when null or not in it. */
+  gene: string | null
+  /** Annotations chosen (from the URL); empty = the ticked rows, else the list's first rows. */
+  picks: string[]
+  onChange: (gene: string | null, picks: string[]) => void
   /** This tab's Download button. */
   download?: ReactNode
   className?: string
 }
 
-/** Compare: the pinned gene models, drawn side by side ("Gene structures"). */
-export function GenesCompareView({ onGoToAnnotations, download, className }: GenesCompareViewProps) {
-  const pins = useCompareStore((s) => s.pins)
-  const unpin = useCompareStore((s) => s.unpin)
-  const clearPins = useCompareStore((s) => s.clearPins)
+/** Does this annotation carry the gene (by its symbol or as an alias)? */
+function hasGene(item: ScoredAnnotation, termIndex: number): boolean {
+  return item.row.matchedTerms.includes(termIndex) || Boolean(item.row.aliasTerms?.includes(termIndex))
+}
+
+/**
+ * Compare: one gene, drawn in each annotation of the list ("Gene structures"). The annotations are
+ * the ones chosen in the link, else the ticked rows, else the first rows of the list.
+ */
+export function GenesCompareView({ pipeline, terms: found, queryNames, gene, picks, onChange, download, className }: GenesCompareViewProps) {
+  const queryClient = useQueryClient()
   const setPins = useCompareStore((s) => s.setPins)
-  const setPinTranscript = useCompareStore((s) => s.setPinTranscript)
   const setResolved = useCompareStore((s) => s.setResolved)
+  const ticked = useDataset((s) => s.selected)
 
   const [zoom, setZoom] = useState(1)
   const [featureMode, setFeatureMode] = useState<CompareFeatureMode>("all")
   const [grouping, setGrouping] = useState<CompareGrouping>("gene")
   const [view, setView] = useState<"tracks" | "table">("tracks")
   const [layout, setLayout] = useState<StructureLayoutOptions>({ orient: "tx", compressIntrons: false })
+  const [choices, setChoices] = useState<Record<string, string | null>>({})
 
-  // Keep the user's zoom while pins are added or removed; reset only when the set empties.
-  const hasPins = pins.length > 0
+  // Chips in the order typed, spelled as typed.
+  const terms = useMemo(() => {
+    const order = new Map(queryNames.map((n, i) => [n.toLowerCase(), i]))
+    const spelled = new Map(queryNames.map((n) => [n.toLowerCase(), n]))
+    return found
+      .map((t) => ({ ...t, name: spelled.get(t.name.toLowerCase()) ?? t.name }))
+      .sort((a, b) => (order.get(a.name.toLowerCase()) ?? 99) - (order.get(b.name.toLowerCase()) ?? 99))
+  }, [found, queryNames])
+
+  const term = useMemo(
+    () => terms.find((t) => gene != null && t.name.toLowerCase() === gene.toLowerCase()) ?? terms[0] ?? null,
+    [terms, gene],
+  )
+  const geneName = term?.name ?? null
+
+  const listed = pipeline?.annotations ?? NO_ITEMS
+  const pool = useMemo(() => poolOf(listed, pipeline?.othersBySpecies ?? NO_OTHERS), [listed, pipeline?.othersBySpecies])
+
+  // Which annotations: the link's, else the ticked ones, else the list's own order.
+  const wanted = useMemo(() => {
+    if (picks.length) {
+      const byId = new Map(pool.map((i) => [i.row.annotationId, i]))
+      return picks.map((id) => byId.get(id)).filter((i): i is ScoredAnnotation => i != null)
+    }
+    const t = pool.filter((i) => ticked.has(i.row.annotationId))
+    return t.length ? t : listed
+  }, [picks, pool, ticked, listed])
+  const unknownPicks = picks.length ? picks.length - wanted.length : 0
+
+  const withGene = useMemo(() => (term ? wanted.filter((i) => hasGene(i, term.termIndex)) : []), [wanted, term])
+  const shown = useMemo(() => withGene.slice(0, COMPARE_MAX), [withGene])
+  const shownIds = useMemo(() => shown.map((i) => i.row.annotationId), [shown])
+
+  // Ticks present on arrival become the link's choice, so the view survives a reload.
+  const adopted = useRef(false)
   useEffect(() => {
-    if (!hasPins) setZoom(1)
-  }, [hasPins])
+    if (adopted.current || !pipeline) return
+    adopted.current = true
+    if (!picks.length && pool.some((i) => ticked.has(i.row.annotationId))) {
+      onChange(geneName, pool.filter((i) => ticked.has(i.row.annotationId)).map((i) => i.row.annotationId).slice(0, COMPARE_MAX))
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pipeline])
 
-  const onClear = useCallback(() => {
-    const snapshot = [...useCompareStore.getState().pins]
-    if (!snapshot.length) return
-    clearPins()
-    toastUndo(`Cleared ${snapshot.length} gene model${snapshot.length === 1 ? "" : "s"} · Undo`, () => setPins(snapshot))
-  }, [clearPins, setPins])
-
-  const onRemovePin = useCallback(
-    (pinId: string) => {
-      const snapshot = [...useCompareStore.getState().pins]
-      const pin = snapshot.find((p) => p.id === pinId)
-      if (!pin) return
-      unpin(pinId)
-      toastUndo(`Removed ${pin.geneName} · Undo`, () => setPins(snapshot))
+  const models = useQuery({
+    queryKey: ["genes-compare-models", geneName?.toLowerCase() ?? "", shownIds.join(",")],
+    enabled: Boolean(geneName) && shown.length > 0,
+    placeholderData: keepPreviousData,
+    staleTime: 10 * 60 * 1000,
+    retry: false,
+    queryFn: () => {
+      const targets: CompareTarget[] = shown.map((i) => ({
+        annotationId: i.row.annotationId,
+        species: i.speciesLabel,
+        source: i.row.source,
+      }))
+      return resolveCompareModels(targets, geneName!, (annotationId, name) =>
+        queryClient.fetchQuery({
+          queryKey: ["genes-compare-gene", annotationId, name],
+          staleTime: 10 * 60 * 1000,
+          queryFn: ({ signal }) => resolveGenesForNames(annotationId, [name], { signal }),
+        }),
+      )
     },
-    [unpin, setPins],
+  })
+
+  const pins = useMemo(
+    () =>
+      (models.data?.models ?? []).map((m) =>
+        toPin({ ...m, transcriptId: choices[pinIdFor(m.annotationId, m.localId)] ?? null }),
+      ),
+    [models.data, choices],
   )
 
-  const zoomOut = useCallback(() => {
-    setZoom((z) => Math.max(ZOOM_MIN, Math.round((z / ZOOM_STEP) * 100) / 100))
-  }, [])
-  const zoomIn = useCallback(() => {
-    setZoom((z) => Math.min(ZOOM_MAX, Math.round(z * ZOOM_STEP * 100) / 100))
-  }, [])
+  // The downloads read what is drawn.
+  useEffect(() => {
+    setPins(pins)
+  }, [pins, setPins])
+  useEffect(() => () => setPins([]), [setPins])
 
-  if (!pins.length) {
+  const onRemove = useCallback(
+    (pinId: string) => {
+      const pin = pins.find((p) => p.id === pinId)
+      if (!pin) return
+      const base = picks.length ? picks : shownIds
+      onChange(geneName, base.filter((id) => id !== pin.annotationId))
+    },
+    [pins, picks, shownIds, geneName, onChange],
+  )
+  const onSetTranscript = useCallback((id: string, tx: string | null) => setChoices((c) => ({ ...c, [id]: tx })), [])
+
+  const zoomOut = useCallback(() => setZoom((z) => Math.max(ZOOM_MIN, Math.round((z / ZOOM_STEP) * 100) / 100)), [])
+  const zoomIn = useCallback(() => setZoom((z) => Math.min(ZOOM_MAX, Math.round(z * ZOOM_STEP * 100) / 100)), [])
+
+  if (!terms.length) {
     return (
       <GenesStateCard
         className={className}
-        icon={<Pin />}
-        title="Nothing pinned yet"
-        hint="Open an annotation from the Genes page, search its genes and pin them. Pinned gene models show here side by side."
-        action={
-          <Button type="button" variant="outline" size="sm" className="h-9" onClick={onGoToAnnotations}>
-            Go to Genes
-          </Button>
-        }
+        icon={<Dna />}
+        title="Search a gene to compare it"
+        hint="Compare draws one gene's structure in each annotation of the list."
       />
     )
   }
 
+  const missing = models.data?.missing.length ?? 0
+  const loading = models.isFetching && !models.data
+  const note = [
+    withGene.length > shown.length ? `Showing the first ${shown.length} of ${withGene.length.toLocaleString()} annotations` : null,
+    missing ? `${missing} without a placed gene` : null,
+    unknownPicks ? `${unknownPicks} chosen annotation${unknownPicks === 1 ? "" : "s"} not in the current list` : null,
+  ].filter(Boolean)
+
   return (
     <section className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", className)} aria-label="Gene structures">
-      <GenesCompareToolbar
-        pinCount={pins.length}
-        grouping={grouping}
-        onGroupingChange={setGrouping}
-        featureMode={featureMode}
-        onFeatureModeChange={setFeatureMode}
-        view={view}
-        onViewChange={setView}
-        layout={layout}
-        onLayoutChange={setLayout}
-        zoom={zoom}
-        zoomMin={ZOOM_MIN}
-        zoomMax={ZOOM_MAX}
-        onZoomOut={zoomOut}
-        onZoomIn={zoomIn}
-        onClear={onClear}
-        download={download}
-      />
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border py-2 text-sm">
+        <span className="text-muted-foreground">Gene</span>
+        <div role="group" aria-label="Gene to compare" className="flex flex-wrap gap-1">
+          {terms.map((t) => {
+            const active = t.termIndex === term?.termIndex
+            return (
+              <button
+                key={t.termIndex}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onChange(t.name, picks)}
+                className={cn(
+                  "rounded-md border px-2 py-0.5 font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  active ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:bg-muted/60",
+                )}
+              >
+                {t.name}
+              </button>
+            )
+          })}
+        </div>
+        {note.length ? <span className="text-xs text-muted-foreground">{note.join(" · ")}</span> : null}
+        {picks.length ? (
+          <Button type="button" variant="ghost" size="sm" className="ml-auto h-7 px-2 text-xs" onClick={() => onChange(geneName, [])}>
+            Use the list
+          </Button>
+        ) : null}
+      </div>
 
-      <GenesCompareTracks
-        pins={pins}
-        onSetTranscript={setPinTranscript}
-        onRemovePin={onRemovePin}
-        onResolvedTranscripts={setResolved}
-        zoom={zoom}
-        featureMode={featureMode}
-        grouping={grouping}
-        layout={layout}
-        view={view}
-      />
+      {!shown.length ? (
+        <GenesStateCard
+          className="flex-1"
+          icon={<Dna />}
+          title={`No annotation of the list has ${geneName}`}
+          hint="Pick another gene above, or widen the list's filters."
+        />
+      ) : loading ? (
+        <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground" role="status">
+          Placing {geneName} in {shown.length} annotation{shown.length === 1 ? "" : "s"}…
+        </div>
+      ) : (
+        <>
+          <GenesCompareToolbar
+            pinCount={pins.length}
+            grouping={grouping}
+            onGroupingChange={setGrouping}
+            featureMode={featureMode}
+            onFeatureModeChange={setFeatureMode}
+            view={view}
+            onViewChange={setView}
+            layout={layout}
+            onLayoutChange={setLayout}
+            zoom={zoom}
+            zoomMin={ZOOM_MIN}
+            zoomMax={ZOOM_MAX}
+            onZoomOut={zoomOut}
+            onZoomIn={zoomIn}
+            download={download}
+          />
+          <GenesCompareTracks
+            pins={models.data ? pins : NO_PINS}
+            onSetTranscript={onSetTranscript}
+            onRemovePin={onRemove}
+            onResolvedTranscripts={setResolved}
+            zoom={zoom}
+            featureMode={featureMode}
+            grouping={grouping}
+            layout={layout}
+            view={view}
+          />
+        </>
+      )}
     </section>
   )
 }

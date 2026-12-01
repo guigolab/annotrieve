@@ -3,7 +3,7 @@ import { create } from "zustand"
 import type { DownloadBody } from "@/lib/api/xrefs-types"
 import type { DatasetScope } from "@/lib/genes/dataset"
 
-/** "pins" is the fourth source: the gene models pinned for the compare page. */
+/** "pins" is the fourth source: the gene models the Compare tab draws. */
 export type DrawerScope = DatasetScope | "pins"
 
 interface DatasetState {

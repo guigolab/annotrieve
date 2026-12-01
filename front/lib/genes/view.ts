@@ -1,13 +1,10 @@
 /** The page's tabs, in order. */
-export const GENES_VIEWS = ["presence", "length", "annotations", "selection"] as const
+export const GENES_VIEWS = ["presence", "length", "annotations", "compare"] as const
 
 export type GenesView = (typeof GENES_VIEWS)[number]
 
-/**
- * The tabs the page shows. "selection" stays a valid `view` value only so old links keep
- * parsing; the page sends them to `/genes/compare`, where the pinned genes now live.
- */
-export const TAB_VIEWS: readonly GenesView[] = GENES_VIEWS.filter((v) => v !== "selection")
+/** The tabs the page shows. */
+export const TAB_VIEWS: readonly GenesView[] = GENES_VIEWS
 
 export const DEFAULT_VIEW: GenesView = "presence"
 
@@ -16,7 +13,7 @@ export const VIEW_LABELS: Record<GenesView, string> = {
   presence: "Presence",
   length: "Length",
   annotations: "Annotations",
-  selection: "Selection",
+  compare: "Compare",
 }
 
 /** The two tabs that draw the clade × gene matrix (they share its rows). */

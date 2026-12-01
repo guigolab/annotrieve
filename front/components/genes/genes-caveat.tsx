@@ -1,8 +1,7 @@
 "use client"
 
-import { useCallback, useSyncExternalStore } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { Info, X } from "lucide-react"
+import { Info } from "lucide-react"
 
 import {
   Popover,
@@ -10,48 +9,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { getXrefsHealth } from "@/lib/api/xrefs"
-import { usePhone } from "@/lib/hooks/use-media-query"
 import { cn } from "@/lib/utils"
-
-const STORAGE_KEY = "annotrieve.genes.caveat-collapsed"
-const CHANGE_EVENT = "annotrieve:genes-caveat"
-
-function subscribe(onChange: () => void): () => void {
-  window.addEventListener(CHANGE_EVENT, onChange)
-  window.addEventListener("storage", onChange)
-  return () => {
-    window.removeEventListener(CHANGE_EVENT, onChange)
-    window.removeEventListener("storage", onChange)
-  }
-}
-
-/**
- * Whether the visitor folded the caveat into its pill. Remembered per browser; a phone
- * starts folded (`defaultCollapsed`).
- */
-export function useCaveatCollapsed(defaultCollapsed = false) {
-  const collapsed = useSyncExternalStore(
-    subscribe,
-    () => {
-      try {
-        const raw = window.localStorage.getItem(STORAGE_KEY)
-        return raw == null ? defaultCollapsed : raw === "1"
-      } catch {
-        return defaultCollapsed
-      }
-    },
-    () => defaultCollapsed,
-  )
-  const setCollapsed = useCallback((next: boolean) => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, next ? "1" : "0")
-    } catch {
-      // Private mode or blocked storage: the choice lasts for this page only.
-    }
-    window.dispatchEvent(new Event(CHANGE_EVENT))
-  }, [])
-  return { collapsed, setCollapsed }
-}
 
 /** Share of the corpus whose GFF carries gene names, from `/health` (newer index builds). */
 export function useCorpusCoverage() {
@@ -68,12 +26,6 @@ export function useCorpusCoverage() {
     named: corpus.n_annotations_with_names,
     share: corpus.n_annotations_with_names / corpus.n_annotations,
   }
-}
-
-function coverageSentence(coverage: ReturnType<typeof useCorpusCoverage>): string {
-  if (!coverage) return "only part of the corpus carries gene names"
-  const pct = Math.round(coverage.share * 100)
-  return `${pct}% of annotations carry gene names`
 }
 
 function CaveatDetails() {
@@ -99,55 +51,8 @@ function CaveatDetails() {
   )
 }
 
-/** One line under the query: name match, not orthology. Folds into a pill. */
-export function GenesCaveatLine({ className }: { className?: string }) {
-  const phone = usePhone()
-  const { collapsed, setCollapsed } = useCaveatCollapsed(phone)
-  const coverage = useCorpusCoverage()
-  if (collapsed) return null
-  return (
-    <div
-      className={cn(
-        "flex min-w-0 items-center gap-2 text-xs text-muted-foreground",
-        className,
-      )}
-    >
-      <Popover>
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            className="flex min-w-0 items-center gap-1.5 rounded-sm text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span className="truncate">
-              <span className="font-medium text-foreground">
-                Name match, not orthology:
-              </span>{" "}
-              symbols and aliases written in GFF files; {coverageSentence(coverage)}.
-            </span>
-          </button>
-        </PopoverTrigger>
-        <PopoverContent align="start" className="w-80 p-3">
-          <CaveatDetails />
-        </PopoverContent>
-      </Popover>
-      <button
-        type="button"
-        onClick={() => setCollapsed(true)}
-        className="ml-auto shrink-0 rounded-sm p-0.5 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        aria-label="Fold this note into a pill"
-      >
-        <X className="h-3.5 w-3.5" />
-      </button>
-    </div>
-  )
-}
-
-/** The folded caveat, beside the steps. Opens the same explanation; can unfold it. */
+/** "Name match": what this page measures, always one click away beside the tabs. */
 export function GenesCaveatPill({ className }: { className?: string }) {
-  const phone = usePhone()
-  const { collapsed, setCollapsed } = useCaveatCollapsed(phone)
-  if (!collapsed) return null
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -163,17 +68,9 @@ export function GenesCaveatPill({ className }: { className?: string }) {
           <span className="sr-only sm:hidden">Name match, not orthology</span>
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-80 space-y-3 p-3">
+      <PopoverContent align="end" className="w-80 p-3">
         <CaveatDetails />
-        <button
-          type="button"
-          onClick={() => setCollapsed(false)}
-          className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-        >
-          Show the note under the search again
-        </button>
       </PopoverContent>
     </Popover>
   )
 }
-

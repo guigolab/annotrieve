@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useRef, type KeyboardEvent } from "react"
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from "lucide-react"
 
-import { GenesFastaPopover } from "@/components/genes/genes-fasta-popover"
+import { GenesSequencesButton } from "@/components/genes/genes-sequences-drawer"
 import { GeneGlyph } from "@/components/genes/genes-glyph"
 import { Checkbox } from "@/components/ui/checkbox"
 import type { ResolvedTerm } from "@/lib/genes/adapter"
@@ -131,9 +131,9 @@ function RowFasta({ item, geneColumns }: { item: ScoredAnnotation; geneColumns: 
   }, [item, geneColumns])
   const buildBody = useCallback((seq: Parameters<typeof buildQueryBody>[2]) => buildQueryBody(have, [id], seq), [have, id])
   return (
-    <GenesFastaPopover
+    <GenesSequencesButton
       compact
-      label={`FASTA of ${have.length} gene${have.length === 1 ? "" : "s"} in ${item.speciesLabel}`}
+      label={`Get sequences of ${have.length} gene${have.length === 1 ? "" : "s"} in ${item.speciesLabel}`}
       idPrefix={`row-${id.slice(0, 8)}`}
       disabled={!have.length}
       buildBody={buildBody}

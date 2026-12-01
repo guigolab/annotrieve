@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 
 import { GenesAnnotationsDownload } from "@/components/genes/genes-annotations-download"
-import { GenesCaveatLine, GenesCaveatPill } from "@/components/genes/genes-caveat"
+import { GenesCaveatPill } from "@/components/genes/genes-caveat"
 import { GenesCopyLink } from "@/components/genes/genes-copy-link"
 import { GenesEmptyState } from "@/components/genes/genes-empty-state"
 import { GenesErrorAlert } from "@/components/genes/genes-error-alert"
@@ -158,7 +158,7 @@ export function GenesPageContent() {
       >
         <div className="shrink-0">
           <h1 className="text-xl font-semibold leading-tight">Genes</h1>
-          <p className="text-sm text-muted-foreground">{DESCRIPTION}</p>
+          {explorer.showResults ? null : <p className="text-sm text-muted-foreground">{DESCRIPTION}</p>}
         </div>
 
         <section
@@ -186,8 +186,6 @@ export function GenesPageContent() {
             excludeTaxids={explorer.excludeTaxids}
             editorOpenSignal={editorOpenSignal}
           />
-
-          {explorer.showResults ? <GenesCaveatLine /> : null}
 
           {explorer.showResults && explorer.matchedNothingNames.length > 0 ? (
             <GenesZeroHitsBanner

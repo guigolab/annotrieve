@@ -4,8 +4,8 @@ import { useCallback, useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { AlertCircle, Check, Dna, Download, Loader2 } from "lucide-react"
 
-import { bodyKey } from "@/components/genes/genes-fasta-popover"
-import { SequenceOptions, useFastaQuotaNote } from "@/components/genes/genes-download-parts"
+import { durationNote, SequenceOptions, SequenceSources, useFastaQuotaNote } from "@/components/genes/genes-download-parts"
+import { bodyKey } from "@/components/genes/genes-sequences-drawer"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { estimateDownload, xrefsErrorMessage } from "@/lib/api/xrefs"
@@ -35,14 +35,6 @@ import { cn } from "@/lib/utils"
 const NO_ITEMS: ScoredAnnotation[] = []
 const NO_OTHERS = new Map<number, ScoredAnnotation[]>()
 const NO_TERMS: ResolvedTerm[] = []
-
-/** A rough wait, from the pace we measured: about 0.2 s per sequence at NCBI's 10 requests per second. */
-function durationNote(sequences: number): string {
-  const seconds = sequences * 0.22 + 5
-  if (seconds < 60) return "Takes under a minute."
-  const minutes = Math.round(seconds / 60)
-  return `Takes about ${minutes} minute${minutes === 1 ? "" : "s"}, paced by NCBI's 10 requests per second.`
-}
 
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`
 
@@ -333,21 +325,7 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                   <SequenceOptions value={seq} onChange={setSeq} idPrefix="ds-seq" withTranscript={active !== "pins"} />
                 </section>
 
-                <section aria-label="Where the sequences come from" className="space-y-1.5 border-t border-border/60 pt-4">
-                  <p className="text-xs font-medium">Where the sequences come from</p>
-                  <ul className="space-y-1 text-xs leading-snug text-muted-foreground">
-                    <li>
-                      <span className="font-medium text-foreground">Gene models</span> are read from each annotation&apos;s GFF file.
-                    </li>
-                    <li>
-                      <span className="font-medium text-foreground">Genome sequence</span> comes from the NCBI API (E-utilities). NCBI
-                      allows 10 requests per second, so large downloads take minutes.
-                    </li>
-                    <li>
-                      <span className="font-medium text-foreground">gffread</span> cuts the CDS, transcript or protein out of them.
-                    </li>
-                  </ul>
-                </section>
+                <SequenceSources />
 
                 {over ? (
                   <section

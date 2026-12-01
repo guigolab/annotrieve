@@ -7,7 +7,7 @@ import { Check, ChevronRight, Loader2, Pin, Search, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { GenesAnnotationDetail } from "@/components/genes/genes-annotation-detail"
-import { GenesFastaPopover } from "@/components/genes/genes-fasta-popover"
+import { GenesSequencesButton } from "@/components/genes/genes-sequences-drawer"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { listAnnotationGenes, xrefsErrorMessage } from "@/lib/api/xrefs"
@@ -82,7 +82,17 @@ export function GenesSheetGenesTab({ annotation, context, open }: GenesSheetGene
       ),
   })
 
-  const genes = useMemo(() => query.data?.pages.flatMap((p) => p.results) ?? [], [query.data])
+  const genes = useMemo(() => {
+    const all = query.data?.pages.flatMap((p) => p.results) ?? []
+    if (mode !== "names") return all
+    // Name searches list the genes in the order of the names, as the page's query has them.
+    const order = new Map(chips.map((c, i) => [c.toLowerCase(), i]))
+    const rank = (g: AnnotationGeneRow) => {
+      const hits = [g.matches?.[0]?.input, g.primary_name].map((n) => order.get((n ?? "").toLowerCase()))
+      return hits.find((i) => i != null) ?? order.size
+    }
+    return [...all].sort((a, b) => rank(a) - rank(b))
+  }, [query.data, mode, chips])
   const total = query.data?.pages[0]?.total ?? 0
 
   // The gene asked for on arrival opens once it is listed.
@@ -199,8 +209,8 @@ export function GenesSheetGenesTab({ annotation, context, open }: GenesSheetGene
             <Pin className="h-4 w-4" aria-hidden />
             {allPinned ? "All pinned" : `Pin ${genes.length > 1 ? "all " + genes.length : "gene"}`}
           </Button>
-          <GenesFastaPopover
-            label={`FASTA for ${genes.length} listed`}
+          <GenesSequencesButton
+            label={`Get sequences for ${genes.length} listed`}
             idPrefix="sheet-all"
             disabled={!genes.length}
             buildBody={(seq) => buildLociBody(annotationId, listedIds, seq)}
@@ -271,11 +281,11 @@ export function GenesSheetGenesTab({ annotation, context, open }: GenesSheetGene
                         {isPinned ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Pin className="h-3.5 w-3.5" aria-hidden />}
                         {isPinned ? "Pinned" : "Pin"}
                       </Button>
-                      <GenesFastaPopover
-                        label={`FASTA for ${name}`}
+                      <GenesSequencesButton
+                        label={`Get sequences of ${name}`}
                         idPrefix={`sheet-${gene.local_id}`}
                         compact
-                        buttonText="FASTA"
+                        buttonText="Sequences"
                         buildBody={(seq) => buildLociBody(annotationId, [gene.local_id], seq)}
                       />
                     </div>

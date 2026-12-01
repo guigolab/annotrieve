@@ -206,3 +206,32 @@ export function useFastaQuotaNote(open: boolean, size: number | null = null): st
   if (left == null || left > 2) return null
   return left === 0 ? "No FASTA downloads left today from this address." : `${left} FASTA download${left === 1 ? "" : "s"} left today.`
 }
+
+/** A rough wait, from the pace we measured: about 0.2 s per sequence at NCBI's 10 requests per second. */
+export function durationNote(sequences: number): string {
+  const seconds = sequences * 0.22 + 5
+  if (seconds < 60) return "Takes under a minute."
+  const minutes = Math.round(seconds / 60)
+  return `Takes about ${minutes} minute${minutes === 1 ? "" : "s"}, paced by NCBI's 10 requests per second.`
+}
+
+/** Where the sequences come from: shown by every Get sequences drawer. */
+export function SequenceSources() {
+  return (
+    <section aria-label="Where the sequences come from" className="space-y-1.5 border-t border-border/60 pt-4">
+      <p className="text-xs font-medium">Where the sequences come from</p>
+      <ul className="space-y-1 text-xs leading-snug text-muted-foreground">
+        <li>
+          <span className="font-medium text-foreground">Gene models</span> are read from each annotation&apos;s GFF file.
+        </li>
+        <li>
+          <span className="font-medium text-foreground">Genome sequence</span> comes from the NCBI API (E-utilities). NCBI
+          allows 10 requests per second, so large downloads take minutes.
+        </li>
+        <li>
+          <span className="font-medium text-foreground">gffread</span> cuts the CDS, transcript or protein out of them.
+        </li>
+      </ul>
+    </section>
+  )
+}

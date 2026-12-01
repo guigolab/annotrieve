@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { Check, ChevronDown, Search, SlidersHorizontal, X } from "lucide-react"
+import { Check, Search, SlidersHorizontal, X } from "lucide-react"
 
 import { GenesCoverageHistogram } from "@/components/genes/genes-coverage-popover"
 import { GenesReleaseHistogram } from "@/components/genes/genes-release-histogram"
@@ -210,7 +210,6 @@ export function GenesAnnotationsToolbar({
 }: GenesAnnotationsToolbarProps) {
   const searchRef = useRef<HTMLInputElement>(null)
   const [searchDraft, setSearchDraft] = useState(search)
-  const [showOpen, setShowOpen] = useState(false)
 
   useEffect(() => {
     setSearchDraft(search)
@@ -236,13 +235,13 @@ export function GenesAnnotationsToolbar({
 
   const coverageActive = coverage != null && !isDefaultCoverageRange(coverage, termCount)
   const sourcesActive = sources.size < SOURCE_DEFS.length
-  const facetCount = (sourcesActive ? 1 : 0) + (coverageActive ? 1 : 0) + (release ? 1 : 0) + (lengthRange ? 1 : 0)
-  const show = SHOW_OPTIONS.find((o) => o.id === keep) ?? SHOW_OPTIONS[0]!
+  const keepActive = keep !== "best"
+  const facetCount = (keepActive ? 1 : 0) + (sourcesActive ? 1 : 0) + (coverageActive ? 1 : 0) + (release ? 1 : 0) + (lengthRange ? 1 : 0)
   const countLabel =
     shownCount < candidateCount
       ? `${shownCount.toLocaleString()} of ${candidateCount.toLocaleString()}`
       : shownCount.toLocaleString()
-
+  const show = SHOW_OPTIONS.find((o) => o.id === keep) ?? SHOW_OPTIONS[0]!
   // Every applied filter as one chip: where the list came from, then the Filters' facets.
   const chips: { key: string; label: string; onRemove: () => void }[] = [
     ...listFilters.includeCells.map((c, i) => ({
@@ -261,6 +260,7 @@ export function GenesAnnotationsToolbar({
       onRemove: () =>
         onPatchListFilters({ includeNames: listFilters.includeNames.filter((n) => n.toLowerCase() !== name.toLowerCase()) }),
     })),
+    ...(keepActive ? [{ key: "keep", label: show.label, onRemove: () => onKeepChange("best") }] : []),
     ...(sourcesActive
       ? [
           {
@@ -315,36 +315,6 @@ export function GenesAnnotationsToolbar({
           ) : null}
         </div>
 
-        <Popover open={showOpen} onOpenChange={setShowOpen}>
-          <PopoverTrigger asChild>
-            <button type="button" className={control} aria-label={`Show: ${show.label}, ${countLabel}`}>
-              <span className="text-muted-foreground">Show</span>
-              {show.label}
-              <span className="font-normal tabular-nums text-muted-foreground">· {countLabel}</span>
-              <ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden />
-            </button>
-          </PopoverTrigger>
-          <PopoverContent align="start" className="w-72 p-1">
-            {SHOW_OPTIONS.map((o) => (
-              <button
-                key={o.id}
-                type="button"
-                onClick={() => {
-                  onKeepChange(o.id)
-                  setShowOpen(false)
-                }}
-                className="flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-muted"
-              >
-                <Check className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", o.id === keep ? "opacity-100" : "opacity-0")} aria-hidden />
-                <span>
-                  <span className="block text-sm">{o.label}</span>
-                  <span className="block text-xs text-muted-foreground">{o.hint}</span>
-                </span>
-              </button>
-            ))}
-          </PopoverContent>
-        </Popover>
-
         <Popover>
           <PopoverTrigger asChild>
             <button type="button" className={cn(control, facetCount && "border-primary/50")}>
@@ -353,6 +323,26 @@ export function GenesAnnotationsToolbar({
             </button>
           </PopoverTrigger>
           <PopoverContent align="start" className="max-h-[min(80vh,40rem)] w-[min(24rem,calc(100vw-2rem))] divide-y divide-border/60 overflow-y-auto p-3">
+            <Section title="Show">
+              <div role="radiogroup" aria-label="Show" className="-mx-1 space-y-0.5">
+                {SHOW_OPTIONS.map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={o.id === keep}
+                    onClick={() => onKeepChange(o.id)}
+                    className="flex w-full items-start gap-2 rounded-sm px-1 py-1.5 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Check className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", o.id === keep ? "opacity-100" : "opacity-0")} aria-hidden />
+                    <span>
+                      <span className="block text-sm">{o.label}</span>
+                      <span className="block text-xs text-muted-foreground">{o.hint}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </Section>
             <Section title="Source">
               <div className="flex flex-wrap gap-1.5">
                 {SOURCE_DEFS.map((s) => {
@@ -391,6 +381,13 @@ export function GenesAnnotationsToolbar({
             ) : null}
           </PopoverContent>
         </Popover>
+
+        <span
+          className="shrink-0 text-xs tabular-nums text-muted-foreground"
+          title={`${show.label}: ${countLabel} listed`}
+        >
+          {countLabel} listed
+        </span>
 
         {showReset ? (
           <button

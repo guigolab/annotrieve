@@ -35,4 +35,26 @@ beat_schedule = {
         'kwargs': {'dry_run': False},
         'options': {'expires': 7200},
     },
-} 
+    'backfill-annotation-providers-monthly': {
+        'task': 'backfill_annotation_providers',
+        # Third week of each month: Monday on days 15-21, 05:30 Europe/Madrid
+        # (the prune job runs on the second-week Monday; import runs Saturdays).
+        'schedule': crontab(day_of_month='15-21', day_of_week=1, hour=5, minute=30),
+        'kwargs': {'dry_run': False},
+        'options': {'expires': 7200},
+    },
+    'retry-missing-assembly-reports-monthly': {
+        'task': 'retry_missing_assembly_reports',
+        # Fourth week of each month: Monday on days 22-28, 05:00 Europe/Madrid
+        'schedule': crontab(day_of_month='22-28', day_of_week=1, hour=5, minute=0),
+        'options': {'expires': 7200},
+    },
+    'check-misplaced-assembly-files-monthly': {
+        'task': 'relocate_misplaced_assembly_files',
+        # First week of each month: Monday on days 1-7, 05:00 Europe/Madrid. Report only: moving
+        # files stays a manual run (dry_run=False).
+        'schedule': crontab(day_of_month='1-7', day_of_week=1, hour=5, minute=0),
+        'kwargs': {'dry_run': True},
+        'options': {'expires': 7200},
+    },
+}

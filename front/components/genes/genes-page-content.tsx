@@ -135,7 +135,7 @@ export function GenesPageContent() {
     [setCompare, setView],
   )
 
-  // The Compare tab's count: gene tracks of the annotations it would draw.
+  // The Compare tab's count: the gene tracks it draws.
   const ticked = useDataset((s) => s.selected)
   const compareCount = useMemo(() => {
     const pipeline = explorer.annotationsPipeline
@@ -148,7 +148,7 @@ export function GenesPageContent() {
       ticked,
       termIndexes: explorer.adapterTerms.map((t) => t.termIndex),
     })
-    return sel.totalTracks ? { shown: sel.tracks, total: sel.totalTracks } : null
+    return sel.tracks ? { shown: sel.tracks, total: sel.tracks } : null
   }, [explorer.annotationsPipeline, explorer.adapterTerms, comparePicks, ticked])
 
   // A link carries the compared annotations; ticks start empty on a reload. Seed them once, so
@@ -360,7 +360,6 @@ export function GenesPageContent() {
                   queryNames={explorer.queryNames}
                   picks={explorer.comparePicks}
                   onChange={explorer.setCompare}
-                  onOpenAnnotations={() => setView("annotations")}
                   download={<GenesSelectionDownload />}
                 />
               ) : null}

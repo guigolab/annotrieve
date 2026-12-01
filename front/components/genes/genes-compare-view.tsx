@@ -11,7 +11,6 @@ import {
 } from "@/components/genes/genes-compare-tracks"
 import { GenesCompareToolbar } from "@/components/genes/genes-compare-toolbar"
 import { GenesStateCard } from "@/components/genes/genes-state-card"
-import { Button } from "@/components/ui/button"
 import type { AnnotationsPipelineResult } from "@/lib/genes/annotations-pipeline"
 import type { ResolvedTerm } from "@/lib/genes/adapter"
 import { COMPARE_MAX, selectCompare } from "@/lib/genes/compare"
@@ -39,8 +38,6 @@ interface GenesCompareViewProps {
   /** Annotations chosen (from the URL); empty = the ticked rows, else the list's first rows. */
   picks: string[]
   onChange: (picks: string[]) => void
-  /** Back to the Annotations tab, where annotations are added. */
-  onOpenAnnotations?: () => void
   /** This tab's Download button. */
   download?: ReactNode
   className?: string
@@ -51,7 +48,7 @@ interface GenesCompareViewProps {
  * annotations are the ones in the link, else the ticked rows, else the first rows of the list.
  * Genes are placed for all annotations; the gene slices are read only for the tracks on screen.
  */
-export function GenesCompareView({ pipeline, terms: found, queryNames, picks, onChange, onOpenAnnotations, download, className }: GenesCompareViewProps) {
+export function GenesCompareView({ pipeline, terms: found, queryNames, picks, onChange, download, className }: GenesCompareViewProps) {
   const queryClient = useQueryClient()
   const setPins = useCompareStore((s) => s.setPins)
   const setResolved = useCompareStore((s) => s.setResolved)
@@ -82,7 +79,7 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, picks, on
     () => selectCompare({ pool, listed, picks, ticked, termIndexes }),
     [pool, listed, picks, ticked, termIndexes],
   )
-  const { shown, unknownPicks } = sel
+  const { shown } = sel
   const shownIds = useMemo(() => shown.map((i) => i.row.annotationId), [shown])
 
   // Ticked rows are the comparison: on arrival they replace the link's picks (removing a track
@@ -152,51 +149,10 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, picks, on
     )
   }
 
-  const missing = models.data?.missing.length ?? 0
   const loading = models.isFetching && !models.data
-  const note = [
-    sel.withGenes > shown.length ? `Showing the first ${shown.length} of ${sel.withGenes.toLocaleString()} annotations` : null,
-    missing ? `${missing} without a placed gene` : null,
-    unknownPicks ? `${unknownPicks} chosen annotation${unknownPicks === 1 ? "" : "s"} not in the current list` : null,
-  ].filter(Boolean)
 
   return (
     <section className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", className)} aria-label="Gene structures">
-      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border py-2 text-sm">
-        <span className="tabular-nums text-muted-foreground" role="status">
-          {terms.length.toLocaleString()} gene{terms.length === 1 ? "" : "s"} · {shown.length.toLocaleString()} annotation
-          {shown.length === 1 ? "" : "s"}
-        </span>
-        {note.length ? <span className="text-xs text-muted-foreground">{note.join(" · ")}</span> : null}
-        {picks.length ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="ml-auto h-7 px-2 text-xs"
-            title="Clear the chosen annotations and show the list again"
-            onClick={() => {
-              useDataset.getState().clear()
-              onChange([])
-            }}
-          >
-            Use the list
-          </Button>
-        ) : onOpenAnnotations && shown.length ? (
-          <span className="ml-auto text-xs text-muted-foreground">
-            The first {shown.length.toLocaleString()} of the list.{" "}
-            <button
-              type="button"
-              onClick={onOpenAnnotations}
-              className="rounded text-foreground underline underline-offset-2 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              Choose annotations
-            </button>{" "}
-            in the Annotations tab.
-          </span>
-        ) : null}
-      </div>
-
       {!shown.length ? (
         <GenesStateCard
           className="flex-1"

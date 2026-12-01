@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useMemo, useRef, type KeyboardEvent } from "react"
+import { useCallback, useEffect, useMemo, useRef, type KeyboardEvent } from "react"
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from "lucide-react"
 
 import { GenesSequencesButton } from "@/components/genes/genes-sequences-drawer"
@@ -24,10 +24,9 @@ const RELEASE_W = 92
 const GENES_W = 280
 const LENGTH_W = 224
 const FASTA_W = 40
-const CHEVRON_W = 32
 /** Up to this many genes get one square each; more fall back to the "k of N" count and a bar. */
 const MAX_SQUARES = 8
-const MIN_W = 836
+const MIN_W = 804
 
 interface GenesAnnotationsTableProps {
   rows: DisplayRow[]
@@ -41,8 +40,12 @@ interface GenesAnnotationsTableProps {
   onSortColumnClick: (key: AnnotationsSort) => void
   lengthSort: "asc" | "desc" | null
   onLengthSortClick: () => void
-  /** Open the annotation sheet on this annotation. */
+  /** Open (or, on the open row, close) the annotation banner. */
   onOpenRow: (item: ScoredAnnotation) => void
+  /** The annotation the banner is open on. */
+  activeId: string | null
+  /** Room the banner takes over the bottom of the list. */
+  bottomInset: number
   /** Show or hide a species' other annotations. */
   onToggleSpecies: (speciesId: number) => void
   /** Ticked annotation ids: the rows "Get sequences" can narrow to. */
@@ -144,7 +147,7 @@ function RowFasta({ item, geneColumns }: { item: ScoredAnnotation; geneColumns: 
 /**
  * The annotation list: one row per species, standing for its best annotation (assembly, source,
  * release, and which of your genes it has, or the gene's length). A "+N more" chip opens the
- * species' other annotations under it. Any row opens the annotation sheet.
+ * species' other annotations under it. A click on a row opens its banner (your genes in it, Add to compare, Annotation details).
  */
 export function GenesAnnotationsTable({
   rows,
@@ -157,6 +160,8 @@ export function GenesAnnotationsTable({
   lengthSort,
   onLengthSortClick,
   onOpenRow,
+  activeId,
+  bottomInset,
   onToggleSpecies,
   selected,
   onToggleRow,
@@ -170,7 +175,17 @@ export function GenesAnnotationsTable({
   const win = useVariableVirtualWindow(scrollRef, rows.length, getHeight, 8)
   const sortActive = (key: AnnotationsSort) => sort === key && !lengthSort
   const lastCol = oneGene ? LENGTH_W : GENES_W
-  const grid = `${CHECK_W}px minmax(200px,1fr) ${SOURCE_W}px ${RELEASE_W}px ${lastCol}px ${FASTA_W}px ${CHEVRON_W}px`
+  const grid = `${CHECK_W}px minmax(200px,1fr) ${SOURCE_W}px ${RELEASE_W}px ${lastCol}px ${FASTA_W}px`
+  // Opening a row under the banner brings it into the free part of the list.
+  const activeIndex = activeId ? rows.findIndex((r) => r.item.row.annotationId === activeId) : -1
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || activeIndex < 0) return
+    const top = win.offsetForIndex(activeIndex) + headerH
+    const free = el.clientHeight - bottomInset
+    if (top + ROW_H > el.scrollTop + free) el.scrollTop = top + ROW_H - free
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId, bottomInset])
   const maxLength = useMemo(() => {
     if (!oneGene || !points) return 0
     // The 95th percentile, so one huge outlier does not flatten every other bar.
@@ -181,7 +196,7 @@ export function GenesAnnotationsTable({
   return (
     <div className={cn("relative min-h-0 flex-1", className)} role="treegrid" aria-label="Annotations by species" aria-rowcount={rows.length}>
       <div ref={scrollRef} className="h-full overflow-auto overscroll-contain [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]">
-        <div className="relative" style={{ height: win.totalHeight + headerH, minWidth: MIN_W }}>
+        <div className="relative" style={{ height: win.totalHeight + headerH + bottomInset, minWidth: MIN_W }}>
           <div
             role="row"
             className="sticky top-0 z-20 grid items-stretch border-b border-border bg-background text-xs font-medium text-muted-foreground"
@@ -227,7 +242,6 @@ export function GenesAnnotationsTable({
               </div>
             )}
             <span role="columnheader" aria-hidden />
-            <span role="columnheader" aria-hidden />
           </div>
 
           <div style={{ height: win.offsetY }} />
@@ -249,7 +263,8 @@ export function GenesAnnotationsTable({
                 aria-rowindex={index + 1}
                 aria-level={species ? 1 : 2}
                 aria-expanded={species && row.more > 0 ? row.open : undefined}
-                aria-label={`${item.speciesLabel}, ${assembly}, ${sourceLabel(ann.source)}, ${release}. Open annotation`}
+                aria-selected={ann.annotationId === activeId}
+                aria-label={`${item.speciesLabel}, ${assembly}, ${sourceLabel(ann.source)}, ${release}. Show its genes`}
                 data-ann-id={ann.annotationId}
                 onClick={openRow}
                 onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => {
@@ -263,6 +278,7 @@ export function GenesAnnotationsTable({
                   "group/row absolute left-0 grid w-full cursor-pointer items-center border-b border-border/40 text-xs outline-none",
                   "hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                   species ? "bg-background" : "bg-muted/30",
+                  ann.annotationId === activeId && "bg-primary/10 hover:bg-primary/10",
                 )}
                 style={{ top: win.offsetForIndex(index) + headerH, height: ROW_H, gridTemplateColumns: grid }}
               >
@@ -334,9 +350,6 @@ export function GenesAnnotationsTable({
                 </span>
                 <span role="gridcell" className="flex items-center justify-center">
                   <RowFasta item={item} geneColumns={geneColumns} />
-                </span>
-                <span className="flex items-center justify-center text-muted-foreground group-hover/row:text-foreground" aria-hidden>
-                  <ChevronRight className="h-4 w-4" />
                 </span>
               </div>
             )

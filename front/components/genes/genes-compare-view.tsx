@@ -41,6 +41,8 @@ interface GenesCompareViewProps {
   /** Annotations chosen (from the URL); empty = the ticked rows, else the list's first rows. */
   picks: string[]
   onChange: (gene: string | null, picks: string[]) => void
+  /** Back to the Annotations tab, where annotations are added. */
+  onOpenAnnotations?: () => void
   /** This tab's Download button. */
   download?: ReactNode
   className?: string
@@ -55,7 +57,7 @@ function hasGene(item: ScoredAnnotation, termIndex: number): boolean {
  * Compare: one gene, drawn in each annotation of the list ("Gene structures"). The annotations are
  * the ones chosen in the link, else the ticked rows, else the first rows of the list.
  */
-export function GenesCompareView({ pipeline, terms: found, queryNames, gene, picks, onChange, download, className }: GenesCompareViewProps) {
+export function GenesCompareView({ pipeline, terms: found, queryNames, gene, picks, onChange, onOpenAnnotations, download, className }: GenesCompareViewProps) {
   const queryClient = useQueryClient()
   const setPins = useCompareStore((s) => s.setPins)
   const setResolved = useCompareStore((s) => s.setResolved)
@@ -101,14 +103,14 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, gene, pic
   const shown = useMemo(() => withGene.slice(0, COMPARE_MAX), [withGene])
   const shownIds = useMemo(() => shown.map((i) => i.row.annotationId), [shown])
 
-  // Ticks present on arrival become the link's choice, so the view survives a reload.
+  // Ticked rows are the comparison: on arrival they replace the link's picks (removing a track
+  // here unticks it, so the two stay one set).
   const adopted = useRef(false)
   useEffect(() => {
     if (adopted.current || !pipeline) return
     adopted.current = true
-    if (!picks.length && pool.some((i) => ticked.has(i.row.annotationId))) {
-      onChange(geneName, pool.filter((i) => ticked.has(i.row.annotationId)).map((i) => i.row.annotationId).slice(0, COMPARE_MAX))
-    }
+    const ids = pool.filter((i) => ticked.has(i.row.annotationId)).map((i) => i.row.annotationId).slice(0, COMPARE_MAX)
+    if (ids.length && ids.join(",") !== picks.join(",")) onChange(geneName, ids)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pipeline])
 
@@ -153,6 +155,7 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, gene, pic
       const pin = pins.find((p) => p.id === pinId)
       if (!pin) return
       const base = picks.length ? picks : shownIds
+      useDataset.getState().setMany([pin.annotationId], false)
       onChange(geneName, base.filter((id) => id !== pin.annotationId))
     },
     [pins, picks, shownIds, geneName, onChange],
@@ -206,9 +209,31 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, gene, pic
         </div>
         {note.length ? <span className="text-xs text-muted-foreground">{note.join(" · ")}</span> : null}
         {picks.length ? (
-          <Button type="button" variant="ghost" size="sm" className="ml-auto h-7 px-2 text-xs" onClick={() => onChange(geneName, [])}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="ml-auto h-7 px-2 text-xs"
+            title="Clear the chosen annotations and show the list again"
+            onClick={() => {
+              useDataset.getState().clear()
+              onChange(geneName, [])
+            }}
+          >
             Use the list
           </Button>
+        ) : onOpenAnnotations && shown.length ? (
+          <span className="ml-auto text-xs text-muted-foreground">
+            The first {shown.length.toLocaleString()} of the list.{" "}
+            <button
+              type="button"
+              onClick={onOpenAnnotations}
+              className="rounded text-foreground underline underline-offset-2 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Choose annotations
+            </button>{" "}
+            in the Annotations tab.
+          </span>
         ) : null}
       </div>
 

@@ -1,5 +1,7 @@
 "use client"
 
+import { GitCompareArrows } from "lucide-react"
+
 import { Button } from "@/components/ui/button"
 
 interface GenesSelectionBarProps {
@@ -10,10 +12,12 @@ interface GenesSelectionBarProps {
   onSelectBest: () => void
   onClear: () => void
   onGet: () => void
+  /** Draw the ticked annotations in the Compare tab. */
+  onCompare: () => void
 }
 
 /** What the ticked rows come to, and what to do with them. Shown only while rows are ticked. */
-export function GenesSelectionBar({ annotations, sequences, canSelectBest, onSelectBest, onClear, onGet }: GenesSelectionBarProps) {
+export function GenesSelectionBar({ annotations, sequences, canSelectBest, onSelectBest, onClear, onGet, onCompare }: GenesSelectionBarProps) {
   return (
     <div
       role="region"
@@ -37,6 +41,10 @@ export function GenesSelectionBar({ annotations, sequences, canSelectBest, onSel
         </Button>
         <Button type="button" size="sm" variant="outline" className="h-8" onClick={onGet}>
           Get sequences for selection
+        </Button>
+        <Button type="button" size="sm" className="h-8 gap-1.5" onClick={onCompare} title="Draw the selected annotations in the Compare tab">
+          <GitCompareArrows className="h-3.5 w-3.5" aria-hidden />
+          Compare {annotations.toLocaleString()}
         </Button>
       </span>
     </div>

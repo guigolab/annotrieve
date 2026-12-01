@@ -18,6 +18,7 @@ import { GenesGetSequences } from "@/components/genes/genes-get-sequences"
 import { GenesTabs } from "@/components/genes/genes-tabs"
 import { GenesZeroHitsBanner } from "@/components/genes/genes-zero-hits-banner"
 import { SCOPE_CELL_TAXID } from "@/lib/genes/filters"
+import { useDataset } from "@/lib/genes/dataset-store"
 import { useListIntent } from "@/lib/genes/list-intent"
 import { useGeneSetActions } from "@/lib/hooks/use-gene-set-input"
 import { isMatrixView } from "@/lib/genes/view"
@@ -121,6 +122,26 @@ export function GenesPageContent() {
       setKeep("all")
       setView("annotations")
   }, [patchListFilters, setKeep, setView])
+
+  /** The Annotations tab's "Compare": one gene (null = the first of the search) across these annotations. */
+  const { setCompare, comparePicks } = explorer
+  const onCompare = useCallback(
+    (gene: string | null, annotationIds: string[]) => {
+      setCompare(gene, annotationIds)
+      setView("compare")
+    },
+    [setCompare, setView],
+  )
+
+  // A link carries the compared annotations; ticks start empty on a reload. Seed them once, so
+  // ticking one more row in Annotations adds to the comparison instead of replacing it.
+  const [seeded, setSeeded] = useState(false)
+  useEffect(() => {
+    if (seeded || !comparePicks.length) return
+    setSeeded(true)
+    const { selected, replace } = useDataset.getState()
+    if (!selected.size) replace(comparePicks)
+  }, [seeded, comparePicks])
 
   const updating = explorer.isFetching && explorer.showResults
 
@@ -276,6 +297,7 @@ export function GenesPageContent() {
                   termCount={explorer.termCount}
                   loading={explorer.isLoading}
                   includeTaxids={explorer.includeTaxids}
+                  onCompare={onCompare}
                   controls={{
                     listFilters: explorer.listFilters,
                     onPatchListFilters: explorer.patchListFilters,
@@ -320,6 +342,7 @@ export function GenesPageContent() {
                   gene={explorer.compareGene}
                   picks={explorer.comparePicks}
                   onChange={explorer.setCompare}
+                  onOpenAnnotations={() => setView("annotations")}
                   download={<GenesSelectionDownload />}
                 />
               ) : null}

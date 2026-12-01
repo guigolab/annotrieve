@@ -8,6 +8,7 @@ import { getAnnotation } from "@/lib/api/annotations"
 import { toPortalAnnotation } from "@/lib/annotation-display"
 import { buildSpeciesRows } from "@/lib/genes/species-rows"
 import { useUIStore } from "@/lib/stores/ui"
+import { GenesAnnotationBanner } from "@/components/genes/genes-annotation-banner"
 import { GenesAnnotationsTable } from "@/components/genes/genes-annotations-table"
 import { GenesAnnotationsToolbar, type LengthRange } from "@/components/genes/genes-annotations-toolbar"
 import { Button } from "@/components/ui/button"
@@ -85,6 +86,8 @@ interface GenesAnnotationsViewProps {
   sorting: GenesAnnotationsSorting
   /** This tab's Download button (built by the page, which knows the scope). */
   download?: ReactNode
+  /** Go to the Compare tab: the gene (null = the first of the search) and the annotations to draw. */
+  onCompare: (gene: string | null, annotationIds: string[]) => void
   loading?: boolean
   className?: string
 }
@@ -109,6 +112,7 @@ export function GenesAnnotationsView({
   controls,
   sorting,
   download,
+  onCompare,
   taxonIndex,
   loading,
   className,
@@ -217,20 +221,38 @@ export function GenesAnnotationsView({
   const onToggleAll = useCallback(() => setManySelected(listedIds, allChecked !== true), [setManySelected, listedIds, allChecked])
   const canBest = useMemo(() => bestChangesList(annotationItems), [annotationItems])
 
-  // --- Annotation sheet ----------------------------------------------------------------
-  // A row opens the annotation overview, the same sheet the Annotations page uses.
+  // --- Annotation banner ---------------------------------------------------------------------
+  // A row opens the banner: your genes in that annotation, "Add to compare", "Annotation details".
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [bannerH, setBannerH] = useState(0)
+  const active = useMemo(() => (activeId ? pool.find((it) => it.row.annotationId === activeId) ?? null : null), [pool, activeId])
+  const onOpenRow = useCallback((item: ScoredAnnotation) => {
+    setActiveId((cur) => (cur === item.row.annotationId ? null : item.row.annotationId))
+  }, [])
+  const closeBanner = useCallback(() => setActiveId(null), [])
+
+  // The annotation's overview sheet, the same one the Annotations page uses.
   const openRightSidebar = useUIStore((st) => st.openRightSidebar)
-  const onOpenRow = useCallback(
-    async (item: ScoredAnnotation) => {
-      try {
-        const annotation = toPortalAnnotation(await getAnnotation(item.row.annotationId))
-        if (!annotation) throw new Error("annotation not readable")
-        openRightSidebar("file-overview", { annotation })
-      } catch {
-        toast.error("Could not open this annotation")
-      }
+  const openDetails = useCallback(async () => {
+    if (!active) return
+    try {
+      const annotation = toPortalAnnotation(await getAnnotation(active.row.annotationId))
+      if (!annotation) throw new Error("annotation not readable")
+      openRightSidebar("file-overview", { annotation })
+    } catch {
+      toast.error("Could not open this annotation")
+    }
+  }, [active, openRightSidebar])
+
+  const tickedIds = useMemo(() => ticked.map((it) => it.row.annotationId), [ticked])
+  const compareGene = useCallback(
+    (gene: string) => {
+      if (!active) return
+      const id = active.row.annotationId
+      setManySelected([id], true)
+      onCompare(gene, [...new Set([...tickedIds, id])])
     },
-    [openRightSidebar],
+    [active, tickedIds, setManySelected, onCompare],
   )
 
   // --- Filters --------------------------------------------------------------------------
@@ -315,6 +337,7 @@ export function GenesAnnotationsView({
           onSelectBest={() => replaceSelected(bestIds(annotationItems))}
           onClear={clearSelected}
           onGet={() => openDrawer("selected")}
+          onCompare={() => onCompare(null, tickedIds)}
         />
       ) : null}
 
@@ -347,6 +370,8 @@ export function GenesAnnotationsView({
             lengthSort={lengthSort}
             onLengthSortClick={onLengthSortClick}
             onOpenRow={onOpenRow}
+            activeId={active?.row.annotationId ?? null}
+            bottomInset={active ? bannerH : 0}
             onToggleSpecies={onToggleSpecies}
             selected={selected}
             onToggleRow={toggleRow}
@@ -354,6 +379,21 @@ export function GenesAnnotationsView({
             onToggleAll={onToggleAll}
           />
         )}
+        {active ? (
+          <GenesAnnotationBanner
+            key={active.row.annotationId}
+            item={active}
+            terms={activeTerms}
+            inCompare={selected.has(active.row.annotationId)}
+            compareCount={ticked.length}
+            onToggleCompare={() => toggleRow(active.row.annotationId)}
+            onCompareGene={compareGene}
+            onOpenCompare={() => onCompare(null, tickedIds)}
+            onDetails={openDetails}
+            onClose={closeBanner}
+            onHeight={setBannerH}
+          />
+        ) : null}
       </div>
     </div>
   )

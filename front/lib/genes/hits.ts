@@ -66,6 +66,7 @@ const SOURCE_CODE_TO_DB: Record<number, DatabaseName> = {
   1: "Ensembl",
   2: "GenBank",
   3: "RefSeq",
+  4: "CommunityRegistry",
 }
 
 export function sourceLabel(

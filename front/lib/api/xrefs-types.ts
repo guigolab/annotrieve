@@ -172,11 +172,50 @@ export interface GeneXrefRow {
   via_level?: number
 }
 
+/** One database among a gene's xrefs, over the whole gene (the filters do not change it). */
+export interface GeneXrefNamespace {
+  namespace: string
+  slug: string
+  kind: "database" | "name" | string
+  count: number
+  /** Rows per level: "0" gene, "1" transcript, "2" CDS. */
+  by_level: Record<string, number>
+}
+
 export interface GeneXrefsResponse {
   total: number
   limit: number
   offset: number
   results: GeneXrefRow[]
+  /** Per-database counts; missing on a server older than the namespace filter. */
+  namespaces?: GeneXrefNamespace[]
+}
+
+/** A database present in one annotation, with its number of distinct accessions. */
+export interface AnnotationNamespace {
+  namespace: string
+  slug: string
+  kind: "database" | "name" | string
+  accession_count: number
+}
+
+export interface AnnotationNamespacesResponse {
+  total: number
+  results: AnnotationNamespace[]
+}
+
+/** An accession of one database in one annotation, and how many genes carry it. */
+export interface NamespaceAccession {
+  accession: string
+  display?: string | null
+  gene_count: number
+}
+
+export interface NamespaceAccessionsResponse {
+  total: number
+  limit: number
+  offset: number
+  results: NamespaceAccession[]
 }
 
 /** What a download extracts (`POST /downloads`). */
@@ -229,6 +268,16 @@ export interface DownloadEstimate {
   n_genes: number | null
   n_genes_at_least: number
   complete: boolean
+  /**
+   * What the FASTA would hold, counted from the GFFs: sequences for the chosen transcript rule and
+   * the genes skipped (`skip_reasons`: reason → genes). Null when not counted (many genes, readers
+   * busy, or an older server that does not send them).
+   */
+  n_sequences?: number | null
+  /** Sequences counted so far, a lower bound when `n_sequences` is null. */
+  n_sequences_at_least?: number | null
+  n_skipped?: number | null
+  skip_reasons?: Record<string, number> | null
   est_bp_upper_bound: number
   max_genes: number
   max_sequences: number
@@ -348,4 +397,9 @@ export interface DistributionPointsResponse {
   fields: string[]
   total: number
   rows: DistributionPointRow[]
+}
+
+export interface FeatureTypesResponse {
+  total: number
+  results: { feature_type: string; count: number }[]
 }

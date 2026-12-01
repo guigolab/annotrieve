@@ -1,6 +1,7 @@
 import { getXrefsApiBase, joinUrl } from "@/lib/config/env"
 import { buildQuery, type Query } from "@/lib/api/base"
-import type { AliasMode, AnnotationGeneRow, AnnotationGenesResponse, GeneXrefsResponse, HitsMatch, HitsResponse, LociResponse, NamesResponse, DownloadBody, DownloadEstimate, DownloadQuota, DownloadStatus, DistributionPointsResponse, DistributionsResponse, SequencesDownload, XrefsErrorDetail } from "@/lib/api/xrefs-types"
+import type { AliasMode, AnnotationGeneRow, AnnotationGenesResponse, GeneXrefsResponse, AnnotationNamespacesResponse,
+  FeatureTypesResponse, NamespaceAccessionsResponse, HitsMatch, HitsResponse, LociResponse, NamesResponse, DownloadBody, DownloadEstimate, DownloadQuota, DownloadStatus, DistributionPointsResponse, DistributionsResponse, SequencesDownload, XrefsErrorDetail } from "@/lib/api/xrefs-types"
 import {
   MAX_NAMES_GET,
   MAX_NAMES_POST,
@@ -300,7 +301,11 @@ export function listAnnotationGenes(
     names?: string[] | string | null
     /** One stem (3+ characters, no `*`): genes whose symbol or alias starts with it. */
     prefix?: string | null
+    /** Identifiers (`ns:accession`) the genes carry; instead of names or a prefix. */
+    curies?: string[] | null
     match?: HitsMatch
+    /** Feature types to keep (`gene`, `pseudogene`…); needs a server that has the filter. */
+    featureTypes?: string[] | null
     limit?: number
     offset?: number
   },
@@ -324,13 +329,20 @@ export function listAnnotationGenes(
     `/annotations/${encodeURIComponent(annotationId)}/genes`,
     {
       names,
+      curies: params?.curies?.length ? params.curies.join(",") : undefined,
       prefix: params?.prefix || undefined,
       match: params?.match,
+      feature_type: params?.featureTypes?.length ? params.featureTypes.join(",") : undefined,
       limit: params?.limit,
       offset: params?.offset,
     },
     init,
   )
+}
+
+/** The feature types of one annotation's gene list, with their row counts. */
+export function listFeatureTypes(annotationId: string, init?: RequestInit) {
+  return xrefsGet<FeatureTypesResponse>(`/annotations/${encodeURIComponent(annotationId)}/feature-types`, undefined, init)
 }
 
 /**
@@ -401,6 +413,10 @@ export function listGeneXrefs(
   params?: {
     limit?: number
     offset?: number
+    /** Only this database (slug or stored name). */
+    namespace?: string
+    /** Only this level: 0 gene, 1 transcript, 2 CDS. */
+    level?: 0 | 1 | 2
   },
   init?: RequestInit,
 ) {
@@ -409,7 +425,32 @@ export function listGeneXrefs(
     {
       limit: params?.limit,
       offset: params?.offset,
+      namespace: params?.namespace,
+      level: params?.level,
     },
+    init,
+  )
+}
+
+/** The databases one annotation has identifiers from, with their accession counts. */
+export function listAnnotationNamespaces(annotationId: string, init?: RequestInit) {
+  return xrefsGet<AnnotationNamespacesResponse>(
+    `/annotations/${encodeURIComponent(annotationId)}/namespaces`,
+    undefined,
+    init,
+  )
+}
+
+/** Accessions of one database in one annotation; `prefix` needs 3+ characters. */
+export function listNamespaceAccessions(
+  annotationId: string,
+  namespace: string,
+  params?: { prefix?: string; limit?: number; offset?: number },
+  init?: RequestInit,
+) {
+  return xrefsGet<NamespaceAccessionsResponse>(
+    `/annotations/${encodeURIComponent(annotationId)}/namespaces/${encodeURIComponent(namespace)}/accessions`,
+    { prefix: params?.prefix || undefined, limit: params?.limit, offset: params?.offset },
     init,
   )
 }

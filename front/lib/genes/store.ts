@@ -71,7 +71,7 @@ export interface GenesState {
   view: GenesView
   /** Heatmap count unit. */
   unit: CountUnit
-  /** Compare tab: the gene drawn (one at a time) and the annotations chosen; none chosen = the list's first rows. */
+  /** Compare tab: the gene drawn (one at a time) and the annotations chosen; none chosen = nothing drawn. */
   comparePicks: string[]
   /** Hydrated from URL once. */
   urlReady: boolean

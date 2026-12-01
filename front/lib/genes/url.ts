@@ -61,7 +61,7 @@ export interface GenesUrlState {
   keep: KeepPolicy | null
   q: string | null
   /** Compare tab: the gene drawn. */
-  /** Compare tab: the chosen annotations (ids); empty = the first rows of the list. */
+  /** Compare tab: the chosen annotations (ids); empty = nothing drawn (Compare offers a shortcut). */
   cp: string[]
   /** The annotation whose sheet is open (its id); null when closed or not a valid id. */
   a: string | null

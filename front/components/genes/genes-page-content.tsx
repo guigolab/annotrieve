@@ -134,7 +134,6 @@ export function GenesPageContent() {
     const listed = pipeline.annotations
     return selectCompare({
       pool: poolOf(listed, pipeline.othersBySpecies),
-      listed,
       set: { ticked, genes: pickedGenes },
       termIndexes: explorer.adapterTerms.map((t) => t.termIndex),
     }).tracks

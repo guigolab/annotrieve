@@ -1,4 +1,4 @@
-import { annotationOfRef, isEmpty, type CompareSet } from "@/lib/genes/compare-set"
+import { annotationOfRef, type CompareSet } from "@/lib/genes/compare-set"
 import type { ScoredAnnotation } from "@/lib/genes/keep"
 
 /** Annotations the Compare tab draws at most. Their gene slices are read only while on screen. */
@@ -32,7 +32,7 @@ export function genesIn(item: ScoredAnnotation, termIndexes: readonly number[]):
 }
 
 export interface CompareSelection {
-  /** Annotations drawn, up to the cap: the chosen ones, else the list's first with a gene. */
+  /** Annotations drawn, up to the cap: the chosen ones. Nothing chosen, nothing drawn. */
   shown: ScoredAnnotation[]
   /** For annotations chosen gene by gene: which of their genes (local ids). Whole ones are absent. */
   onlyGenes: Map<string, Set<number>>
@@ -41,16 +41,16 @@ export interface CompareSelection {
 }
 
 /**
- * What Compare draws: the chosen set (whole annotations and single genes), else the list in its
- * own order; only annotations that have a gene, at most `COMPARE_MAX`.
+ * What Compare draws: the chosen set (whole annotations and single genes) and nothing else; only
+ * annotations that have a gene, at most `COMPARE_MAX`. An empty set draws nothing: the view offers
+ * `firstWithGene` as a shortcut instead of filling itself.
  */
 export function selectCompare(args: {
   pool: readonly ScoredAnnotation[]
-  listed: readonly ScoredAnnotation[]
   set: CompareSet
   termIndexes: readonly number[]
 }): CompareSelection {
-  const { pool, listed, set, termIndexes } = args
+  const { pool, set, termIndexes } = args
   const pickedGenes = new Map<string, Set<number>>()
   for (const ref of set.genes) {
     const id = annotationOfRef(ref)
@@ -59,8 +59,7 @@ export function selectCompare(args: {
     set_.add(Number(ref.slice(id.length + 1)))
     pickedGenes.set(id, set_)
   }
-  const chosen = !isEmpty(set)
-  const wanted = chosen ? pool.filter((i) => set.ticked.has(i.row.annotationId) || pickedGenes.has(i.row.annotationId)) : listed
+  const wanted = pool.filter((i) => set.ticked.has(i.row.annotationId) || pickedGenes.has(i.row.annotationId))
   const withGene = wanted.filter((i) => pickedGenes.has(i.row.annotationId) || genesIn(i, termIndexes) > 0)
   const shown = withGene.slice(0, COMPARE_MAX)
   const onlyGenes = new Map<string, Set<number>>()
@@ -73,4 +72,9 @@ export function selectCompare(args: {
     } else tracks += genesIn(i, termIndexes)
   }
   return { shown, onlyGenes, tracks }
+}
+
+/** The shortcut for an empty Compare: the list's first annotations that have a searched gene. */
+export function firstWithGene(listed: readonly ScoredAnnotation[], termIndexes: readonly number[]): ScoredAnnotation[] {
+  return listed.filter((i) => genesIn(i, termIndexes) > 0).slice(0, COMPARE_MAX)
 }

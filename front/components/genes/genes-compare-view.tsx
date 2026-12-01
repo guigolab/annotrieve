@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Dna } from "lucide-react"
+import { Dna, GitCompareArrows } from "lucide-react"
 
 import {
   GenesCompareTracks,
@@ -11,9 +11,10 @@ import {
 } from "@/components/genes/genes-compare-tracks"
 import { GenesCompareToolbar } from "@/components/genes/genes-compare-toolbar"
 import { GenesStateCard } from "@/components/genes/genes-state-card"
+import { Button } from "@/components/ui/button"
 import type { AnnotationsPipelineResult } from "@/lib/genes/annotations-pipeline"
 import type { ResolvedTerm } from "@/lib/genes/adapter"
-import { selectCompare } from "@/lib/genes/compare"
+import { firstWithGene, selectCompare } from "@/lib/genes/compare"
 import { EMPTY_SET, fromTokens, isEmpty, toTokens, type CompareSet } from "@/lib/genes/compare-set"
 import { resolveCompareModels, type CompareTarget } from "@/lib/genes/compare-models"
 import { pinIdFor, toPin, useCompareStore, type TranscriptPin } from "@/lib/genes/compare-store"
@@ -36,8 +37,7 @@ interface GenesCompareViewProps {
   terms: ResolvedTerm[]
   /** The names as typed: they set the order of the genes. */
   queryNames: string[]
-  /** Annotations chosen (from the URL); empty = the ticked rows, else the list's first rows. */
-  /** The chosen set as the link carries it: whole annotations, and `id:localId` for single genes. */
+    /** The chosen set as the link carries it: whole annotations, and `id:localId` for single genes. */
   picks: string[]
   onChange: (picks: string[]) => void
   /** This tab's Download button. */
@@ -47,7 +47,8 @@ interface GenesCompareViewProps {
 
 /**
  * Compare: every searched gene, drawn in each chosen annotation ("Gene structures"). The
- * annotations are the ones in the link, else the ticked rows, else the first rows of the list.
+ * annotations are the ones chosen (the link, the ticked rows, the banner's genes); with none
+ * chosen it stays empty and offers a shortcut.
  * Genes are placed for all annotations; the gene slices are read only for the tracks on screen.
  */
 export function GenesCompareView({ pipeline, terms: found, queryNames, picks, onChange, download, className }: GenesCompareViewProps) {
@@ -102,7 +103,11 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, picks, on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stored])
 
-  const sel = useMemo(() => selectCompare({ pool, listed, set, termIndexes }), [pool, listed, set, termIndexes])
+  const sel = useMemo(() => selectCompare({ pool, set, termIndexes }), [pool, set, termIndexes])
+  // The shortcut of an empty Compare. Nothing is added until it is clicked.
+  const starter = useMemo(() => firstWithGene(listed, termIndexes), [listed, termIndexes])
+  const loadStarter = () => useDataset.getState().setSet({ ticked: new Set(starter.map((i) => i.row.annotationId)), genes: EMPTY_SET.genes })
+  const nothingChosen = isEmpty(set)
   const { shown, onlyGenes } = sel
   const shownIds = useMemo(() => shown.map((i) => i.row.annotationId), [shown])
 
@@ -146,12 +151,10 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, picks, on
       const pin = pins.find((p) => p.id === pinId)
       if (!pin) return
       const store = useDataset.getState()
-      // Nothing chosen yet: the list is what is drawn, so make it the choice first.
-      if (isEmpty({ ticked: store.selected, genes: store.genes })) store.setSet({ ticked: new Set(shownIds), genes: EMPTY_SET.genes })
       const siblings = (models.data?.models ?? []).filter((m) => m.annotationId === pin.annotationId).map((m) => m.localId)
       store.toggleGene(pin.annotationId, pin.localId, siblings)
     },
-    [pins, shownIds, models.data],
+    [pins, models.data],
   )
   const onSetTranscript = useCallback((id: string, tx: string | null) => setChoices((c) => ({ ...c, [id]: tx })), [])
 
@@ -173,7 +176,22 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, picks, on
 
   return (
     <section className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", className)} aria-label="Gene structures">
-      {!shown.length ? (
+      {nothingChosen ? (
+        <GenesStateCard
+          className="flex-1"
+          icon={<Dna />}
+          title="Nothing to compare yet"
+          hint="Add annotations or single genes from the Annotations tab, or start from the top of the list."
+          action={
+            starter.length ? (
+              <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={loadStarter}>
+                <GitCompareArrows className="h-3.5 w-3.5" aria-hidden />
+                Load the first {starter.length.toLocaleString()} annotation{starter.length === 1 ? "" : "s"} of the list
+              </Button>
+            ) : null
+          }
+        />
+      ) : !shown.length ? (
         <GenesStateCard
           className="flex-1"
           icon={<Dna />}

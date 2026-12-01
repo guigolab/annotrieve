@@ -91,7 +91,7 @@ export function GenesAnnotationBanner({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // An open popover (cross-references) takes the first Escape.
+      // An open popover (xrefs) takes the first Escape.
       if (e.key === "Escape" && !document.querySelector("[data-radix-popper-content-wrapper]")) onClose()
     }
     window.addEventListener("keydown", onKey)

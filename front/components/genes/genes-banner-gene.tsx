@@ -18,7 +18,7 @@ import { geneCategoryOf, GENE_CATEGORY_STYLE, type GeneCategory } from "@/lib/ge
 import { parseGff, transcriptSpan } from "@/lib/genes/gff"
 import { cn } from "@/lib/utils"
 
-/** Transcripts drawn: the longest ones. The GFF download and the cross-references hold the rest. */
+/** Transcripts drawn: the longest ones. The GFF download and the xrefs hold the rest. */
 const TX_SHOWN = 3
 
 const CATEGORY_ICON: Record<GeneCategory, LucideIcon> = { coding: Code, non_coding: Layers, pseudogene: Workflow }
@@ -182,7 +182,7 @@ export function GenesBannerGene({ annotationId, gene, searchedAs, inCompare, onT
                 <PopoverTrigger asChild>
                   <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 text-xs">
                     <Link2 className="h-3.5 w-3.5" aria-hidden />
-                    Cross-references
+                    Xrefs
                   </Button>
                 </PopoverTrigger>
                 <PopoverContent align="end" className="max-h-[60vh] w-[min(40rem,92vw)] overflow-y-auto p-3">

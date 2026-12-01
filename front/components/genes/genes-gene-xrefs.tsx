@@ -2,13 +2,14 @@
 
 import { useMemo, useState } from "react"
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query"
-import { Check, Copy } from "lucide-react"
+import { Check, Copy, ExternalLink } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { listGeneXrefs, xrefsErrorMessage } from "@/lib/api/xrefs"
 import type { GeneXrefNamespace, GeneXrefRow, GeneXrefsResponse } from "@/lib/api/xrefs-types"
 import { accessionToCurie } from "@/lib/genes/curie"
+import { xrefUrl } from "@/lib/genes/xref-links"
 import { groupNamespaces, namespaceLabel as nsLabel, type NamespaceGroupId } from "@/lib/genes/namespace-groups"
 import { cn } from "@/lib/utils"
 
@@ -45,26 +46,41 @@ function tooltip(x: GeneXrefRow): string {
     .join(" · ")
 }
 
-/** One identifier: click copies it as `database:accession`. */
+/** One identifier: click copies it as `database:accession`; the arrow opens it in its own database. */
 function XrefChip({ x, copied, onCopy }: { x: GeneXrefRow; copied: boolean; onCopy: () => void }) {
+  const url = xrefUrl(x.namespace, x.accession)
   return (
-    <button
-      type="button"
-      onClick={onCopy}
-      title={tooltip(x)}
-      aria-label={`Copy ${accessionToCurie(x.namespace, x.accession)}`}
-      className="group inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-background px-2 py-0.5 text-left text-xs hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      <span className="min-w-0 truncate font-mono">{x.accession}</span>
-      {x.display && x.display !== x.accession ? (
-        <span className="min-w-0 max-w-[14rem] truncate text-muted-foreground">{x.display}</span>
+    <span className="inline-flex max-w-full items-stretch overflow-hidden rounded-md border border-border bg-background text-xs">
+      <button
+        type="button"
+        onClick={onCopy}
+        title={tooltip(x)}
+        aria-label={`Copy ${accessionToCurie(x.namespace, x.accession)}`}
+        className="group inline-flex min-w-0 items-center gap-1.5 px-2 py-0.5 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <span className="min-w-0 truncate font-mono">{x.accession}</span>
+        {x.display && x.display !== x.accession ? (
+          <span className="min-w-0 max-w-[14rem] truncate text-muted-foreground">{x.display}</span>
+        ) : null}
+        {copied ? (
+          <Check className="h-3 w-3 shrink-0 text-primary" aria-hidden />
+        ) : (
+          <Copy className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-70 group-focus-visible:opacity-70" aria-hidden />
+        )}
+      </button>
+      {url ? (
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={`Open ${x.accession} in ${nsLabel(x.namespace)} (new tab)`}
+          aria-label={`Open ${x.accession} in ${nsLabel(x.namespace)}, new tab`}
+          className="flex shrink-0 items-center border-l border-border px-1.5 text-muted-foreground hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <ExternalLink className="h-3 w-3" aria-hidden />
+        </a>
       ) : null}
-      {copied ? (
-        <Check className="h-3 w-3 shrink-0 text-primary" aria-hidden />
-      ) : (
-        <Copy className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-70 group-focus-visible:opacity-70" aria-hidden />
-      )}
-    </button>
+    </span>
   )
 }
 
@@ -227,7 +243,7 @@ export function GenesGeneXrefs({ annotationId, localId }: GenesGeneXrefsProps) {
 
   if (query.isLoading && !rows.length) {
     return (
-      <div className="space-y-2" aria-busy="true" aria-label="Loading cross-references">
+      <div className="space-y-2" aria-busy="true" aria-label="Loading xrefs">
         <div className="h-3 w-24 rounded bg-muted motion-safe:animate-pulse" />
         <div className="flex flex-wrap gap-1.5">
           {Array.from({ length: 6 }, (_, i) => (
@@ -238,7 +254,7 @@ export function GenesGeneXrefs({ annotationId, localId }: GenesGeneXrefsProps) {
     )
   }
   if (query.error && !rows.length) return <p className="text-xs text-destructive">{xrefsErrorMessage(query.error)}</p>
-  if (!rows.length && level === "all") return <p className="text-xs text-muted-foreground">No cross-references for this gene.</p>
+  if (!rows.length && level === "all") return <p className="text-xs text-muted-foreground">No xrefs for this gene.</p>
 
   const canFilter = serverSummary != null
 
@@ -247,7 +263,7 @@ export function GenesGeneXrefs({ annotationId, localId }: GenesGeneXrefsProps) {
       {offeredLevels.length > 1 ? (
         <div role="group" aria-label="Found at" className="flex flex-wrap items-center gap-1.5 text-xs">
           <span className="text-muted-foreground">Found at</span>
-          {([{ id: "all" as const, label: "All", help: "Every cross-reference", n: serverSummary?.reduce((t, n) => t + n.count, 0) ?? 0 }, ...offeredLevels.map((l) => ({ ...l, n: levelCounts![l.id] }))]).map((l) => (
+          {([{ id: "all" as const, label: "All", help: "Every xref", n: serverSummary?.reduce((t, n) => t + n.count, 0) ?? 0 }, ...offeredLevels.map((l) => ({ ...l, n: levelCounts![l.id] }))]).map((l) => (
             <button
               key={String(l.id)}
               type="button"
@@ -295,7 +311,7 @@ export function GenesGeneXrefs({ annotationId, localId }: GenesGeneXrefsProps) {
 
       {query.hasNextPage ? (
         <Button type="button" variant="outline" size="sm" className="h-8" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
-          {query.isFetchingNextPage ? "Loading…" : `Load ${Math.min(PAGE, (query.data?.total ?? 0) - rows.length)} more cross-references`}
+          {query.isFetchingNextPage ? "Loading…" : `Load ${Math.min(PAGE, (query.data?.total ?? 0) - rows.length)} more xrefs`}
         </Button>
       ) : null}
       {query.isFetching && !query.isFetchingNextPage && rows.length ? <Badge variant="secondary" className="text-xs">Updating…</Badge> : null}

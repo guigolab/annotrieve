@@ -2,11 +2,13 @@
 
 import { useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { ChevronDown, ChevronUp, Code, Layers, Workflow, type LucideIcon } from "lucide-react"
+import { Check, ChevronDown, ChevronUp, Code, Layers, Link2, Plus, Workflow, type LucideIcon } from "lucide-react"
 
 import { GenesGeneBrowser } from "@/components/genes/genes-gene-browser"
+import { GenesGeneXrefs } from "@/components/genes/genes-gene-xrefs"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { streamAnnotationGff } from "@/lib/api/annotations"
 import type { AnnotationGeneRow } from "@/lib/api/xrefs-types"
 import { cleanProse } from "@/lib/genes/banner-genes"
@@ -17,23 +19,22 @@ import { cn } from "@/lib/utils"
 
 const CATEGORY_ICON: Record<GeneCategory, LucideIcon> = { coding: Code, non_coding: Layers, pseudogene: Workflow }
 
-/** Transcripts drawn before "Show all". */
-const TX_PREVIEW = 3
-
 interface GenesBannerGeneProps {
   annotationId: string
   gene: AnnotationGeneRow
   /** The name as searched, when it differs from the gene's own symbol (an alias). */
   searchedAs: string | null
+  /** This gene is in Compare (on its own or through its annotation). */
+  inCompare: boolean
+  onToggleCompare: () => void
 }
 
 /**
  * One searched gene in one annotation: its name, type, length and locus, and, opened, its
  * transcripts.
  */
-export function GenesBannerGene({ annotationId, gene, searchedAs }: GenesBannerGeneProps) {
+export function GenesBannerGene({ annotationId, gene, searchedAs, inCompare, onToggleCompare }: GenesBannerGeneProps) {
   const [open, setOpen] = useState(false)
-  const [showAll, setShowAll] = useState(false)
   const name = gene.primary_name || `Gene ${gene.local_id}`
   const description = cleanProse(gene.prose)
 
@@ -111,6 +112,19 @@ export function GenesBannerGene({ annotationId, gene, searchedAs }: GenesBannerG
             <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
           )}
         </button>
+        <Button
+          type="button"
+          variant={inCompare ? "outline" : "default"}
+          size="sm"
+          className="h-8 shrink-0 gap-1.5"
+          aria-pressed={inCompare}
+          onClick={onToggleCompare}
+          aria-label={`${inCompare ? "Take" : "Add"} ${name} ${inCompare ? "out of" : "to"} the comparison`}
+          title={inCompare ? "In compare: click to take it out" : "Add this gene to the comparison"}
+        >
+          {inCompare ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Plus className="h-3.5 w-3.5" aria-hidden />}
+          <span className="hidden sm:inline">{inCompare ? "In compare" : "Add to compare"}</span>
+        </Button>
       </div>
 
       {open ? (
@@ -118,16 +132,17 @@ export function GenesBannerGene({ annotationId, gene, searchedAs }: GenesBannerG
           <div className="mb-2 flex items-center gap-1.5">
             <h6 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Transcripts</h6>
             {count != null ? <span className="text-xs tabular-nums text-muted-foreground">· {count.toLocaleString()}</span> : null}
-            {count != null && count > TX_PREVIEW ? (
-              <button
-                type="button"
-                className="ml-auto rounded px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                aria-expanded={showAll}
-                onClick={() => setShowAll((v) => !v)}
-              >
-                {showAll ? "Show fewer" : `Show all ${count}`}
-              </button>
-            ) : null}
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button type="button" variant="outline" size="sm" className="ml-auto h-7 gap-1.5 text-xs">
+                  <Link2 className="h-3.5 w-3.5" aria-hidden />
+                  Cross-references
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="max-h-[60vh] w-[min(40rem,92vw)] overflow-y-auto p-3">
+                <GenesGeneXrefs annotationId={annotationId} localId={gene.local_id} />
+              </PopoverContent>
+            </Popover>
           </div>
           {!gene.seqid ? <p className="text-xs text-muted-foreground">No sequence id for this gene.</p> : null}
           {gene.seqid && gff.isLoading ? (
@@ -146,7 +161,7 @@ export function GenesBannerGene({ annotationId, gene, searchedAs }: GenesBannerG
             </p>
           ) : null}
           {model ? (
-            <GenesGeneBrowser model={model} geneCategory={category} initialVisible={TX_PREVIEW} showAll={showAll} compact noHover />
+            <GenesGeneBrowser model={model} geneCategory={category} initialVisible={model.transcripts.length || 1} showAll compact noHover />
           ) : null}
           {gene.seqid && gff.data && !model && !gff.isLoading ? (
             <p className="text-xs text-muted-foreground">No transcripts in this window.</p>

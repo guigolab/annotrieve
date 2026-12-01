@@ -15,30 +15,34 @@ describe("genesIn", () => {
 })
 
 describe("selectCompare", () => {
-  const a = item("a", [0, 1])
-  const b = item("b", [])
-  const c = item("c", [1], [2])
+  const a = item("a".repeat(32), [0, 1])
+  const b = item("b".repeat(32), [])
+  const c = item("c".repeat(32), [1], [2])
   const base = { pool: [a, b, c], listed: [a, b, c], termIndexes: [0, 1, 2] }
+  const set = (ticked: string[], genes: string[] = []) => ({ ticked: new Set(ticked), genes: new Set(genes) })
+  const idsOf = (r: { shown: ScoredAnnotation[] }) => r.shown.map((i) => i.row.annotationId[0])
 
   it("takes the list when nothing is chosen, skipping annotations with no gene", () => {
-    const r = selectCompare({ ...base, picks: [], ticked: new Set() })
-    assert.deepEqual(r.shown.map((i) => i.row.annotationId), ["a", "c"])
+    const r = selectCompare({ ...base, set: set([]) })
+    assert.deepEqual(idsOf(r), ["a", "c"])
     assert.equal(r.tracks, 4)
   })
 
-  it("prefers the link's picks, then the ticks, and counts picks that are not listed", () => {
-    assert.deepEqual(selectCompare({ ...base, picks: ["c", "zz"], ticked: new Set(["a"]) }).shown.map((i) => i.row.annotationId), ["c"])
-    const r = selectCompare({ ...base, picks: ["c", "zz"], ticked: new Set() })
-    assert.equal(r.unknownPicks, 1)
-    assert.deepEqual(selectCompare({ ...base, picks: [], ticked: new Set(["c"]) }).shown.map((i) => i.row.annotationId), ["c"])
+  it("draws the whole annotations chosen, and only the chosen genes of the others", () => {
+    const r = selectCompare({ ...base, set: set(["c".repeat(32)], [`${"a".repeat(32)}:7`]) })
+    assert.deepEqual(idsOf(r), ["a", "c"])
+    assert.deepEqual([...r.onlyGenes.get("a".repeat(32))!], [7])
+    assert.equal(r.tracks, 1 + 2)
   })
 
-  it("caps the annotations drawn but still reports the whole", () => {
-    const many = Array.from({ length: COMPARE_MAX + 20 }, (_, i) => item(`x${i}`, [0]))
-    const r = selectCompare({ pool: many, listed: many, picks: [], ticked: new Set(), termIndexes: [0] })
+  it("ignores a chosen annotation that is not in the list", () => {
+    assert.deepEqual(idsOf(selectCompare({ ...base, set: set(["z".repeat(32)]) })), [])
+  })
+
+  it("caps the annotations drawn", () => {
+    const many = Array.from({ length: COMPARE_MAX + 20 }, (_, i) => item(`x${String(i).padStart(8, "0")}`, [0]))
+    const r = selectCompare({ pool: many, listed: many, set: set([]), termIndexes: [0] })
     assert.equal(r.shown.length, COMPARE_MAX)
-    assert.equal(r.withGenes, COMPARE_MAX + 20)
     assert.equal(r.tracks, COMPARE_MAX)
-    assert.equal(r.totalTracks, COMPARE_MAX + 20)
   })
 })

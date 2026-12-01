@@ -50,6 +50,8 @@ interface GenesAnnotationsTableProps {
   onToggleSpecies: (speciesId: number) => void
   /** Ticked annotation ids: the rows "Get sequences" can narrow to. */
   selected: ReadonlySet<string>
+  /** Annotations with only some of their genes in Compare: their box is partly filled. */
+  partial: ReadonlySet<string>
   onToggleRow: (annotationId: string) => void
   /** The header box: every listed annotation ticked, some, or none. */
   allChecked: boolean | "indeterminate"
@@ -164,6 +166,7 @@ export function GenesAnnotationsTable({
   bottomInset,
   onToggleSpecies,
   selected,
+  partial,
   onToggleRow,
   allChecked,
   onToggleAll,
@@ -289,7 +292,7 @@ export function GenesAnnotationsTable({
                   onKeyDown={(e) => e.stopPropagation()}
                 >
                   <Checkbox
-                    checked={selected.has(ann.annotationId)}
+                    checked={selected.has(ann.annotationId) ? true : partial.has(ann.annotationId) ? "indeterminate" : false}
                     onCheckedChange={() => onToggleRow(ann.annotationId)}
                     aria-label={`Select ${item.speciesLabel}, ${assembly}`}
                   />

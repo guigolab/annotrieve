@@ -17,6 +17,7 @@ import { GenesStateCard } from "@/components/genes/genes-state-card"
 import { GenesTableSkeleton } from "@/components/genes/genes-table-skeleton"
 import type { FlatTreeNode } from "@/lib/api/taxons"
 import type { GenesHitsAdapter, ResolvedTerm } from "@/lib/genes/adapter"
+import { annotationOfRef } from "@/lib/genes/compare-set"
 import { bestChangesList, bestIds, countSequences, poolOf } from "@/lib/genes/dataset"
 import { useDataset } from "@/lib/genes/dataset-store"
 import {
@@ -86,8 +87,8 @@ interface GenesAnnotationsViewProps {
   sorting: GenesAnnotationsSorting
   /** This tab's Download button (built by the page, which knows the scope). */
   download?: ReactNode
-  /** Go to the Compare tab with these annotations. */
-  onCompare: (annotationIds: string[]) => void
+  /** Go to the Compare tab. */
+  onCompare: () => void
   loading?: boolean
   className?: string
 }
@@ -207,6 +208,8 @@ export function GenesAnnotationsView({
   // --- Ticked rows: the dataset "Get sequences" can narrow to --------------------------------
   const selected = useDataset((st) => st.selected)
   const toggleRow = useDataset((st) => st.toggle)
+  const pickedGenes = useDataset((st) => st.genes)
+  const toggleGene = useDataset((st) => st.toggleGene)
   const setManySelected = useDataset((st) => st.setMany)
   const replaceSelected = useDataset((st) => st.replace)
   const clearSelected = useDataset((st) => st.clear)
@@ -244,7 +247,14 @@ export function GenesAnnotationsView({
     }
   }, [active, openRightSidebar])
 
-  const tickedIds = useMemo(() => ticked.map((it) => it.row.annotationId), [ticked])
+  // Annotations with some of their genes (not all) in Compare: their box is partly filled.
+  const partial = useMemo(() => {
+    const out = new Set<string>()
+    for (const ref of pickedGenes) out.add(annotationOfRef(ref))
+    return out
+  }, [pickedGenes])
+  const compareSet = useMemo(() => ({ ticked: selected, genes: pickedGenes }), [selected, pickedGenes])
+  const compareAnnotations = useMemo(() => new Set([...selected, ...partial]).size, [selected, partial])
   // --- Filters --------------------------------------------------------------------------
   const showReset = useMemo(() => {
     if (hasExcludedNames) return true
@@ -319,15 +329,17 @@ export function GenesAnnotationsView({
         narrow={narrow}
       />
 
-      {ticked.length ? (
+      {ticked.length || pickedGenes.size ? (
         <GenesSelectionBar
           annotations={ticked.length}
+          genes={pickedGenes.size}
+          compareAnnotations={compareAnnotations}
           sequences={tickedSequences}
           canSelectBest={canBest}
           onSelectBest={() => replaceSelected(bestIds(annotationItems))}
           onClear={clearSelected}
           onGet={() => openDrawer("selected")}
-          onCompare={() => onCompare(tickedIds)}
+          onCompare={onCompare}
         />
       ) : null}
 
@@ -364,6 +376,7 @@ export function GenesAnnotationsView({
             bottomInset={active ? bannerH : 0}
             onToggleSpecies={onToggleSpecies}
             selected={selected}
+            partial={partial}
             onToggleRow={toggleRow}
             allChecked={allChecked}
             onToggleAll={onToggleAll}
@@ -374,10 +387,11 @@ export function GenesAnnotationsView({
             key={active.row.annotationId}
             item={active}
             terms={activeTerms}
-            inCompare={selected.has(active.row.annotationId)}
-            compareCount={ticked.length}
-            onToggleCompare={() => toggleRow(active.row.annotationId)}
-            onOpenCompare={() => onCompare(tickedIds)}
+            compareSet={compareSet}
+            compareAnnotations={compareAnnotations}
+            onToggleAnnotation={() => toggleRow(active.row.annotationId)}
+            onToggleGene={(localId, siblings) => toggleGene(active.row.annotationId, localId, siblings)}
+            onOpenCompare={onCompare}
             onDetails={openDetails}
             onClose={closeBanner}
             onHeight={setBannerH}

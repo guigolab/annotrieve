@@ -13,7 +13,8 @@ import { GenesCompareToolbar } from "@/components/genes/genes-compare-toolbar"
 import { GenesStateCard } from "@/components/genes/genes-state-card"
 import type { AnnotationsPipelineResult } from "@/lib/genes/annotations-pipeline"
 import type { ResolvedTerm } from "@/lib/genes/adapter"
-import { COMPARE_MAX, selectCompare } from "@/lib/genes/compare"
+import { selectCompare } from "@/lib/genes/compare"
+import { EMPTY_SET, fromTokens, isEmpty, toTokens, type CompareSet } from "@/lib/genes/compare-set"
 import { resolveCompareModels, type CompareTarget } from "@/lib/genes/compare-models"
 import { pinIdFor, toPin, useCompareStore, type TranscriptPin } from "@/lib/genes/compare-store"
 import { poolOf } from "@/lib/genes/dataset"
@@ -36,6 +37,7 @@ interface GenesCompareViewProps {
   /** The names as typed: they set the order of the genes. */
   queryNames: string[]
   /** Annotations chosen (from the URL); empty = the ticked rows, else the list's first rows. */
+  /** The chosen set as the link carries it: whole annotations, and `id:localId` for single genes. */
   picks: string[]
   onChange: (picks: string[]) => void
   /** This tab's Download button. */
@@ -52,7 +54,8 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, picks, on
   const queryClient = useQueryClient()
   const setPins = useCompareStore((s) => s.setPins)
   const setResolved = useCompareStore((s) => s.setResolved)
-  const ticked = useDataset((s) => s.selected)
+  const storedTicked = useDataset((s) => s.selected)
+  const storedGenes = useDataset((s) => s.genes)
 
   const [zoom, setZoom] = useState(1)
   const [featureMode, setFeatureMode] = useState<CompareFeatureMode>("all")
@@ -75,23 +78,33 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, picks, on
 
   const listed = pipeline?.annotations ?? NO_ITEMS
   const pool = useMemo(() => poolOf(listed, pipeline?.othersBySpecies ?? NO_OTHERS), [listed, pipeline?.othersBySpecies])
-  const sel = useMemo(
-    () => selectCompare({ pool, listed, picks, ticked, termIndexes }),
-    [pool, listed, picks, ticked, termIndexes],
-  )
-  const { shown } = sel
-  const shownIds = useMemo(() => shown.map((i) => i.row.annotationId), [shown])
-
-  // Ticked rows are the comparison: on arrival they replace the link's picks (removing a track
-  // here unticks it, so the two stay one set).
-  const adopted = useRef(false)
+  // What is chosen lives in the dataset store. A link's choice (picks) seeds it once, on arrival.
+  const seeded = useRef(false)
+  const touched = useRef(false)
+  const stored = useMemo<CompareSet>(() => ({ ticked: storedTicked, genes: storedGenes }), [storedTicked, storedGenes])
+  const set = !seeded.current && isEmpty(stored) && picks.length ? fromTokens(picks) : stored
   useEffect(() => {
-    if (adopted.current || !pipeline) return
-    adopted.current = true
-    const ids = pool.filter((i) => ticked.has(i.row.annotationId)).map((i) => i.row.annotationId).slice(0, COMPARE_MAX)
-    if (ids.length && ids.join(",") !== picks.join(",")) onChange(ids)
+    if (seeded.current) return
+    seeded.current = true
+    const now = useDataset.getState()
+    if (isEmpty({ ticked: now.selected, genes: now.genes }) && picks.length) {
+      useDataset.getState().setSet(fromTokens(picks))
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pipeline])
+  }, [])
+  // The link follows the choice. Until the link's own choice has reached the store (or the user
+  // has chosen), an empty store must not wipe it.
+  useEffect(() => {
+    if (!isEmpty(stored)) touched.current = true
+    if (!touched.current && picks.length) return
+    const tokens = toTokens(stored)
+    if (tokens.join(",") !== picks.join(",")) onChange(tokens)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stored])
+
+  const sel = useMemo(() => selectCompare({ pool, listed, set, termIndexes }), [pool, listed, set, termIndexes])
+  const { shown, onlyGenes } = sel
+  const shownIds = useMemo(() => shown.map((i) => i.row.annotationId), [shown])
 
   const models = useQuery({
     queryKey: ["genes-compare-models", geneOrder.join(","), shownIds.join(",")],
@@ -109,12 +122,16 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, picks, on
     },
   })
 
+  // Annotations chosen gene by gene keep only those genes.
   const pins = useMemo(
     () =>
-      (models.data?.models ?? []).map((m) =>
-        toPin({ ...m, transcriptId: choices[pinIdFor(m.annotationId, m.localId)] ?? null }),
-      ),
-    [models.data, choices],
+      (models.data?.models ?? [])
+        .filter((m) => {
+          const only = onlyGenes.get(m.annotationId)
+          return !only || only.has(m.localId)
+        })
+        .map((m) => toPin({ ...m, transcriptId: choices[pinIdFor(m.annotationId, m.localId)] ?? null })),
+    [models.data, choices, onlyGenes],
   )
 
   // The downloads read what is drawn.
@@ -123,15 +140,18 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, picks, on
   }, [pins, setPins])
   useEffect(() => () => setPins([]), [setPins])
 
+  // Removing a track takes that gene out of the set (the rest of its annotation stays).
   const onRemove = useCallback(
     (pinId: string) => {
       const pin = pins.find((p) => p.id === pinId)
       if (!pin) return
-      const base = picks.length ? picks : shownIds
-      useDataset.getState().setMany([pin.annotationId], false)
-      onChange(base.filter((id) => id !== pin.annotationId))
+      const store = useDataset.getState()
+      // Nothing chosen yet: the list is what is drawn, so make it the choice first.
+      if (isEmpty({ ticked: store.selected, genes: store.genes })) store.setSet({ ticked: new Set(shownIds), genes: EMPTY_SET.genes })
+      const siblings = (models.data?.models ?? []).filter((m) => m.annotationId === pin.annotationId).map((m) => m.localId)
+      store.toggleGene(pin.annotationId, pin.localId, siblings)
     },
-    [pins, picks, shownIds, onChange],
+    [pins, shownIds, models.data],
   )
   const onSetTranscript = useCallback((id: string, tx: string | null) => setChoices((c) => ({ ...c, [id]: tx })), [])
 

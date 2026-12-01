@@ -125,41 +125,22 @@ export function GenesPageContent() {
       setView("annotations")
   }, [patchListFilters, setKeep, setView])
 
-  /** The Annotations tab's "Compare": the searched genes across these annotations. */
-  const { setCompare, comparePicks } = explorer
-  const onCompare = useCallback(
-    (annotationIds: string[]) => {
-      setCompare(annotationIds)
-      setView("compare")
-    },
-    [setCompare, setView],
-  )
-
   // The Compare tab's count: the gene tracks it draws.
   const ticked = useDataset((s) => s.selected)
-  const compareCount = useMemo(() => {
+  const pickedGenes = useDataset((s) => s.genes)
+  const compareTracks = useMemo(() => {
     const pipeline = explorer.annotationsPipeline
-    if (!pipeline) return null
+    if (!pipeline) return 0
     const listed = pipeline.annotations
-    const sel = selectCompare({
+    return selectCompare({
       pool: poolOf(listed, pipeline.othersBySpecies),
       listed,
-      picks: comparePicks,
-      ticked,
+      set: { ticked, genes: pickedGenes },
       termIndexes: explorer.adapterTerms.map((t) => t.termIndex),
-    })
-    return sel.tracks ? { shown: sel.tracks, total: sel.tracks } : null
-  }, [explorer.annotationsPipeline, explorer.adapterTerms, comparePicks, ticked])
-
-  // A link carries the compared annotations; ticks start empty on a reload. Seed them once, so
-  // ticking one more row in Annotations adds to the comparison instead of replacing it.
-  const [seeded, setSeeded] = useState(false)
-  useEffect(() => {
-    if (seeded || !comparePicks.length) return
-    setSeeded(true)
-    const { selected, replace } = useDataset.getState()
-    if (!selected.size) replace(comparePicks)
-  }, [seeded, comparePicks])
+    }).tracks
+  }, [explorer.annotationsPipeline, explorer.adapterTerms, ticked, pickedGenes])
+  const compareCount = compareTracks ? { shown: compareTracks, total: compareTracks } : null
+  const onCompare = useCallback(() => setView("compare"), [setView])
 
   const updating = explorer.isFetching && explorer.showResults
 

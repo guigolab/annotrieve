@@ -9,6 +9,7 @@ import { GenesErrorAlert } from "@/components/genes/genes-error-alert"
 import { Button } from "@/components/ui/button"
 import { listAnnotationGenes, xrefsErrorMessage } from "@/lib/api/xrefs"
 import type { ResolvedTerm } from "@/lib/genes/adapter"
+import { hasGene, stateOf, type CompareSet } from "@/lib/genes/compare-set"
 import { BANNER_GENES_MAX, orderBannerGenes, termOfGene, termsOfAnnotation } from "@/lib/genes/banner-genes"
 import { formatReleaseDate, sourceColor, sourceLabel } from "@/lib/genes/hits"
 import type { ScoredAnnotation } from "@/lib/genes/keep"
@@ -19,11 +20,14 @@ interface GenesAnnotationBannerProps {
   item: ScoredAnnotation
   /** The search's genes, in the order typed. */
   terms: ResolvedTerm[]
-  /** This annotation is among the ones to compare (ticked). */
-  inCompare: boolean
-  /** How many annotations are ticked in all. */
-  compareCount: number
-  onToggleCompare: () => void
+  /** What Compare holds now: whole annotations and single genes. */
+  compareSet: CompareSet
+  /** Annotations in Compare, whole or by gene. */
+  compareAnnotations: number
+  /** Add every searched gene of this annotation, or take it out. */
+  onToggleAnnotation: () => void
+  /** Add or take out one gene; `siblings` are the local ids of this annotation's searched genes. */
+  onToggleGene: (localId: number, siblings: number[]) => void
   /** Go to the Compare tab with the chosen annotations. */
   onOpenCompare: () => void
   /** Open the annotation's overview sheet. */
@@ -41,9 +45,10 @@ interface GenesAnnotationBannerProps {
 export function GenesAnnotationBanner({
   item,
   terms,
-  inCompare,
-  compareCount,
-  onToggleCompare,
+  compareSet,
+  compareAnnotations,
+  onToggleAnnotation,
+  onToggleGene,
   onOpenCompare,
   onDetails,
   onClose,
@@ -68,6 +73,9 @@ export function GenesAnnotationBanner({
   })
   const rows = useMemo(() => orderBannerGenes(genes.data?.results ?? [], have), [genes.data, have])
   const total = genes.data?.total ?? 0
+  const state = stateOf(compareSet, ann.annotationId)
+  const siblings = useMemo(() => rows.map((g) => g.local_id), [rows])
+  const inCount = rows.filter((g) => hasGene(compareSet, ann.annotationId, g.local_id)).length
 
   useEffect(() => {
     const el = rootRef.current
@@ -138,23 +146,27 @@ export function GenesAnnotationBanner({
             </p>
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
-            {inCompare ? (
+            {compareAnnotations > 0 ? (
               <Button type="button" variant="ghost" size="sm" className="h-8 gap-1.5" onClick={onOpenCompare}>
                 <GitCompareArrows className="h-3.5 w-3.5" aria-hidden />
-                Open Compare ({compareCount.toLocaleString()})
+                Open Compare ({compareAnnotations.toLocaleString()})
               </Button>
             ) : null}
             <Button
               type="button"
               size="sm"
-              variant={inCompare ? "outline" : "default"}
+              variant={state === "all" ? "outline" : "default"}
               className="h-8 gap-1.5"
-              aria-pressed={inCompare}
-              onClick={onToggleCompare}
-              title={inCompare ? "Remove this annotation from the comparison" : "Add this annotation to the comparison"}
+              aria-pressed={state === "all"}
+              onClick={onToggleAnnotation}
+              title={
+                state === "all"
+                  ? "Take every gene of this annotation out of the comparison"
+                  : "Add every gene of your search in this annotation to the comparison"
+              }
             >
-              {inCompare ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Plus className="h-3.5 w-3.5" aria-hidden />}
-              {inCompare ? "In compare" : "Add to compare"}
+              {state === "all" ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Plus className="h-3.5 w-3.5" aria-hidden />}
+              {state === "all" ? "All in compare" : state === "some" ? `Add all (${inCount} of ${rows.length} in)` : "Add all genes"}
             </Button>
             <Button
               type="button"
@@ -212,6 +224,8 @@ export function GenesAnnotationBanner({
                     annotationId={ann.annotationId}
                     gene={gene}
                     searchedAs={alias}
+                    inCompare={hasGene(compareSet, ann.annotationId, gene.local_id)}
+                    onToggleCompare={() => onToggleGene(gene.local_id, siblings)}
                   />
                 )
               })}

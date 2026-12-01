@@ -75,8 +75,6 @@ export function GenesPageContent() {
     [setCoverage, termCount],
   )
 
-  const onOpenCompare = useCallback(() => router.push("/genes/compare"), [router])
-
   // Old links to the Selection tab land on the compare page.
   const legacySelection = explorer.view === "selection"
   useEffect(() => {
@@ -312,7 +310,6 @@ export function GenesPageContent() {
                     sortDir: explorer.sortDir,
                     onSortChange: explorer.setSort,
                   }}
-                  onOpenSelection={onOpenCompare}
                   download={
                     <GenesAnnotationsDownload
                       adapter={explorer.adapter}

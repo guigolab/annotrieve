@@ -139,8 +139,6 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 interface GenesAnnotationsToolbarProps {
-  /** Right-aligned: the bulk "Add to Selection" menu. */
-  selectionMenu?: ReactNode
   /** Right-aligned: this tab's Download. */
   download?: ReactNode
   search: string
@@ -179,7 +177,6 @@ interface GenesAnnotationsToolbarProps {
  * button for source, genes found, release and length, and every applied filter as a chip.
  */
 export function GenesAnnotationsToolbar({
-  selectionMenu,
   download,
   search,
   onSearchChange,
@@ -285,7 +282,6 @@ export function GenesAnnotationsToolbar({
         className="py-0"
         trailing={
           <>
-            {selectionMenu}
             {download}
           </>
         }

@@ -10,22 +10,14 @@ import { buildSpeciesRows } from "@/lib/genes/species-rows"
 import { useUIStore } from "@/lib/stores/ui"
 import { GenesAnnotationsTable } from "@/components/genes/genes-annotations-table"
 import { GenesAnnotationsToolbar, type LengthRange } from "@/components/genes/genes-annotations-toolbar"
-import { GenesSelectionMenu, type GeneSelectionState } from "@/components/genes/genes-selection-menu"
 import { Button } from "@/components/ui/button"
 import { GenesSelectionBar } from "@/components/genes/genes-selection-bar"
 import { GenesStateCard } from "@/components/genes/genes-state-card"
 import { GenesTableSkeleton } from "@/components/genes/genes-table-skeleton"
 import type { FlatTreeNode } from "@/lib/api/taxons"
 import type { GenesHitsAdapter, ResolvedTerm } from "@/lib/genes/adapter"
-import { MAX_PINS, useCompareStore } from "@/lib/genes/compare-store"
 import { bestChangesList, bestIds, countSequences, poolOf } from "@/lib/genes/dataset"
 import { useDataset } from "@/lib/genes/dataset-store"
-import {
-  pinKey,
-  pinnedKeys as pinnedKeysFn,
-  resolveAndPinMany,
-  type PinTarget,
-} from "@/lib/genes/pin-gene"
 import {
   cycleAnnotationsSort,
   DEFAULT_KEEP,
@@ -91,7 +83,6 @@ interface GenesAnnotationsViewProps {
   includeTaxids: number[]
   controls: GenesAnnotationsControls
   sorting: GenesAnnotationsSorting
-  onOpenSelection: () => void
   /** This tab's Download button (built by the page, which knows the scope). */
   download?: ReactNode
   loading?: boolean
@@ -117,7 +108,6 @@ export function GenesAnnotationsView({
   includeTaxids,
   controls,
   sorting,
-  onOpenSelection,
   download,
   taxonIndex,
   loading,
@@ -142,8 +132,6 @@ export function GenesAnnotationsView({
   } = controls
   const { sort, sortDir, onSortChange } = sorting
   const narrow = usePhone()
-  const pins = useCompareStore((s) => s.pins)
-  const pinnedKeySet = useMemo(() => pinnedKeysFn(pins), [pins])
   const activeTerms = useMemo(
     () => orderTermsAsTyped(serverTerms, queryNames, adapter?.terms),
     [serverTerms, queryNames, adapter],
@@ -255,86 +243,6 @@ export function GenesAnnotationsView({
     [geneColumns, openRightSidebar],
   )
 
-  // --- Selection ------------------------------------------------------------------------
-  const selectTerms = scopedTerms.length ? scopedTerms : activeTerms
-
-  const runPin = useCallback(
-    async (targets: PinTarget[]) => {
-      const room = Math.max(0, MAX_PINS - useCompareStore.getState().pins.length)
-      if (!room) {
-        toast.error(`The comparison is full (${MAX_PINS} gene models)`)
-        return
-      }
-      if (!targets.length) return
-      const before = [...useCompareStore.getState().pins]
-      {
-        const result = await resolveAndPinMany(targets, room)
-        if (!result.pinned) {
-          toast.message(result.missing.length ? `Nothing added · ${result.missing.length} not readable` : "Nothing new to add")
-          return
-        }
-        const leftOut = targets.reduce((n, t) => n + t.geneNames.length, 0) - result.pinned
-        toast.message(
-          `Added ${result.pinned} gene model${result.pinned === 1 ? "" : "s"}${leftOut > 0 && result.truncated ? ` · ${leftOut} left out, the comparison holds ${MAX_PINS}` : ""}`,
-          {
-            action: { label: "Open compare", onClick: onOpenSelection },
-            cancel: { label: "Undo", onClick: () => useCompareStore.getState().setPins(before) },
-          },
-        )
-      }
-    },
-    [onOpenSelection],
-  )
-
-  const unpinNames = useCallback((pairs: { annotationId: string; name: string }[]) => {
-    const before = [...useCompareStore.getState().pins]
-    let removed = 0
-    for (const p of pairs) removed += useCompareStore.getState().unpinMatching(p.annotationId, p.name)
-    if (removed) {
-      toast.message(`Removed ${removed} gene model${removed === 1 ? "" : "s"}`, {
-        cancel: { label: "Undo", onClick: () => useCompareStore.getState().setPins(before) },
-      })
-    }
-  }, [])
-
-  const rowsWithTerm = useCallback(
-    (term: ResolvedTerm) =>
-      annotationItems.filter(
-        (it) => it.row.matchedTerms.includes(term.termIndex) || (it.row.aliasTerms ?? []).includes(term.termIndex),
-      ),
-    [annotationItems],
-  )
-
-  const geneSelection = useCallback(
-    (term: ResolvedTerm): GeneSelectionState => {
-      const list = rowsWithTerm(term)
-      const have = list.filter((it) => pinnedKeySet.has(pinKey(it.row.annotationId, term.name))).length
-      const room = Math.max(0, MAX_PINS - pins.length)
-      return {
-        state: list.length && have === list.length ? "all" : have ? "some" : "none",
-        rows: list.length,
-        adds: Math.min(room, list.length - have),
-      }
-    },
-    [rowsWithTerm, pinnedKeySet, pins.length],
-  )
-
-  const onToggleGene = useCallback(
-    (term: ResolvedTerm) => {
-      const list = rowsWithTerm(term)
-      const sel = geneSelection(term)
-      if (sel.state === "all") {
-        unpinNames(list.map((it) => ({ annotationId: it.row.annotationId, name: term.name })))
-        return
-      }
-      const todo = list.filter((it) => !pinnedKeySet.has(pinKey(it.row.annotationId, term.name)))
-      void runPin(
-        todo.map((it) => ({ annotationId: it.row.annotationId, species: it.speciesLabel, source: it.row.source, geneNames: [term.name] })),
-      )
-    },
-    [rowsWithTerm, geneSelection, pinnedKeySet, runPin, unpinNames],
-  )
-
   // --- Filters --------------------------------------------------------------------------
   const showReset = useMemo(() => {
     if (hasExcludedNames) return true
@@ -381,11 +289,6 @@ export function GenesAnnotationsView({
   return (
     <div className={cn("relative flex min-h-0 flex-1 flex-col overflow-hidden", className)}>
       <GenesAnnotationsToolbar
-        selectionMenu={
-          selectTerms.length ? (
-            <GenesSelectionMenu genes={selectTerms} selectionOf={geneSelection} onToggle={onToggleGene} pinCount={pins.length} />
-          ) : null
-        }
         download={download}
         search={search}
         onSearchChange={onSearchChange}

@@ -22,6 +22,7 @@ import { useListIntent } from "@/lib/genes/list-intent"
 import { useGeneSetActions } from "@/lib/hooks/use-gene-set-input"
 import { isMatrixView } from "@/lib/genes/view"
 import { useGenesExplorer } from "@/lib/hooks/use-genes-explorer"
+import { usePinValidation } from "@/lib/hooks/use-pin-validation"
 import { cn } from "@/lib/utils"
 
 /** What the points card adds when it opens the list. */
@@ -39,6 +40,7 @@ const DESCRIPTION =
  */
 export function GenesPageContent() {
   const explorer = useGenesExplorer()
+  usePinValidation()
   const geneSet = useGeneSetActions()
   const router = useRouter()
   const [editorOpenSignal, setEditorOpenSignal] = useState(0)

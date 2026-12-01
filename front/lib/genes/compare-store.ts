@@ -56,6 +56,37 @@ function normalizeQueryNames(
   return out
 }
 
+/** A pin as persisted by an older or damaged store: keep it only if it can still be used. */
+export function sanitizePins(raw: unknown): TranscriptPin[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: TranscriptPin[] = []
+  for (const p of raw as Partial<TranscriptPin>[]) {
+    if (!p || typeof p.annotationId !== "string" || !p.annotationId || !Number.isInteger(p.localId)) continue
+    const id = pinIdFor(p.annotationId, p.localId as number)
+    if (seen.has(id)) continue
+    seen.add(id)
+    out.push({
+      id,
+      annotationId: p.annotationId,
+      localId: p.localId as number,
+      species: typeof p.species === "string" ? p.species : "",
+      source: typeof p.source === "number" ? p.source : 0,
+      geneName: typeof p.geneName === "string" ? p.geneName : "",
+      queryNames: Array.isArray(p.queryNames) ? p.queryNames.filter((n): n is string => typeof n === "string") : [],
+      seqid: typeof p.seqid === "string" ? p.seqid : "",
+      geneStart: typeof p.geneStart === "number" ? p.geneStart : 0,
+      geneEnd: typeof p.geneEnd === "number" ? p.geneEnd : 0,
+      strand: typeof p.strand === "string" ? p.strand : ".",
+      sourceGeneId: typeof p.sourceGeneId === "string" ? p.sourceGeneId : null,
+      transcriptId: typeof p.transcriptId === "string" ? p.transcriptId : null,
+      viaAlias: Boolean(p.viaAlias),
+    })
+    if (out.length >= MAX_PINS) break
+  }
+  return out
+}
+
 function toPin(input: PinGeneInput): TranscriptPin {
   return {
     id: pinIdFor(input.annotationId, input.localId),
@@ -77,6 +108,17 @@ function toPin(input: PinGeneInput): TranscriptPin {
 
 interface CompareState {
   pins: TranscriptPin[]
+  /** The index version (`data_version`) the pins were last checked against; null = never. */
+  validatedVersion: string | null
+  /**
+   * After checking the pins against the index: drop `dropIds`, refresh the place of `moved`
+   * ones. Works on the current pins by id, so a pin added meanwhile is untouched.
+   */
+  applyValidation: (
+    dropIds: readonly string[],
+    moved: ReadonlyMap<string, Pick<TranscriptPin, "seqid" | "geneStart" | "geneEnd" | "strand">>,
+    version: string | null,
+  ) => void
   /**
    * Transcript the structure view drew for each pin (`pin.transcriptId`, or the longest it
    * picked). Kept here so the header Download sends what was drawn from any level.
@@ -97,6 +139,14 @@ export const useCompareStore = create<CompareState>()(
   persist(
     (set, get) => ({
   pins: [],
+  validatedVersion: null,
+  applyValidation: (dropIds, moved, version) => {
+    const drop = new Set(dropIds)
+    const pins = get()
+      .pins.filter((p) => !drop.has(p.id))
+      .map((p) => (moved.has(p.id) ? { ...p, ...moved.get(p.id)! } : p))
+    set({ pins, validatedVersion: version })
+  },
   resolved: {},
 
   setResolved: (map) => {
@@ -182,7 +232,16 @@ export const useCompareStore = create<CompareState>()(
       version: 1,
       storage: createJSONStorage(() => localStorage),
       // Only the selection itself; resolved transcripts are recomputed from the GFF.
-      partialize: (state) => ({ pins: state.pins }),
+      partialize: (state) => ({ pins: state.pins, validatedVersion: state.validatedVersion }),
+      // Whatever is in localStorage (an older build, a hand edit) is cleaned before it is used.
+      merge: (persisted, current) => {
+        const p = (persisted ?? {}) as { pins?: unknown; validatedVersion?: unknown }
+        return {
+          ...current,
+          pins: sanitizePins(p.pins),
+          validatedVersion: typeof p.validatedVersion === "string" ? p.validatedVersion : null,
+        }
+      },
     },
   ),
 )

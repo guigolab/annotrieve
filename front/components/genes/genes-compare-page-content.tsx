@@ -6,10 +6,12 @@ import { ArrowLeft } from "lucide-react"
 
 import { GenesCompareView } from "@/components/genes/genes-compare-view"
 import { GenesSelectionDownload } from "@/components/genes/genes-selection-download"
+import { usePinValidation } from "@/lib/hooks/use-pin-validation"
 
 /** `/genes/compare`: the pinned gene models, with the page's own title and a way back. */
 export function GenesComparePageContent() {
   const router = useRouter()
+  usePinValidation()
   return (
     <div className="mx-auto flex h-[calc(100dvh-4rem)] max-w-[1400px] flex-col gap-3 px-3 py-3">
       <header className="shrink-0 space-y-1">

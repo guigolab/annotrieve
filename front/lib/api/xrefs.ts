@@ -541,6 +541,43 @@ export async function cancelDownload(id: string): Promise<void> {
   if (!res.ok && res.status !== 404) throw await parseError(res, path)
 }
 
+/** Link to the gzipped FASTA of a finished download (the server sends it as an attachment). */
+export function downloadFastaUrl(id: string): string {
+  return joinUrl(getXrefsApiBase(), `/downloads/${encodeURIComponent(id)}/fasta`)
+}
+
+/** `GET /downloads/{id}`: the status of a download this client asked for earlier. */
+export function getDownloadStatus(id: string, init?: RequestInit): Promise<DownloadStatus> {
+  return xrefsGet<DownloadStatus>(`/downloads/${encodeURIComponent(id)}`, undefined, init)
+}
+
+/**
+ * Follow a download that already exists (queued or running, perhaps started on an earlier visit)
+ * until it is done. Does not fetch the file. A failed download throws, like {@link requestDownload};
+ * one the server no longer has throws a 404.
+ */
+export async function watchDownload(
+  id: string,
+  options: Pick<RequestDownloadOptions, "onProgress" | "signal" | "pollMs"> = {},
+): Promise<DownloadStatus> {
+  const { signal, onProgress, pollMs = 2000 } = options
+  let status = await getDownloadStatus(id, { signal })
+  onProgress?.(status)
+  while (status.state === "queued" || status.state === "running") {
+    await sleep(pollMs, signal)
+    status = await getDownloadStatus(id, { signal })
+    onProgress?.(status)
+  }
+  if (status.state === "failed") {
+    const e = status.error
+    throw new XrefsApiError(e?.message ?? "Download failed", e?.status ?? 500, {
+      code: e?.code ?? "download_failed",
+      message: e?.message ?? "Download failed",
+    })
+  }
+  return status
+}
+
 /** Link to the per-gene outcome table (tsv) of a finished download. */
 export function downloadReportUrl(id: string): string {
   return joinUrl(getXrefsApiBase(), `/downloads/${encodeURIComponent(id)}/report`)

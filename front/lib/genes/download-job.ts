@@ -1,6 +1,15 @@
 import { create } from "zustand"
 
-import { requestDownload, type RequestDownloadOptions } from "@/lib/api/xrefs"
+import {
+  cancelDownload,
+  downloadFastaUrl,
+  downloadReportUrl,
+  getDownloadStatus,
+  requestDownload,
+  watchDownload,
+  XrefsApiError,
+  type RequestDownloadOptions,
+} from "@/lib/api/xrefs"
 import type { DownloadBody, DownloadStatus, SequencesDownload } from "@/lib/api/xrefs-types"
 import {
   downloadErrorMessage,
@@ -8,7 +17,7 @@ import {
   triggerBlobDownload,
 } from "@/lib/genes/sequences-download"
 
-/** The FASTA download in flight (or just finished). One at a time, like the server's own queue. */
+/** One FASTA download: running on the server, finished, or failed. */
 export type DownloadJob =
   | { phase: "idle" }
   | {
@@ -23,6 +32,13 @@ export type DownloadJob =
       sequenceCount: number
       skippedCount: number
       reportUrl: string | null
+      /**
+       * Set for a job found finished on a later visit: the file was not saved, so this link is how
+       * to get it. A job watched live is saved at once and has none.
+       */
+      fileUrl?: string | null
+      /** Unix seconds after which the server deletes the file (with `fileUrl`). */
+      expiresAt?: number | null
     }
   | { phase: "error"; message: string }
 
@@ -39,6 +55,15 @@ export interface JobView {
 
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`
 
+/** "about 40 minutes left", from the server's deletion time. Empty when it is not known. */
+export function expiryNote(expiresAt: number | null | undefined, nowMs: number = Date.now()): string {
+  if (!expiresAt) return ""
+  const left = Math.round((expiresAt * 1000 - nowMs) / 60000)
+  if (left <= 0) return "about to be removed from the server"
+  if (left < 90) return `about ${left} minute${left === 1 ? "" : "s"} left on the server`
+  return `about ${Math.round(left / 60)} hours left on the server`
+}
+
 /** What to say about a job, from its phase and the server's last status. */
 export function describeJob(job: DownloadJob): JobView {
   switch (job.phase) {
@@ -48,6 +73,14 @@ export function describeJob(job: DownloadJob): JobView {
       return { label: "Download failed", detail: job.message, percent: null }
     case "done": {
       const skipped = job.skippedCount
+      if (job.fileUrl) {
+        const left = expiryNote(job.expiresAt)
+        return {
+          label: `${plural(job.sequenceCount, "sequence")} ready`,
+          detail: `Ready to download${skipped ? `, ${plural(skipped, "gene")} skipped` : ""}${left ? `; ${left}` : ""}.`,
+          percent: 100,
+        }
+      }
       return {
         label: `${plural(job.sequenceCount, "sequence")} saved`,
         detail: `Saved ${job.filename}${skipped ? `, ${plural(skipped, "gene")} skipped` : ""}.`,
@@ -79,69 +112,353 @@ export function describeJob(job: DownloadJob): JobView {
   }
 }
 
+/** A download as the page keeps it: what was asked, the server's id, and where it stands. */
+export interface JobRecord {
+  key: string
+  /** What the user asked for, in words ("39 genes · 3,371 annotations"). */
+  label: string
+  body: DownloadBody
+  createdAt: number
+  /** The server's id, known once it answered. A job without one cannot be found again. */
+  downloadId: string | null
+  job: DownloadJob
+}
+
+/** What is kept in localStorage: enough to find the job on the server again. */
+interface StoredJob {
+  key: string
+  label: string
+  body: DownloadBody
+  createdAt: number
+  downloadId: string
+  /** Present once the job finished unseen: the file waits on the server. */
+  ready: null | {
+    filename: string
+    sequenceCount: number
+    skippedCount: number
+    reportUrl: string | null
+    expiresAt: number | null
+  }
+}
+
+export const JOBS_STORAGE_KEY = "annotrieve.genes.fasta-jobs.v1"
+/** A job that is still queued or running after this long is not worth looking for. */
+const ACTIVE_MAX_AGE_S = 24 * 3600
+const NOT_ON_SERVER = "The server no longer has this download. Run it again."
+
 interface DownloadJobDeps {
   request: (body: DownloadBody, options: RequestDownloadOptions) => Promise<SequencesDownload>
   save: (blob: Blob, filename: string) => void
+  /** Follow an existing download to its end without fetching the file. */
+  watch: (id: string, options: { signal?: AbortSignal; onProgress?: (s: DownloadStatus) => void }) => Promise<DownloadStatus>
+  status: (id: string) => Promise<DownloadStatus>
+  cancelOnServer: (id: string) => Promise<void>
+  fileUrl: (id: string) => string
+  reportUrl: (id: string) => string
+  /** Where the jobs are remembered; null when the browser has none (private mode, server render). */
+  storage: () => Pick<Storage, "getItem" | "setItem" | "removeItem"> | null
+  now: () => number
 }
 
 export interface DownloadJobState {
+  /** Every download of this browser that is running, waiting for a click, or just ended. Newest first. */
+  jobs: JobRecord[]
+  /**
+   * The job to show where there is room for one: the running one, else the newest. The older
+   * single-job parts of the page read this.
+   */
   job: DownloadJob
-  /** Queue the download, wait for it, and save the file. Ignored while one is active. */
-  start: (body: DownloadBody) => Promise<void>
-  /** Leave the queue or stop the extraction (the server cancels it). */
-  cancel: () => void
-  /** Forget a finished or failed job. */
-  dismiss: () => void
+  /** Downloads queued or running. */
+  pending: number
+  /** Downloads finished on an earlier visit, waiting for a click. */
+  ready: number
+  /**
+   * Queue a download, wait for it, and save the file. Several can run (the server queues them);
+   * asking again for one already running is ignored. `label` says what it is, in the jobs list.
+   */
+  start: (body: DownloadBody, label?: string) => Promise<void>
+  /** Leave the queue or stop the extraction (the server cancels it). Without a key: the shown job. */
+  cancel: (key?: string) => void
+  /** Forget a finished or failed job (a finished file stays on the server until it expires). */
+  dismiss: (key?: string) => void
+  /** Ask again for a job that failed or expired. */
+  rerun: (key: string) => void
+  /** Pick up the jobs remembered from an earlier visit. Safe to call more than once. */
+  resume: () => void
+}
+
+/** The job to show: a running one first (newest started), else the newest of any kind. */
+export function headlineJob(jobs: readonly JobRecord[]): DownloadJob {
+  const active = jobs.find((j) => j.job.phase === "active")
+  return (active ?? jobs[0])?.job ?? IDLE_JOB
+}
+
+const bodyId = (b: DownloadBody) => JSON.stringify(b)
+
+function serialise(jobs: readonly JobRecord[]): StoredJob[] {
+  const out: StoredJob[] = []
+  for (const r of jobs) {
+    if (!r.downloadId) continue
+    const { job } = r
+    if (job.phase === "active") {
+      out.push({ key: r.key, label: r.label, body: r.body, createdAt: r.createdAt, downloadId: r.downloadId, ready: null })
+    } else if (job.phase === "done" && job.fileUrl) {
+      out.push({
+        key: r.key,
+        label: r.label,
+        body: r.body,
+        createdAt: r.createdAt,
+        downloadId: r.downloadId,
+        ready: {
+          filename: job.filename,
+          sequenceCount: job.sequenceCount,
+          skippedCount: job.skippedCount,
+          reportUrl: job.reportUrl,
+          expiresAt: job.expiresAt ?? null,
+        },
+      })
+    }
+  }
+  return out
+}
+
+function parseStored(raw: string | null): StoredJob[] {
+  if (!raw) return []
+  try {
+    const data = JSON.parse(raw) as unknown
+    if (!Array.isArray(data)) return []
+    return data.filter(
+      (j): j is StoredJob =>
+        j != null && typeof j === "object" && typeof j.key === "string" && typeof j.downloadId === "string" && typeof j.body === "object",
+    )
+  } catch {
+    return []
+  }
 }
 
 /**
- * The job lives in a store, not in the Compare view: switching tabs while the server works
- * neither cancels the download nor loses the file when it is done.
+ * The downloads live in a store, not in a view: switching tabs while the server works neither
+ * cancels them nor loses the files. They are also remembered in localStorage (the server's id and
+ * the request), so after a reload or a visit to another page `resume` finds them again: a running
+ * one is followed, a finished one gets a link to its file.
  */
 export function createDownloadJobStore(deps: DownloadJobDeps) {
-  let ctrl: AbortController | null = null
-  return create<DownloadJobState>((set, get) => ({
-    job: IDLE_JOB,
-    start: async (body) => {
-      if (get().job.phase === "active") return
-      const mine = new AbortController()
-      ctrl = mine
-      set({ job: { phase: "active", step: "starting", status: null } })
+  const ctrls = new Map<string, AbortController>()
+  let counter = 0
+  let resumed = false
+
+  return create<DownloadJobState>((set, get) => {
+    const commit = (jobs: JobRecord[]) => {
+      set({
+        jobs,
+        job: headlineJob(jobs),
+        pending: jobs.filter((j) => j.job.phase === "active").length,
+        ready: jobs.filter((j) => j.job.phase === "done" && j.job.fileUrl).length,
+      })
       try {
-        const out = await deps.request(body, {
-          signal: mine.signal,
-          onProgress: (status) =>
-            set({
-              job: {
-                phase: "active",
-                step: status.state === "queued" ? "queued" : "running",
-                status,
-              },
-            }),
-          onFetching: () => set((s) => (s.job.phase === "active" ? { job: { ...s.job, step: "fetching" } } : s)),
-        })
-        deps.save(out.blob, out.filename)
-        set({
-          job: {
-            phase: "done",
-            filename: out.filename,
-            sequenceCount: out.sequenceCount,
-            skippedCount: out.skippedCount,
-            reportUrl: out.reportUrl,
-          },
-        })
-      } catch (err) {
-        if (mine.signal.aborted || (err as { name?: string }).name === "AbortError") set({ job: IDLE_JOB })
-        else set({ job: { phase: "error", message: downloadErrorMessage(err) } })
-      } finally {
-        if (ctrl === mine) ctrl = null
+        const store = deps.storage()
+        if (!store) return
+        const kept = serialise(jobs)
+        if (kept.length) store.setItem(JOBS_STORAGE_KEY, JSON.stringify(kept))
+        else store.removeItem(JOBS_STORAGE_KEY)
+      } catch {
+        // Storage can be full or blocked: the page still works, it just forgets on reload.
       }
-    },
-    cancel: () => ctrl?.abort(),
-    dismiss: () => {
-      if (get().job.phase !== "active") set({ job: IDLE_JOB })
-    },
-  }))
+    }
+    const patch = (key: string, change: Partial<JobRecord>) => {
+      const jobs = get().jobs
+      if (!jobs.some((j) => j.key === key)) return
+      commit(jobs.map((j) => (j.key === key ? { ...j, ...change } : j)))
+    }
+    const remove = (key: string) => commit(get().jobs.filter((j) => j.key !== key))
+    const newKey = () => `${deps.now()}-${++counter}`
+
+    /** Follow a job found in storage; it ends as a link, not as a saved file. */
+    const follow = (record: JobRecord) => {
+      const id = record.downloadId!
+      const ctrl = new AbortController()
+      ctrls.set(record.key, ctrl)
+      deps
+        .watch(id, {
+          signal: ctrl.signal,
+          onProgress: (status) =>
+            patch(record.key, {
+              job: { phase: "active", step: status.state === "queued" ? "queued" : "running", status },
+            }),
+        })
+        .then((status) => {
+          patch(record.key, {
+            job: {
+              phase: "done",
+              filename: `annotrieve-${id.slice(0, 8)}.fa.gz`,
+              sequenceCount: status.n_sequences ?? 0,
+              skippedCount: status.n_skipped ?? 0,
+              reportUrl: status.links.report ? deps.reportUrl(id) : null,
+              fileUrl: deps.fileUrl(id),
+              expiresAt: status.expires_at ?? null,
+            },
+          })
+        })
+        .catch((err) => {
+          if (ctrl.signal.aborted || (err as { name?: string }).name === "AbortError") return
+          patch(record.key, { job: { phase: "error", message: failureText(err) } })
+        })
+        .finally(() => {
+          if (ctrls.get(record.key) === ctrl) ctrls.delete(record.key)
+        })
+    }
+
+    return {
+      jobs: [],
+      job: IDLE_JOB,
+      pending: 0,
+      ready: 0,
+
+      start: async (body, label = "FASTA download") => {
+        const same = bodyId(body)
+        if (get().jobs.some((j) => j.job.phase === "active" && bodyId(j.body) === same)) return
+        const key = newKey()
+        const mine = new AbortController()
+        ctrls.set(key, mine)
+        commit([
+          { key, label, body, createdAt: deps.now(), downloadId: null, job: { phase: "active", step: "starting", status: null } },
+          ...get().jobs,
+        ])
+        try {
+          const out = await deps.request(body, {
+            signal: mine.signal,
+            onProgress: (status) =>
+              patch(key, {
+                downloadId: status.id,
+                job: { phase: "active", step: status.state === "queued" ? "queued" : "running", status },
+              }),
+            onFetching: () => {
+              const cur = get().jobs.find((j) => j.key === key)
+              if (cur?.job.phase === "active") patch(key, { job: { ...cur.job, step: "fetching" } })
+            },
+          })
+          deps.save(out.blob, out.filename)
+          patch(key, {
+            job: {
+              phase: "done",
+              filename: out.filename,
+              sequenceCount: out.sequenceCount,
+              skippedCount: out.skippedCount,
+              reportUrl: out.reportUrl,
+            },
+          })
+        } catch (err) {
+          if (mine.signal.aborted || (err as { name?: string }).name === "AbortError") remove(key)
+          else patch(key, { job: { phase: "error", message: downloadErrorMessage(err) } })
+        } finally {
+          if (ctrls.get(key) === mine) ctrls.delete(key)
+        }
+      },
+
+      cancel: (key) => {
+        const target = key ?? get().jobs.find((j) => j.job.phase === "active")?.key
+        if (!target) return
+        const ctrl = ctrls.get(target)
+        const record = get().jobs.find((j) => j.key === target)
+        if (ctrl) {
+          // The request (or the follower) sees the abort and the server cancels with it.
+          if (record?.downloadId) void deps.cancelOnServer(record.downloadId).catch(() => {})
+          ctrl.abort()
+        }
+        remove(target)
+      },
+
+      dismiss: (key) => {
+        const target = key ?? get().jobs.find((j) => j.job.phase !== "active")?.key
+        const record = get().jobs.find((j) => j.key === target)
+        if (!target || !record || record.job.phase === "active") return
+        remove(target)
+      },
+
+      rerun: (key) => {
+        const record = get().jobs.find((j) => j.key === key)
+        if (!record || record.job.phase === "active") return
+        remove(key)
+        void get().start(record.body, record.label)
+      },
+
+      resume: () => {
+        if (resumed) return
+        resumed = true
+        let stored: StoredJob[] = []
+        try {
+          stored = parseStored(deps.storage()?.getItem(JOBS_STORAGE_KEY) ?? null)
+        } catch {
+          stored = []
+        }
+        const nowS = deps.now() / 1000
+        const known = new Set(get().jobs.map((j) => j.downloadId))
+        const records: JobRecord[] = []
+        for (const s of stored) {
+          if (known.has(s.downloadId)) continue
+          if (s.ready) {
+            if (s.ready.expiresAt && s.ready.expiresAt < nowS) continue
+            records.push({
+              key: s.key,
+              label: s.label,
+              body: s.body,
+              createdAt: s.createdAt,
+              downloadId: s.downloadId,
+              job: { phase: "done", ...s.ready, fileUrl: deps.fileUrl(s.downloadId) },
+            })
+          } else if (nowS - s.createdAt / 1000 < ACTIVE_MAX_AGE_S) {
+            records.push({
+              key: s.key,
+              label: s.label,
+              body: s.body,
+              createdAt: s.createdAt,
+              downloadId: s.downloadId,
+              job: { phase: "active", step: "queued", status: null },
+            })
+          }
+        }
+        if (!records.length) return
+        records.sort((a, b) => b.createdAt - a.createdAt)
+        commit([...get().jobs, ...records])
+        for (const r of records) {
+          if (r.job.phase === "active") follow(r)
+          else {
+            // A file that was fetched in the meantime (or removed) is no longer there to link to.
+            deps
+              .status(r.downloadId!)
+              .then((status) => {
+                const cur = get().jobs.find((j) => j.key === r.key)
+                if (cur?.job.phase === "done" && status.expires_at) patch(r.key, { job: { ...cur.job, expiresAt: status.expires_at } })
+              })
+              .catch((err) => {
+                if (err instanceof XrefsApiError && err.status === 404) patch(r.key, { job: { phase: "error", message: NOT_ON_SERVER } })
+              })
+          }
+        }
+      },
+    }
+  })
 }
 
-export const useDownloadJob = createDownloadJobStore({ request: requestDownload, save: triggerBlobDownload })
+function failureText(err: unknown): string {
+  if (err instanceof XrefsApiError && err.status === 404) return NOT_ON_SERVER
+  return downloadErrorMessage(err)
+}
+
+export const useDownloadJob = createDownloadJobStore({
+  request: requestDownload,
+  save: triggerBlobDownload,
+  watch: (id, options) => watchDownload(id, options),
+  status: (id) => getDownloadStatus(id),
+  cancelOnServer: cancelDownload,
+  fileUrl: downloadFastaUrl,
+  reportUrl: downloadReportUrl,
+  storage: () => {
+    try {
+      return typeof window === "undefined" ? null : window.localStorage
+    } catch {
+      return null
+    }
+  },
+  now: () => Date.now(),
+})

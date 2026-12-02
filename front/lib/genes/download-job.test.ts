@@ -3,7 +3,7 @@ import { describe, it } from "node:test"
 
 import type { DownloadBody, DownloadStatus, SequencesDownload } from "@/lib/api/xrefs-types"
 import { XrefsApiError } from "@/lib/api/xrefs"
-import { createDownloadJobStore, describeJob, type DownloadJob } from "./download-job"
+import { createDownloadJobStore, describeJob, expiryNote, JOBS_STORAGE_KEY, type DownloadJob } from "./download-job"
 
 function status(over: Partial<DownloadStatus>): DownloadStatus {
   return {
@@ -70,19 +70,47 @@ describe("describeJob", () => {
   })
 })
 
+class MemoryStorage {
+  data = new Map<string, string>()
+  getItem = (k: string) => this.data.get(k) ?? null
+  setItem = (k: string, v: string) => void this.data.set(k, v)
+  removeItem = (k: string) => void this.data.delete(k)
+}
+
+type Deps = Parameters<typeof createDownloadJobStore>[0]
+
+function deps(over: Partial<Deps> = {}, storage = new MemoryStorage()): Deps {
+  return {
+    request: async () => RESULT,
+    save: () => {},
+    watch: async () => status({ state: "done", n_sequences: 3, n_skipped: 1, links: { self: "/s", report: "/r" } }),
+    status: async () => status({ state: "done" }),
+    cancelOnServer: async () => {},
+    fileUrl: (id) => `https://x/downloads/${id}/fasta`,
+    reportUrl: (id) => `https://x/downloads/${id}/report`,
+    storage: () => storage,
+    now: () => 1_000_000,
+    ...over,
+  }
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0))
+
 describe("download job store", () => {
   it("walks queued, running, fetching and done, and saves the file once", async () => {
     const saved: string[] = []
     const seen: string[] = []
-    const store = createDownloadJobStore({
-      request: async (_b, o) => {
-        o.onProgress?.(status({ state: "queued", queue_position: 2 }))
-        o.onProgress?.(status({ progress: { genes_done: 1, genes_total: 2 } }))
-        o.onFetching?.()
-        return RESULT
-      },
-      save: (_blob, name) => saved.push(name),
-    })
+    const store = createDownloadJobStore(
+      deps({
+        request: async (_b, o) => {
+          o.onProgress?.(status({ state: "queued", queue_position: 2 }))
+          o.onProgress?.(status({ progress: { genes_done: 1, genes_total: 2 } }))
+          o.onFetching?.()
+          return RESULT
+        },
+        save: (_blob, name) => saved.push(name),
+      }),
+    )
     store.subscribe((s) => seen.push(s.job.phase === "active" ? s.job.step : s.job.phase))
     await store.getState().start(BODY)
     assert.deepEqual(seen, ["starting", "queued", "running", "fetching", "done"])
@@ -90,52 +118,170 @@ describe("download job store", () => {
     assert.equal(store.getState().job.phase, "done")
   })
 
-  it("ignores a second start while one is active", async () => {
+  it("runs several downloads, and ignores asking again for one that is running", async () => {
     let calls = 0
-    let release: () => void = () => {}
-    const store = createDownloadJobStore({
-      request: () => {
-        calls++
-        return new Promise((resolve) => {
-          release = () => resolve(RESULT)
-        })
-      },
-      save: () => {},
-    })
-    const first = store.getState().start(BODY)
-    await store.getState().start(BODY)
-    release()
-    await first
-    assert.equal(calls, 1)
+    const release: (() => void)[] = []
+    const store = createDownloadJobStore(
+      deps({
+        request: () => {
+          calls++
+          return new Promise((resolve) => release.push(() => resolve(RESULT)))
+        },
+      }),
+    )
+    const other = { action: "protein", loci: [] } as unknown as DownloadBody
+    const a = store.getState().start(BODY)
+    const again = store.getState().start(BODY)
+    const b = store.getState().start(other)
+    await again
+    assert.equal(calls, 2)
+    assert.equal(store.getState().pending, 2)
+    release.forEach((r) => r())
+    await Promise.all([a, b])
+    assert.equal(store.getState().pending, 0)
   })
 
-  it("goes back to idle when cancelled", async () => {
-    const store = createDownloadJobStore({
-      request: (_b, o) =>
-        new Promise((_res, rej) => {
-          o.signal?.addEventListener("abort", () => rej(new DOMException("Aborted", "AbortError")))
-        }),
-      save: () => {},
-    })
+  it("goes back to nothing when cancelled", async () => {
+    const store = createDownloadJobStore(
+      deps({
+        request: (_b, o) =>
+          new Promise((_res, rej) => {
+            o.signal?.addEventListener("abort", () => rej(new DOMException("Aborted", "AbortError")))
+          }),
+      }),
+    )
     const run = store.getState().start(BODY)
     store.getState().cancel()
     await run
     assert.equal(store.getState().job.phase, "idle")
+    assert.equal(store.getState().jobs.length, 0)
   })
 
   it("keeps an error until dismissed, and does not save", async () => {
     let saved = 0
-    const store = createDownloadJobStore({
-      request: async () => {
-        throw new XrefsApiError("quota", 429, { code: "daily_quota_exceeded", message: "quota" })
-      },
-      save: () => saved++,
-    })
+    const store = createDownloadJobStore(
+      deps({
+        request: async () => {
+          throw new XrefsApiError("quota", 429, { code: "daily_quota_exceeded", message: "quota" })
+        },
+        save: () => saved++,
+      }),
+    )
     await store.getState().start(BODY)
-    const job = store.getState().job
-    assert.equal(job.phase, "error")
+    assert.equal(store.getState().job.phase, "error")
     assert.equal(saved, 0)
     store.getState().dismiss()
     assert.equal(store.getState().job.phase, "idle")
+  })
+})
+
+describe("remembering jobs", () => {
+  it("stores a running job once the server has its id, and forgets it when it is saved", async () => {
+    const storage = new MemoryStorage()
+    let finish: () => void = () => {}
+    const store = createDownloadJobStore(
+      deps(
+        {
+          request: (_b, o) => {
+            o.onProgress?.(status({ id: "job1", state: "running" }))
+            return new Promise((resolve) => (finish = () => resolve(RESULT)))
+          },
+        },
+        storage,
+      ),
+    )
+    const run = store.getState().start(BODY, "3 genes · 2 annotations")
+    const kept = JSON.parse(storage.getItem(JOBS_STORAGE_KEY)!)
+    assert.equal(kept[0].downloadId, "job1")
+    assert.equal(kept[0].label, "3 genes · 2 annotations")
+    finish()
+    await run
+    assert.equal(storage.getItem(JOBS_STORAGE_KEY), null)
+  })
+
+  it("follows a running job after a reload, then offers its file as a link", async () => {
+    const storage = new MemoryStorage()
+    storage.setItem(
+      JOBS_STORAGE_KEY,
+      JSON.stringify([{ key: "k", label: "L", body: BODY, createdAt: 1_000_000, downloadId: "job1", ready: null }]),
+    )
+    let saved = 0
+    const store = createDownloadJobStore(deps({ save: () => saved++ }, storage))
+    store.getState().resume()
+    assert.equal(store.getState().pending, 1)
+    await tick()
+    await tick()
+    const job = store.getState().jobs[0].job
+    assert.equal(job.phase, "done")
+    assert.equal(job.phase === "done" && job.fileUrl, "https://x/downloads/job1/fasta")
+    assert.equal(saved, 0)
+    assert.equal(store.getState().ready, 1)
+    // The link survives another reload.
+    assert.equal(JSON.parse(storage.getItem(JOBS_STORAGE_KEY)!)[0].ready.sequenceCount, 3)
+  })
+
+  it("brings back a finished job, drops an expired one, and says when the server lost one", async () => {
+    const storage = new MemoryStorage()
+    const ready = { filename: "f.fa.gz", sequenceCount: 5, skippedCount: 0, reportUrl: null }
+    storage.setItem(
+      JOBS_STORAGE_KEY,
+      JSON.stringify([
+        { key: "a", label: "A", body: BODY, createdAt: 900_000, downloadId: "live", ready: { ...ready, expiresAt: 2000 } },
+        { key: "b", label: "B", body: BODY, createdAt: 800_000, downloadId: "old", ready: { ...ready, expiresAt: 500 } },
+        { key: "c", label: "C", body: BODY, createdAt: 700_000, downloadId: "gone", ready: { ...ready, expiresAt: 3000 } },
+      ]),
+    )
+    const store = createDownloadJobStore(
+      deps(
+        {
+          status: async (id) => {
+            if (id === "gone") throw new XrefsApiError("no", 404, { code: "download_not_found", message: "no" })
+            return status({ state: "done" })
+          },
+        },
+        storage,
+      ),
+    )
+    store.getState().resume()
+    await tick()
+    await tick()
+    const byKey = Object.fromEntries(store.getState().jobs.map((j) => [j.key, j.job.phase]))
+    assert.deepEqual(byKey, { a: "done", c: "error" })
+  })
+
+  it("ignores broken storage", () => {
+    const storage = new MemoryStorage()
+    storage.setItem(JOBS_STORAGE_KEY, "{not json")
+    const store = createDownloadJobStore(deps({}, storage))
+    store.getState().resume()
+    assert.equal(store.getState().jobs.length, 0)
+  })
+
+  it("runs a failed job again from its saved request", async () => {
+    let calls = 0
+    const store = createDownloadJobStore(
+      deps({
+        request: async () => {
+          if (++calls === 1) throw new XrefsApiError("busy", 503, { code: "downloads_queue_full", message: "busy" })
+          return RESULT
+        },
+      }),
+    )
+    await store.getState().start(BODY, "X")
+    const key = store.getState().jobs[0].key
+    store.getState().rerun(key)
+    await tick()
+    await tick()
+    assert.equal(calls, 2)
+    assert.equal(store.getState().job.phase, "done")
+  })
+})
+
+describe("expiryNote", () => {
+  it("says how long the file stays on the server", () => {
+    assert.equal(expiryNote(null), "")
+    assert.equal(expiryNote(1000 + 40 * 60, 1000 * 1000), "about 40 minutes left on the server")
+    assert.equal(expiryNote(1000 + 120 * 60, 1000 * 1000), "about 2 hours left on the server")
+    assert.equal(expiryNote(900, 1000 * 1000), "about to be removed from the server")
   })
 })

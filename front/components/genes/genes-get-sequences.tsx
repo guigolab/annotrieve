@@ -1,9 +1,10 @@
 "use client"
 
-import { useCallback, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { AlertCircle, Check, Dna, Download, Loader2 } from "lucide-react"
+import { Dna, Download, Loader2 } from "lucide-react"
 
+import { GenesJobsList } from "@/components/genes/genes-jobs-list"
 import { durationNote, SequenceOptions, SequenceSources, useFastaQuotaNote } from "@/components/genes/genes-download-parts"
 import { bodyKey } from "@/components/genes/genes-sequences-drawer"
 import { Button } from "@/components/ui/button"
@@ -63,10 +64,13 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
   const setLastBody = useDataset((s) => s.setLastBody)
   const pins = useCompareStore((s) => s.pins)
   const resolved = useCompareStore((s) => s.resolved)
-  const job = useDownloadJob((s) => s.job)
   const startDownload = useDownloadJob((s) => s.start)
-  const cancelDownload = useDownloadJob((s) => s.cancel)
-  const dismissJob = useDownloadJob((s) => s.dismiss)
+  const resumeJobs = useDownloadJob((s) => s.resume)
+
+  // Downloads started on an earlier visit are picked up again (they are remembered in localStorage).
+  useEffect(() => {
+    resumeJobs()
+  }, [resumeJobs])
 
   const [seq, setSeq] = useState<SequencesDownloadParams>({ action: "cds", transcript: "longest" })
   const [excluded, setExcluded] = useState<Set<number>>(() => new Set())
@@ -107,10 +111,9 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
   const annotationCount = active === "pins" ? new Set(pins.map((p) => p.annotationId)).size : scopes[active].annotations
   const geneCount = active === "pins" ? pins.length : geneTerms.filter((t) => !excluded.has(t.termIndex)).length
 
-  const idle = job.phase === "idle"
   const estimate = useQuery({
     queryKey: ["genes-dataset-size", bodyKey(body)],
-    enabled: open && idle && body != null,
+    enabled: open && body != null,
     staleTime: 5 * 60 * 1000,
     retry: false,
     queryFn: ({ signal }) => estimateDownload(body!, { signal }),
@@ -125,7 +128,7 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
   // The server's own count, once it is exact, replaces the list's estimate for the chosen scope.
   const exactHere = counted?.kind === "exact" && !over
   // The quota is charged on the larger of genes and sequences; only an exact count says which.
-  const quotaNote = useFastaQuotaNote(open && idle, over || counted?.kind !== "exact" ? null : Math.max(count, estimate.data?.n_genes ?? 0))
+  const quotaNote = useFastaQuotaNote(open, over || counted?.kind !== "exact" ? null : Math.max(count, estimate.data?.n_genes ?? 0))
 
   const fixes = useMemo(() => {
     if (!over) return []
@@ -142,8 +145,9 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
   const onStart = useCallback(() => {
     if (!body) return
     setLastBody(body)
-    void startDownload(body)
-  }, [body, setLastBody, startDownload])
+    const what = active === "pins" ? "compared gene models" : `${plural(geneCount, "gene")} · ${plural(annotationCount, "annotation")}`
+    void startDownload(body, `${what} · ${seq.action}`)
+  }, [body, setLastBody, startDownload, active, geneCount, annotationCount, seq.action])
 
   const toggleGene = useCallback((termIndex: number) => {
     setExcluded((cur) => {
@@ -155,9 +159,6 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
   }, [])
 
   const ready = Boolean(pipeline) && geneTerms.length > 0
-  const view = describeJob(job)
-  const busy = job.phase === "active"
-
   const options: { id: DrawerScope; title: string; detail: string; sequences: number | null; disabled?: boolean }[] = [
     {
       id: "listed",
@@ -207,51 +208,7 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
           </SheetHeader>
 
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
-            {!idle ? (
-              <section className="space-y-3" aria-live="polite">
-                <p className="flex items-center gap-2 text-sm font-medium">
-                  {job.phase === "active" ? (
-                    <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden />
-                  ) : job.phase === "done" ? (
-                    <Check className="h-4 w-4 text-primary" aria-hidden />
-                  ) : (
-                    <AlertCircle className="h-4 w-4 text-destructive" aria-hidden />
-                  )}
-                  {job.phase === "active" ? "Preparing your FASTA" : job.phase === "done" ? view.label : "Download failed"}
-                </p>
-                {job.phase === "active" ? (
-                  <div
-                    role="progressbar"
-                    aria-label="Download progress"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={view.percent ?? undefined}
-                    className="h-1.5 overflow-hidden rounded-full bg-muted"
-                  >
-                    <div
-                      className={cn("h-full rounded-full bg-primary transition-[width] duration-500", view.percent == null && "w-1/3 animate-pulse")}
-                      style={view.percent == null ? undefined : { width: `${view.percent}%` }}
-                    />
-                  </div>
-                ) : null}
-                <p className="text-xs leading-snug text-muted-foreground">{view.detail}</p>
-                {job.phase === "active" ? (
-                  <p className="text-xs leading-snug text-muted-foreground">
-                    You can close this panel. The Get sequences button keeps showing the progress.
-                  </p>
-                ) : null}
-                {job.phase === "done" && job.reportUrl ? (
-                  <a
-                    href={job.reportUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-block text-xs text-primary underline-offset-2 hover:underline"
-                  >
-                    {job.skippedCount ? `Report: ${plural(job.skippedCount, "gene")} skipped and why` : "Per-gene report"}
-                  </a>
-                ) : null}
-              </section>
-            ) : (
+            <GenesJobsList />
               <>
                 <section className="space-y-2" aria-label="Genes">
                   <p className="text-xs font-medium">Genes</p>
@@ -363,12 +320,10 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                   </section>
                 ) : null}
               </>
-            )}
           </div>
 
           <div className="space-y-2 border-t border-border bg-muted/30 px-5 py-4">
-            {idle ? (
-              <>
+            <>
                 <p className="flex items-baseline justify-between gap-3 text-sm" role="status" aria-live="polite">
                   <span className="text-muted-foreground">
                     {plural(geneCount, "gene")} · {plural(annotationCount, "annotation")}
@@ -403,25 +358,13 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                 <Button
                   type="button"
                   className="h-9 w-full gap-1.5"
-                  disabled={!body || busy || !estimate.isSuccess || over}
+                  disabled={!body || !estimate.isSuccess || over}
                   onClick={onStart}
                 >
                   <Download className="h-4 w-4" aria-hidden />
                   Start download
                 </Button>
-              </>
-            ) : job.phase === "active" ? (
-              <Button type="button" variant="outline" className="h-9 w-full" onClick={cancelDownload}>
-                Cancel download
-              </Button>
-            ) : (
-              <div className="flex gap-2">
-                {job.phase === "done" ? <RunAgain /> : null}
-                <Button type="button" variant={job.phase === "done" ? "outline" : "default"} className="h-9 flex-1" onClick={dismissJob}>
-                  {job.phase === "error" ? "Try again" : "New download"}
-                </Button>
-              </div>
-            )}
+            </>
           </div>
         </SheetContent>
       </Sheet>
@@ -429,73 +372,52 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
   )
 }
 
-/** After a finished download: fetch the same file again (the server keeps it for a while, free of quota). */
-function RunAgain() {
-  const lastBody = useDataset((s) => s.lastBody)
-  const start = useDownloadJob((s) => s.start)
-  const dismiss = useDownloadJob((s) => s.dismiss)
-  if (!lastBody) return null
-  return (
-    <Button
-      type="button"
-      className="h-9 flex-1 gap-1.5"
-      onClick={() => {
-        // The job store ignores a start while one is "done" only if active; clear it first.
-        dismiss()
-        void start(lastBody)
-      }}
-    >
-      <Download className="h-4 w-4" aria-hidden />
-      Download again
-    </Button>
-  )
-}
-
-/** The page's primary button. It shows the job's progress while a download runs. */
-function GetSequencesButton({
-  disabled,
-  onClick,
-}: {
-  disabled: boolean
-  onClick: () => void
-}) {
+/**
+ * The page's primary button. A badge on its corner counts the downloads queued or running (or,
+ * when none is, the finished ones waiting for a click); the list is in the drawer.
+ */
+function GetSequencesButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
+  const pending = useDownloadJob((s) => s.pending)
+  const ready = useDownloadJob((s) => s.ready)
   const job = useDownloadJob((s) => s.job)
   const view = describeJob(job)
-  const busy = job.phase === "active"
-  const failed = job.phase === "error"
-  const saved = job.phase === "done"
+  const busy = pending > 0
+  const badge = busy ? pending : ready
+  const note = busy
+    ? `${plural(pending, "download")} running`
+    : ready
+      ? `${plural(ready, "download")} ready`
+      : ""
   return (
-    <Button
-      type="button"
-      size="sm"
-      variant={failed ? "outline" : "default"}
-      className={cn(
-        "relative h-8 shrink-0 gap-1.5 overflow-hidden px-3",
-        failed && "border-destructive/60 text-destructive hover:text-destructive",
-      )}
-      disabled={disabled}
-      onClick={onClick}
-      aria-label={busy || saved || failed ? `Get sequences: ${view.label}` : "Get sequences"}
-    >
-      {busy && view.percent != null ? (
-        <span aria-hidden className="absolute inset-y-0 left-0 bg-primary-foreground/25 transition-[width] duration-500" style={{ width: `${view.percent}%` }} />
-      ) : null}
-      <span className="relative inline-flex items-center gap-1.5">
-        {busy ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-        ) : saved ? (
-          <Check className="h-3.5 w-3.5" aria-hidden />
-        ) : failed ? (
-          <AlertCircle className="h-3.5 w-3.5" aria-hidden />
-        ) : (
-          <Dna className="h-3.5 w-3.5" aria-hidden />
-        )}
-        {busy || saved || failed ? (
-          <span>{view.label}</span>
-        ) : (
+    <span className="relative inline-flex shrink-0">
+      <Button
+        type="button"
+        size="sm"
+        className="relative h-8 shrink-0 gap-1.5 overflow-hidden px-3"
+        disabled={disabled}
+        onClick={onClick}
+        aria-label={note ? `Get sequences, ${note}` : "Get sequences"}
+        title={busy ? view.detail || note : note || undefined}
+      >
+        {busy && job.phase === "active" && view.percent != null ? (
+          <span aria-hidden className="absolute inset-y-0 left-0 bg-primary-foreground/25 transition-[width] duration-500" style={{ width: `${view.percent}%` }} />
+        ) : null}
+        <span className="relative inline-flex items-center gap-1.5">
+          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Dna className="h-3.5 w-3.5" aria-hidden />}
           <span>Get sequences</span>
-        )}
-      </span>
-    </Button>
+        </span>
+      </Button>
+      {badge > 0 ? (
+        <span
+          aria-hidden
+          className={cn(
+            "pointer-events-none absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full border-2 border-background px-1 text-[10px] font-semibold leading-none tabular-nums",
+            busy ? "bg-foreground text-background" : "bg-emerald-600 text-white",
+          )}
+        >
+          {badge > 99 ? "99+" : badge}
+        </span>
+      ) : null}
+    </span>
   )
 }

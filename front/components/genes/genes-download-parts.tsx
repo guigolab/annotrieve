@@ -183,7 +183,7 @@ export function FastaJobPanel() {
   const job = useDownloadJob((s) => s.job)
   const cancel = useDownloadJob((s) => s.cancel)
   const dismiss = useDownloadJob((s) => s.dismiss)
-  return <JobPanel job={job} onCancel={cancel} onDismiss={dismiss} />
+  return <JobPanel job={job} onCancel={() => cancel()} onDismiss={() => dismiss()} />
 }
 
 /**

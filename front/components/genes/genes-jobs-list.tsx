@@ -1,8 +1,10 @@
 "use client"
 
+import { useEffect, useState } from "react"
 import { AlertCircle, Check, Download, Loader2, RotateCcw, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { describeJob, useDownloadJob, type JobRecord } from "@/lib/genes/download-job"
 import { cn } from "@/lib/utils"
 
@@ -23,6 +25,43 @@ export function GenesJobsList() {
         ))}
       </ul>
     </section>
+  )
+}
+
+/**
+ * "Downloads": the list of this browser's FASTA downloads on its own, for when no genes are
+ * searched and so there is no Get sequences button. Shown only while there is something to show.
+ * It also picks up the downloads remembered from an earlier visit (the page mounts it always).
+ */
+export function GenesJobsButton({ className }: { className?: string }) {
+  const resume = useDownloadJob((s) => s.resume)
+  const total = useDownloadJob((s) => s.jobs.length)
+  const pending = useDownloadJob((s) => s.pending)
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    resume()
+  }, [resume])
+  if (!total) return null
+  const note = pending ? `${pending.toLocaleString()} running` : `${total.toLocaleString()} in the list`
+  return (
+    <>
+      <Button type="button" variant="outline" size="sm" className={cn("h-8 shrink-0 gap-1.5", className)} onClick={() => setOpen(true)} aria-label={`Downloads, ${note}`}>
+        {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Download className="h-3.5 w-3.5" aria-hidden />}
+        Downloads
+        <span className="rounded-full bg-muted px-1.5 text-[11px] font-semibold tabular-nums text-foreground">{pending || total}</span>
+      </Button>
+      <Sheet open={open} onOpenChange={setOpen}>
+        <SheetContent side="right" className="w-full gap-0 p-0 sm:max-w-[480px]">
+          <SheetHeader className="space-y-1 border-b border-border px-5 py-4 pr-12">
+            <SheetTitle>Your downloads</SheetTitle>
+            <SheetDescription className="text-xs">FASTA files you asked for. They keep running if you leave the page.</SheetDescription>
+          </SheetHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            <GenesJobsList />
+          </div>
+        </SheetContent>
+      </Sheet>
+    </>
   )
 }
 

@@ -15,12 +15,14 @@ import { GenesPrefixSheet } from "@/components/genes/genes-prefix-sheet"
 import { RightSidebar } from "@/components/sidebar/right-sidebar"
 import { GenesQueryBarConnected } from "@/components/genes/genes-query-bar"
 import { GenesGetSequences } from "@/components/genes/genes-get-sequences"
+import { GenesJobsButton } from "@/components/genes/genes-jobs-list"
 import { GenesTabs } from "@/components/genes/genes-tabs"
 import { GenesZeroHitsBanner } from "@/components/genes/genes-zero-hits-banner"
 import { SCOPE_CELL_TAXID } from "@/lib/genes/filters"
 import { selectCompare } from "@/lib/genes/compare"
 import { poolOf } from "@/lib/genes/dataset"
 import { useDataset } from "@/lib/genes/dataset-store"
+import { useDownloadJob } from "@/lib/genes/download-job"
 import { useListIntent } from "@/lib/genes/list-intent"
 import { useGeneSetActions } from "@/lib/hooks/use-gene-set-input"
 import { isMatrixView } from "@/lib/genes/view"
@@ -40,6 +42,15 @@ const DESCRIPTION =
  * Three tabs under one query: Presence and Length (clades × genes) and Annotations (the GFFs).
  * Each tab has its own toolbar, help and download. Pinned genes are compared on `/genes/compare`.
  */
+/** Picks up the downloads of an earlier visit when the results (and so the Get sequences button) show. */
+function ResumeJobs() {
+  const resume = useDownloadJob((s) => s.resume)
+  useEffect(() => {
+    resume()
+  }, [resume])
+  return null
+}
+
 export function GenesPageContent() {
   const explorer = useGenesExplorer()
   const geneSet = useGeneSetActions()
@@ -166,9 +177,13 @@ export function GenesPageContent() {
           !explorer.showResults && "overflow-y-auto",
         )}
       >
-        <div className="shrink-0">
-          <h1 className="text-xl font-semibold leading-tight">Genes</h1>
-          {explorer.showResults ? null : <p className="text-sm text-muted-foreground">{DESCRIPTION}</p>}
+        <div className="flex shrink-0 items-start justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-semibold leading-tight">Genes</h1>
+            {explorer.showResults ? null : <p className="text-sm text-muted-foreground">{DESCRIPTION}</p>}
+          </div>
+          {/* With results, the Get sequences button carries the downloads. Without genes it is the only way to them. */}
+          {explorer.showResults ? <ResumeJobs /> : <GenesJobsButton />}
         </div>
 
         <section

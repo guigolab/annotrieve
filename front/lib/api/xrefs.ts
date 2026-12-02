@@ -551,6 +551,34 @@ export function getDownloadStatus(id: string, init?: RequestInit): Promise<Downl
   return xrefsGet<DownloadStatus>(`/downloads/${encodeURIComponent(id)}`, undefined, init)
 }
 
+/** A failure that says nothing about the download itself: the network, or a busy server. */
+function isTransient(err: unknown): boolean {
+  if (err instanceof XrefsApiError) return [429, 502, 503, 504].includes(err.status)
+  // A busy server's 503 carries no CORS headers, so the browser reports it as a network error.
+  return err instanceof TypeError
+}
+
+/**
+ * The status, asked again when the network or a busy server fails it: a download that takes
+ * minutes must not be lost to one hiccup of the polling. A 404 or a failed download still throws.
+ */
+export async function getDownloadStatusPatient(id: string, signal?: AbortSignal, tries = 8): Promise<DownloadStatus> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await getDownloadStatus(id, { signal })
+    } catch (err) {
+      if ((err as { name?: string }).name === "AbortError" || !isTransient(err) || attempt >= tries) throw err
+      const wait = err instanceof XrefsApiError && err.retryAfter ? err.retryAfter * 1000 : Math.min(2000 * attempt, 10000)
+      await sleep(wait, signal)
+    }
+  }
+}
+
+/** `POST /downloads`: ask for a download. An equal request returns the one that exists. */
+export function submitDownload(body: DownloadBody, init?: RequestInit): Promise<DownloadStatus> {
+  return xrefsPost<DownloadStatus>("/downloads", body, init)
+}
+
 /**
  * Follow a download that already exists (queued or running, perhaps started on an earlier visit)
  * until it is done. Does not fetch the file. A failed download throws, like {@link requestDownload};
@@ -561,11 +589,11 @@ export async function watchDownload(
   options: Pick<RequestDownloadOptions, "onProgress" | "signal" | "pollMs"> = {},
 ): Promise<DownloadStatus> {
   const { signal, onProgress, pollMs = 2000 } = options
-  let status = await getDownloadStatus(id, { signal })
+  let status = await getDownloadStatusPatient(id, signal)
   onProgress?.(status)
   while (status.state === "queued" || status.state === "running") {
     await sleep(pollMs, signal)
-    status = await getDownloadStatus(id, { signal })
+    status = await getDownloadStatusPatient(id, signal)
     onProgress?.(status)
   }
   if (status.state === "failed") {
@@ -602,11 +630,7 @@ export async function requestDownload(
   try {
     while (status.state === "queued" || status.state === "running") {
       await sleep(pollMs, signal)
-      status = await xrefsGet<DownloadStatus>(
-        `/downloads/${encodeURIComponent(id)}`,
-        undefined,
-        { signal },
-      )
+      status = await getDownloadStatusPatient(id, signal)
       onProgress?.(status)
     }
   } catch (err) {

@@ -83,6 +83,7 @@ function deps(over: Partial<Deps> = {}, storage = new MemoryStorage()): Deps {
   return {
     request: async () => RESULT,
     save: () => {},
+    submit: async () => status({ id: "again" }),
     watch: async () => status({ state: "done", n_sequences: 3, n_skipped: 1, links: { self: "/s", report: "/r" } }),
     status: async () => status({ state: "done" }),
     cancelOnServer: async () => {},
@@ -247,6 +248,47 @@ describe("remembering jobs", () => {
     await tick()
     const byKey = Object.fromEntries(store.getState().jobs.map((j) => [j.key, j.job.phase]))
     assert.deepEqual(byKey, { a: "done", c: "error" })
+  })
+
+  it("remembers a job before the server has answered, and sends it again on resume", async () => {
+    const storage = new MemoryStorage()
+    // The page closed while the server was still counting: no id was ever received.
+    const first = createDownloadJobStore(deps({ request: () => new Promise(() => {}) }, storage))
+    void first.getState().start(BODY, "slow one")
+    assert.equal(JSON.parse(storage.getItem(JOBS_STORAGE_KEY)!)[0].downloadId, null)
+
+    const asked: DownloadBody[] = []
+    const second = createDownloadJobStore(
+      deps({ submit: async (b) => (asked.push(b), status({ id: "again" })) }, storage),
+    )
+    second.getState().resume()
+    await tick()
+    await tick()
+    await tick()
+    assert.equal(asked.length, 1)
+    const rec = second.getState().jobs[0]
+    assert.equal(rec.downloadId, "again")
+    assert.equal(rec.job.phase, "done")
+  })
+
+  it("keeps a failed job across a reload until it is removed", async () => {
+    const storage = new MemoryStorage()
+    const first = createDownloadJobStore(
+      deps(
+        {
+          request: async () => {
+            throw new XrefsApiError("full", 503, { code: "downloads_queue_full", message: "full" })
+          },
+        },
+        storage,
+      ),
+    )
+    await first.getState().start(BODY, "X")
+    const second = createDownloadJobStore(deps({}, storage))
+    second.getState().resume()
+    assert.equal(second.getState().jobs[0].job.phase, "error")
+    second.getState().dismiss()
+    assert.equal(storage.getItem(JOBS_STORAGE_KEY), null)
   })
 
   it("ignores broken storage", () => {

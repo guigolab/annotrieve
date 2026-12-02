@@ -6,6 +6,7 @@ import {
   downloadReportUrl,
   getDownloadStatus,
   requestDownload,
+  submitDownload,
   watchDownload,
   XrefsApiError,
   type RequestDownloadOptions,
@@ -130,7 +131,10 @@ interface StoredJob {
   label: string
   body: DownloadBody
   createdAt: number
-  downloadId: string
+  /** Null while the server had not answered yet: the request is sent again on resume (an equal one returns the same download). */
+  downloadId: string | null
+  /** Set when it failed: kept so a reload does not hide that it did. */
+  error?: string | null
   /** Present once the job finished unseen: the file waits on the server. */
   ready: null | {
     filename: string
@@ -149,6 +153,8 @@ const NOT_ON_SERVER = "The server no longer has this download. Run it again."
 interface DownloadJobDeps {
   request: (body: DownloadBody, options: RequestDownloadOptions) => Promise<SequencesDownload>
   save: (blob: Blob, filename: string) => void
+  /** Send the request again, to get the id of a download that may already exist. */
+  submit: (body: DownloadBody) => Promise<DownloadStatus>
   /** Follow an existing download to its end without fetching the file. */
   watch: (id: string, options: { signal?: AbortSignal; onProgress?: (s: DownloadStatus) => void }) => Promise<DownloadStatus>
   status: (id: string) => Promise<DownloadStatus>
@@ -198,17 +204,13 @@ const bodyId = (b: DownloadBody) => JSON.stringify(b)
 function serialise(jobs: readonly JobRecord[]): StoredJob[] {
   const out: StoredJob[] = []
   for (const r of jobs) {
-    if (!r.downloadId) continue
+    const base = { key: r.key, label: r.label, body: r.body, createdAt: r.createdAt, downloadId: r.downloadId }
     const { job } = r
     if (job.phase === "active") {
-      out.push({ key: r.key, label: r.label, body: r.body, createdAt: r.createdAt, downloadId: r.downloadId, ready: null })
-    } else if (job.phase === "done" && job.fileUrl) {
+      out.push({ ...base, ready: null })
+    } else if (job.phase === "done" && job.fileUrl && r.downloadId) {
       out.push({
-        key: r.key,
-        label: r.label,
-        body: r.body,
-        createdAt: r.createdAt,
-        downloadId: r.downloadId,
+        ...base,
         ready: {
           filename: job.filename,
           sequenceCount: job.sequenceCount,
@@ -217,6 +219,8 @@ function serialise(jobs: readonly JobRecord[]): StoredJob[] {
           expiresAt: job.expiresAt ?? null,
         },
       })
+    } else if (job.phase === "error") {
+      out.push({ ...base, error: job.message, ready: null })
     }
   }
   return out
@@ -229,7 +233,7 @@ function parseStored(raw: string | null): StoredJob[] {
     if (!Array.isArray(data)) return []
     return data.filter(
       (j): j is StoredJob =>
-        j != null && typeof j === "object" && typeof j.key === "string" && typeof j.downloadId === "string" && typeof j.body === "object",
+        j != null && typeof j === "object" && typeof j.key === "string" && (j.downloadId === null || typeof j.downloadId === "string") && typeof j.body === "object",
     )
   } catch {
     return []
@@ -306,6 +310,24 @@ export function createDownloadJobStore(deps: DownloadJobDeps) {
         .finally(() => {
           if (ctrls.get(record.key) === ctrl) ctrls.delete(record.key)
         })
+    }
+
+    /** A job whose id never reached us (the page closed while the server was still counting). */
+    const resubmit = async (record: JobRecord) => {
+      const ctrl = new AbortController()
+      ctrls.set(record.key, ctrl)
+      try {
+        const status = await deps.submit(record.body)
+        if (ctrl.signal.aborted) return
+        const next = { ...record, downloadId: status.id }
+        patch(record.key, { downloadId: status.id })
+        follow(next)
+      } catch (err) {
+        if (ctrl.signal.aborted) return
+        patch(record.key, { job: { phase: "error", message: downloadErrorMessage(err) } })
+      } finally {
+        if (ctrls.get(record.key) === ctrl) ctrls.delete(record.key)
+      }
     }
 
     return {
@@ -392,40 +414,32 @@ export function createDownloadJobStore(deps: DownloadJobDeps) {
           stored = []
         }
         const nowS = deps.now() / 1000
-        const known = new Set(get().jobs.map((j) => j.downloadId))
+        const known = new Set(get().jobs.map((j) => j.key))
         const records: JobRecord[] = []
         for (const s of stored) {
-          if (known.has(s.downloadId)) continue
-          if (s.ready) {
+          if (known.has(s.key)) continue
+          const base = { key: s.key, label: s.label, body: s.body, createdAt: s.createdAt, downloadId: s.downloadId }
+          const age = nowS - s.createdAt / 1000
+          if (s.ready && s.downloadId) {
             if (s.ready.expiresAt && s.ready.expiresAt < nowS) continue
-            records.push({
-              key: s.key,
-              label: s.label,
-              body: s.body,
-              createdAt: s.createdAt,
-              downloadId: s.downloadId,
-              job: { phase: "done", ...s.ready, fileUrl: deps.fileUrl(s.downloadId) },
-            })
-          } else if (nowS - s.createdAt / 1000 < ACTIVE_MAX_AGE_S) {
-            records.push({
-              key: s.key,
-              label: s.label,
-              body: s.body,
-              createdAt: s.createdAt,
-              downloadId: s.downloadId,
-              job: { phase: "active", step: "queued", status: null },
-            })
+            records.push({ ...base, job: { phase: "done", ...s.ready, fileUrl: deps.fileUrl(s.downloadId) } })
+          } else if (s.error) {
+            if (age < ACTIVE_MAX_AGE_S) records.push({ ...base, job: { phase: "error", message: s.error } })
+          } else if (age < ACTIVE_MAX_AGE_S) {
+            records.push({ ...base, job: { phase: "active", step: s.downloadId ? "queued" : "starting", status: null } })
           }
         }
         if (!records.length) return
         records.sort((a, b) => b.createdAt - a.createdAt)
         commit([...get().jobs, ...records])
         for (const r of records) {
-          if (r.job.phase === "active") follow(r)
-          else {
-            // A file that was fetched in the meantime (or removed) is no longer there to link to.
+          if (r.job.phase === "active") {
+            if (r.downloadId) follow(r)
+            else void resubmit(r)
+          } else if (r.job.phase === "done" && r.downloadId) {
+            // A file that was removed in the meantime is no longer there to link to.
             deps
-              .status(r.downloadId!)
+              .status(r.downloadId)
               .then((status) => {
                 const cur = get().jobs.find((j) => j.key === r.key)
                 if (cur?.job.phase === "done" && status.expires_at) patch(r.key, { job: { ...cur.job, expiresAt: status.expires_at } })
@@ -448,6 +462,7 @@ function failureText(err: unknown): string {
 export const useDownloadJob = createDownloadJobStore({
   request: requestDownload,
   save: triggerBlobDownload,
+  submit: (body) => submitDownload(body),
   watch: (id, options) => watchDownload(id, options),
   status: (id) => getDownloadStatus(id),
   cancelOnServer: cancelDownload,

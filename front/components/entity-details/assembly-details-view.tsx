@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation"
 import { Card, Button, LoadingSpinner, NotFound } from "@/components/ui"
 import { ExternalLink, Download, ArrowLeft } from "lucide-react"
 import { getAssembly } from "@/lib/api/assemblies"
-import { assemblyHasChromosomesFile } from "@/lib/api/files"
+import { assemblyHasBrowserSequences, assemblyHasChromosomesFile } from "@/lib/api/files"
 import type { AssemblyRecord } from "@/lib/api/types"
 import { ChromosomeViewer } from "@/components/chromosome-viewer"
 import Link from "next/link"
@@ -24,6 +24,7 @@ export function AssemblyDetailsView({ accession: accessionProp, onClose }: Assem
     const [assembly, setAssembly] = useState<AssemblyRecord | null>(null)
     const [isLoading, setIsLoading] = useState(true)
     const [hasChromosomes, setHasChromosomes] = useState(false)
+    const [hasBrowserSequences, setHasBrowserSequences] = useState(false)
 
     const handleClose = () => {
         onClose()
@@ -56,6 +57,7 @@ export function AssemblyDetailsView({ accession: accessionProp, onClose }: Assem
     useEffect(() => {
         if (!assembly?.taxid || !assembly?.assembly_accession) {
             setHasChromosomes(false)
+            setHasBrowserSequences(false)
             return
         }
         let cancelled = false
@@ -65,6 +67,13 @@ export function AssemblyDetailsView({ accession: accessionProp, onClose }: Assem
             assembly.paired_assembly_accession,
         ).then((ok) => {
             if (!cancelled) setHasChromosomes(ok)
+        })
+        assemblyHasBrowserSequences(
+            assembly.taxid,
+            assembly.assembly_accession,
+            assembly.paired_assembly_accession,
+        ).then((ok) => {
+            if (!cancelled) setHasBrowserSequences(ok)
         })
         return () => { cancelled = true }
     }, [assembly?.taxid, assembly?.assembly_accession, assembly?.paired_assembly_accession])
@@ -162,8 +171,8 @@ export function AssemblyDetailsView({ accession: accessionProp, onClose }: Assem
     }
 
     const hasRefseqCategory = (assembly as any).refseq_category
-    const assemblyLevelValue = ((assembly as any).assembly_level || "").toString()
-    const canShowGenomeBrowserButton = ["chromosome", "complete genome"].includes(assemblyLevelValue.toLowerCase())
+    // chromosomes.json (chromosome-level) or a stored assembly report (any level)
+    const canShowGenomeBrowserButton = hasBrowserSequences
     const breadcrumbLineage = assembly.organism_name
         ? [{ label: assembly.organism_name, href: `/taxonomy/?taxon=${assembly.taxid}` }]
         : []

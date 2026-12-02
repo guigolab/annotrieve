@@ -56,5 +56,5 @@ export function getChrAliases(accession: string) {
   return apiGet<string>(`/assemblies/${encodeURIComponent(accession)}/chr_aliases`)
 }
 
-export { chromosomesFileUrl, chrAliasesFileUrl, fetchChromosomesFromFiles, assemblyHasChromosomesFile, headFile } from './files'
+export { chromosomesFileUrl, chrAliasesFileUrl, fetchChromosomesFromFiles, assemblyHasChromosomesFile, assemblyHasBrowserSequences, loadBrowserSequences, fetchSequencesFromApi, headFile } from './files'
 export type { ChromosomeFileRow } from './files'

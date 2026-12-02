@@ -7,7 +7,7 @@ import {
   ViewModel,
 } from '@jbrowse/react-linear-genome-view2'
 import { getAssembly } from '@/lib/api/assemblies'
-import { fetchChromosomesFromFiles, resolveChrAliasesFileUrl } from '@/lib/api/files'
+import { loadBrowserSequences } from '@/lib/api/files'
 import { getFilesBase, joinUrl } from '@/lib/config/env'
 import type { AnnotationRecord } from '@/lib/api/types'
 import { distributeEmbeddedTrackHeights } from '@/lib/jbrowse-viewport'
@@ -62,6 +62,8 @@ function JBrowseLinearGenomeViewComponent({
   const [viewState, setViewState] = useState<ViewModel>()
   const [chromosomes, setChromosomes] = useState<any[]>([])
   const [chrAliasesUri, setChrAliasesUri] = useState<string | null>(null)
+  // set only when the list is capped (assembly without chromosomes.json): number of sequences it has
+  const [sequencesTotal, setSequencesTotal] = useState<number | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const containerRef = useRef<HTMLDivElement>(null)
   const [containerHeight, setContainerHeight] = useState(0)
@@ -120,21 +122,21 @@ function JBrowseLinearGenomeViewComponent({
             paired = undefined
           }
         }
-        const rows = await fetchChromosomesFromFiles(taxid, accession, paired)
+        const loaded = await loadBrowserSequences(taxid, accession, paired)
         if (cancelled) return
-        const chromosomeResults = rows.map((row) => ({
+        const chromosomeResults = loaded.rows.map((row) => ({
+          ref_name: row.ref_name,
           chr_name: row.chr_name,
           sequence_name: row.sequence_name,
           ucsc_style_name: row.ucsc_style_name,
           genbank_accession: row.genbank_accession,
           refseq_accession: row.refseq_accession,
-          sequence_id: row.chr_name || row.sequence_name,
+          sequence_id: row.ref_name || row.chr_name || row.sequence_name,
           length: row.length,
         }))
         setChromosomes(chromosomeResults)
-        setChrAliasesUri(
-          await resolveChrAliasesFileUrl(taxid, accession, paired ?? undefined),
-        )
+        setSequencesTotal(loaded.source === 'api' ? loaded.total : null)
+        setChrAliasesUri(loaded.aliasesUri)
       } catch (error) {
         console.error('Error fetching JBrowse data:', error)
         setChrAliasesUri(null)
@@ -193,6 +195,7 @@ function JBrowseLinearGenomeViewComponent({
     return Object.fromEntries(
       chromosomes.map((chromosome) => {
         const refName =
+          chromosome.ref_name ||
           chromosome.chr_name ||
           chromosome.ucsc_style_name ||
           chromosome.sequence_name ||
@@ -243,6 +246,7 @@ function JBrowseLinearGenomeViewComponent({
     // Get the first chromosome for default location
     const firstChromosome = chromosomes[0]
     const defaultRefName =
+      firstChromosome?.ref_name ||
       firstChromosome?.chr_name ||
       firstChromosome?.sequence_name ||
       firstChromosome?.sequence_id
@@ -314,6 +318,15 @@ function JBrowseLinearGenomeViewComponent({
               Some genome browser features do not work for RefSeq assemblies because FASTA is fetched via the GenBank (INSDC) plugin.
             </p>
           </div>
+        </div>
+      )}
+      {!showLoading && sequencesTotal !== null && sequencesTotal > chromosomes.length && (
+        <div className="shrink-0 flex items-start gap-3 p-3 mx-3 mt-3 bg-muted/50 border rounded-lg">
+          <AlertCircle className="h-5 w-5 text-muted-foreground mt-0.5 flex-shrink-0" />
+          <p className="text-sm text-muted-foreground">
+            This assembly is not assembled into chromosomes. Showing its {chromosomes.length.toLocaleString()} longest
+            sequences out of {sequencesTotal.toLocaleString()}.
+          </p>
         </div>
       )}
       <div ref={containerRef} className="relative flex-1 min-h-0 w-full">

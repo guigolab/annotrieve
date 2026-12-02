@@ -1,4 +1,5 @@
-import { getFilesBase, joinUrl } from '@/lib/config/env'
+import { getApiBase, getFilesBase, joinUrl } from '@/lib/config/env'
+import { apiGet } from './base'
 
 export async function headFile(url: string): Promise<boolean> {
   try {
@@ -31,6 +32,8 @@ export interface ChromosomeFileRow {
   refseq_accession?: string
   sequence_role?: string
   length?: number
+  /** Name the browser and the alias file use (set by /assemblies/{acc}/sequences). */
+  ref_name?: string
 }
 
 export async function fetchChromosomesFromFiles(
@@ -80,4 +83,95 @@ export async function assemblyHasChromosomesFile(
     return headFile(chromosomesFileUrl(taxid, pairedAccession))
   }
   return false
+}
+
+
+/** Sequences shown in the genome browser when an assembly has no chromosomes.json. */
+export const BROWSER_SEQUENCES_LIMIT = 50
+
+export interface SequencesPage {
+  total: number
+  offset: number
+  limit: number
+  results: ChromosomeFileRow[]
+}
+
+function sequencesApiPath(assemblyAccession: string): string {
+  return `/assemblies/${encodeURIComponent(assemblyAccession)}/sequences`
+}
+
+/** Alias TSV (JBrowse RefNameAliasAdapter) for the same page of API sequences. */
+export function sequencesAliasesApiUrl(
+  assemblyAccession: string,
+  offset = 0,
+  limit = BROWSER_SEQUENCES_LIMIT,
+): string {
+  return `${joinUrl(getApiBase(), `${sequencesApiPath(assemblyAccession)}/aliases`)}?offset=${offset}&limit=${limit}`
+}
+
+/** Longest-first page of the assembly's sequences, read by the API from its stored report. */
+export function fetchSequencesFromApi(
+  assemblyAccession: string,
+  offset = 0,
+  limit = BROWSER_SEQUENCES_LIMIT,
+): Promise<SequencesPage> {
+  return apiGet<SequencesPage>(sequencesApiPath(assemblyAccession), { offset, limit })
+}
+
+export interface BrowserSequences {
+  rows: ChromosomeFileRow[]
+  /** Number of sequences the assembly has (rows.length when everything is shown). */
+  total: number
+  aliasesUri: string
+  source: 'file' | 'api'
+}
+
+/**
+ * Sequences for the genome browser: chromosomes.json when the assembly has it (chromosome-level
+ * assemblies), else the longest sequences straight from the assembly report via the API.
+ */
+export async function loadBrowserSequences(
+  taxid: string,
+  assemblyAccession: string,
+  pairedAccession?: string | null,
+): Promise<BrowserSequences> {
+  try {
+    const rows = await fetchChromosomesFromFiles(taxid, assemblyAccession, pairedAccession)
+    if (rows.length > 0) {
+      return {
+        rows,
+        total: rows.length,
+        aliasesUri: await resolveChrAliasesFileUrl(taxid, assemblyAccession, pairedAccession),
+        source: 'file',
+      }
+    }
+  } catch {
+    // no chromosomes.json: scaffold/contig-level assembly, fall back to the report
+  }
+  const page = await fetchSequencesFromApi(assemblyAccession, 0, BROWSER_SEQUENCES_LIMIT)
+  if (!page.results.length) {
+    throw new Error(`No sequences available for ${assemblyAccession}`)
+  }
+  return {
+    rows: page.results,
+    total: page.total,
+    aliasesUri: sequencesAliasesApiUrl(assemblyAccession, 0, BROWSER_SEQUENCES_LIMIT),
+    source: 'api',
+  }
+}
+
+/** True when the genome browser can show the assembly: chromosomes.json or a stored report. */
+export async function assemblyHasBrowserSequences(
+  taxid: string,
+  assemblyAccession: string,
+  pairedAccession?: string | null,
+): Promise<boolean> {
+  if (await assemblyHasChromosomesFile(taxid, assemblyAccession, pairedAccession)) {
+    return true
+  }
+  try {
+    return (await fetchSequencesFromApi(assemblyAccession, 0, 1)).total > 0
+  } catch {
+    return false
+  }
 }

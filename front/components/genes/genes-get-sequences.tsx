@@ -122,6 +122,8 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
   const lowerBound = counted == null || counted.kind !== "exact"
   const over = estimate.data ? estimate.data.over_limit || !estimate.data.complete : localCount > MAX_FASTA_SEQUENCES
   const skipped = counted ? skippedNote(counted) : null
+  // The server's own count, once it is exact, replaces the list's estimate for the chosen scope.
+  const exactHere = counted?.kind === "exact" && !over
   // The quota is charged on the larger of genes and sequences; only an exact count says which.
   const quotaNote = useFastaQuotaNote(open && idle, over || counted?.kind !== "exact" ? null : Math.max(count, estimate.data?.n_genes ?? 0))
 
@@ -196,11 +198,7 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
 
   return (
     <>
-      <GetSequencesButton
-        count={ready ? scopes.listed.sequences : null}
-        disabled={!ready}
-        onClick={() => openDrawer("listed")}
-      />
+      <GetSequencesButton disabled={!ready} onClick={() => openDrawer("listed")} />
       <Sheet open={open} onOpenChange={(o) => (o ? openDrawer() : closeDrawer())}>
         <SheetContent side="right" className="w-full gap-0 p-0 sm:max-w-[480px]">
           <SheetHeader className="space-y-1 border-b border-border px-5 py-4 pr-12">
@@ -291,7 +289,7 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                 <section className="space-y-2" aria-label="Annotations">
                   <p className="flex items-baseline justify-between text-xs font-medium" id="ds-scope-label">
                     <span>Annotations</span>
-                    <span className="font-normal text-muted-foreground">Sequences, estimated</span>
+                    <span className="font-normal text-muted-foreground">Sequences</span>
                   </p>
                   <div role="radiogroup" aria-labelledby="ds-scope-label" className="space-y-1.5">
                     {options.map((o) => {
@@ -318,7 +316,16 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                             <span className="block text-xs leading-snug text-muted-foreground">{o.detail}</span>
                           </span>
                           {o.sequences != null ? (
-                            <span className="shrink-0 pt-0.5 text-sm tabular-nums">{o.sequences.toLocaleString()}</span>
+                            exactHere && on ? (
+                              <span className="shrink-0 pt-0.5 text-sm tabular-nums">{counted!.n.toLocaleString()}</span>
+                            ) : (
+                              <span
+                                className="shrink-0 pt-0.5 text-sm tabular-nums text-muted-foreground"
+                                title="One sequence per gene name and annotation. A name with several copies gives more."
+                              >
+                                at least {o.sequences.toLocaleString()}
+                              </span>
+                            )
                           ) : null}
                         </label>
                       )
@@ -371,7 +378,9 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                       ? "Counting…"
                       : estimate.error
                         ? "Count failed"
-                        : counted && !over
+                        : over
+                          ? `Over ${MAX_FASTA_SEQUENCES.toLocaleString()} sequences`
+                          : counted
                           ? formatSequenceCount(counted)
                           : `${lowerBound && !over ? "at least " : ""}${count.toLocaleString()} sequence${count === 1 && !lowerBound ? "" : "s"}`}
                   </span>
@@ -444,11 +453,9 @@ function RunAgain() {
 
 /** The page's primary button. It shows the job's progress while a download runs. */
 function GetSequencesButton({
-  count,
   disabled,
   onClick,
 }: {
-  count: number | null
   disabled: boolean
   onClick: () => void
 }) {
@@ -486,10 +493,7 @@ function GetSequencesButton({
         {busy || saved || failed ? (
           <span>{view.label}</span>
         ) : (
-          <span>
-            Get sequences
-            {count != null ? <span className="ml-1.5 font-normal opacity-80 tabular-nums">· {count.toLocaleString()}</span> : null}
-          </span>
+          <span>Get sequences</span>
         )}
       </span>
     </Button>

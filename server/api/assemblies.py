@@ -58,6 +58,56 @@ async def resolve_sequence_aliases(
     }
 
 
+@router.get("/assemblies/{assembly_accession}/sequences")
+async def get_assembly_sequences(
+    assembly_accession: str,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(assemblies_service.DEFAULT_SEQUENCES_LIMIT, ge=1, le=assemblies_service.MAX_SEQUENCES_LIMIT),
+    role: Optional[str] = Query(None, description="Comma-separated Sequence-Roles to keep, e.g. assembled-molecule"),
+):
+    """
+    Sequences of the assembly (chromosomes, scaffolds, contigs...), longest first, read from the
+    stored assembly report. Fallback for assemblies without chromosomes.json.
+    """
+    return assemblies_service.get_report_sequences(assembly_accession, offset, limit, role)
+
+
+@router.get("/assemblies/{assembly_accession}/sequences/aliases")
+async def get_assembly_sequences_aliases(
+    assembly_accession: str,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(assemblies_service.DEFAULT_SEQUENCES_LIMIT, ge=1, le=assemblies_service.MAX_SEQUENCES_LIMIT),
+    role: Optional[str] = Query(None, description="Comma-separated Sequence-Roles to keep"),
+):
+    """Alias TSV (JBrowse RefNameAliasAdapter) for the same page of sequences."""
+    return assemblies_service.get_report_sequences_aliases(assembly_accession, offset, limit, role)
+
+
+@router.get("/assemblies/{assembly_accession}/sequences/seqids")
+async def get_assembly_sequences_seqids(
+    assembly_accession: str,
+    annotation_ids: str = Query(..., description="Comma-separated annotation ids (md5), max 100"),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(assemblies_service.DEFAULT_SEQUENCES_LIMIT, ge=1, le=assemblies_service.MAX_SEQUENCES_LIMIT),
+    role: Optional[str] = Query(None, description="Comma-separated Sequence-Roles to keep"),
+    format: str = Query("json", pattern="^(json|tsv)$"),
+):
+    """
+    For the displayed page of sequences (same offset/limit/role as /sequences), the seqid each
+    annotation's GFF uses for each sequence. Only the displayed sequences are resolved, so the
+    cost follows the page size, not the number of sequences or contigs. format=tsv returns the
+    alias file for the genome browser: refName, its aliases, then the GFF seqids.
+    """
+    return assemblies_service.get_sequences_seqids(
+        assembly_accession,
+        annotation_ids.split(","),
+        offset,
+        limit,
+        role,
+        as_tsv=(format == "tsv"),
+    )
+
+
 @router.get("/assemblies/{assembly_accession}")
 async def get_assembly(assembly_accession: str):
     return assemblies_service.get_assembly(assembly_accession).to_mongo().to_dict()

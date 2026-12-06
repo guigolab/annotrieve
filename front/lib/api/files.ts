@@ -175,3 +175,58 @@ export async function assemblyHasBrowserSequences(
     return false
   }
 }
+
+/** The API takes at most this many annotation ids (and returns at most this many sequences). */
+export const MAX_SEQIDS_ANNOTATIONS = 100
+const MAX_SEQIDS_SEQUENCES = 1000
+
+/**
+ * Alias TSV for the sequences on screen that also names, for every annotation, the seqid its GFF
+ * uses for each sequence. Same page (offset, limit, role) as /sequences.
+ */
+export function sequencesSeqidsApiUrl(
+  assemblyAccession: string,
+  annotationIds: string[],
+  opts: { offset?: number; limit?: number; role?: string } = {},
+): string {
+  const params = new URLSearchParams({
+    annotation_ids: annotationIds.join(','),
+    offset: String(opts.offset ?? 0),
+    limit: String(opts.limit ?? BROWSER_SEQUENCES_LIMIT),
+    format: 'tsv',
+  })
+  if (opts.role) params.set('role', opts.role)
+  return `${joinUrl(getApiBase(), `${sequencesApiPath(assemblyAccession)}/seqids`)}?${params.toString()}`
+}
+
+/**
+ * Alias file for the genome browser, resolving the seqids of every annotation's GFF against the
+ * sequences on screen. Only the displayed sequences are resolved (cost follows the page size).
+ * Falls back to the sequences' own alias file when the resolution is unavailable, so the browser
+ * never ends up with fewer aliases than before.
+ */
+export async function resolveBrowserAliasesUri(
+  loaded: BrowserSequences,
+  assemblyAccession: string,
+  annotationIds: string[],
+): Promise<string> {
+  const ids = Array.from(new Set(annotationIds.filter(Boolean))).slice(0, MAX_SEQIDS_ANNOTATIONS)
+  if (!ids.length || !loaded.rows.length || loaded.rows.length > MAX_SEQIDS_SEQUENCES) {
+    return loaded.aliasesUri
+  }
+  // chromosomes.json lists the assembled molecules, the API fallback the longest sequences
+  const url =
+    loaded.source === 'file'
+      ? sequencesSeqidsApiUrl(assemblyAccession, ids, {
+          limit: loaded.rows.length,
+          role: 'assembled-molecule',
+        })
+      : sequencesSeqidsApiUrl(assemblyAccession, ids, { limit: loaded.rows.length })
+  try {
+    const response = await fetch(url)
+    // the body is read by the browser from its HTTP cache when JBrowse requests the same url
+    return response.ok ? url : loaded.aliasesUri
+  } catch {
+    return loaded.aliasesUri
+  }
+}

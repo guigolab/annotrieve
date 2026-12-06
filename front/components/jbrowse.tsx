@@ -7,7 +7,7 @@ import {
   ViewModel,
 } from '@jbrowse/react-linear-genome-view2'
 import { getAssembly } from '@/lib/api/assemblies'
-import { loadBrowserSequences } from '@/lib/api/files'
+import { loadBrowserSequences, resolveBrowserAliasesUri } from '@/lib/api/files'
 import { getFilesBase, joinUrl } from '@/lib/config/env'
 import type { AnnotationRecord } from '@/lib/api/types'
 import { distributeEmbeddedTrackHeights } from '@/lib/jbrowse-viewport'
@@ -134,9 +134,17 @@ function JBrowseLinearGenomeViewComponent({
           sequence_id: row.ref_name || row.chr_name || row.sequence_name,
           length: row.length,
         }))
+        // aliases that also name each GFF's seqid for the displayed sequences (falls back to the plain file)
+        const aliasesUri = await resolveBrowserAliasesUri(
+          loaded,
+          accession,
+          annotations.map((a) => a.annotation_id),
+        )
+        if (cancelled) return
+        // set together so the view is built once, with its aliases
         setChromosomes(chromosomeResults)
         setSequencesTotal(loaded.source === 'api' ? loaded.total : null)
-        setChrAliasesUri(loaded.aliasesUri)
+        setChrAliasesUri(aliasesUri)
       } catch (error) {
         console.error('Error fetching JBrowse data:', error)
         setChrAliasesUri(null)

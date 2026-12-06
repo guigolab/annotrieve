@@ -7,6 +7,7 @@ import { Download } from "lucide-react"
 import {
   FastaJobPanel,
   SequenceOptions,
+  NcbiKeyField,
   useFastaQuotaNote,
 } from "@/components/genes/genes-download-parts"
 import { DownloadItem, GenesDownloadButton } from "@/components/genes/genes-view-actions"
@@ -51,6 +52,7 @@ export function GenesSelectionDownload() {
         what="One sequence per selected model, from the transcript drawn for it."
       >
         <SequenceOptions value={seq} onChange={setSeq} idPrefix="sel-seq" />
+        <NcbiKeyField idPrefix="sel" />
         <p className="text-xs text-muted-foreground">
           {estimate.isFetching
             ? "Counting sequences…"

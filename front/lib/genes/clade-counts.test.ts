@@ -100,7 +100,7 @@ describe("describeViolin", () => {
     const cell: LengthCell = {
       n: 4102, nMulti: 330, mean: 21000, min: 1200, p5: 15000, p25: 18000, median: 19600, p75: 21000, p95: 30000, max: 90000, hist: [],
     }
-    const d = describeViolin({ clade: "Metazoa", gene: "TP53", cell, bimodal: false, few: false, canOpen: true })
+    const d = describeViolin({ clade: "Metazoa", gene: "TP53", cell, few: false, canOpen: true })
     assert.equal(d.primary, "Metazoa × TP53 · median 19.6 kb")
     assert.deepEqual(d.secondary.split("\n"), [
       "Middle half 18 kb – 21 kb · 5th–95th 15 kb – 30 kb",

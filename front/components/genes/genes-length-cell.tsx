@@ -6,7 +6,6 @@ import { AXIS_PAD } from "@/components/genes/genes-gene-axis"
 import { describeViolin } from "@/lib/genes/clade-counts"
 import {
   axisTicks,
-  isBimodal,
   logPosition,
   violinPath,
   VIOLIN_MIN_N,
@@ -43,8 +42,8 @@ function Empty({ gene, clade, width, height }: Pick<CellProps, "gene" | "clade" 
 
 /**
  * A violin on the gene's log axis: the length histogram mirrored around a centre line, the middle
- * half (p25–p75) as a dark bar, the median as a light tick, p5–p95 as a thin whisker. Amber when
- * the lengths form two size groups, the one mark drawn; the rest is in the tooltip.
+ * half (p25–p75) as a dark bar, the median as a light tick, p5–p95 as a thin whisker. The numbers
+ * are in the tooltip.
  */
 export const LengthViolinCell = memo(function LengthViolinCell(p: CellProps) {
   const { cell, axis, width, height, onOpen } = p
@@ -58,9 +57,8 @@ export const LengthViolinCell = memo(function LengthViolinCell(p: CellProps) {
   const mid = height / 2
   const w = width - AXIS_PAD * 2
   const x = (v: number) => AXIS_PAD + logPosition(v, axis.lo, axis.hi) * w
-  const bimodal = isBimodal(cell.hist)
   const few = cell.n < VIOLIN_MIN_N
-  const tip = describeViolin({ clade: p.clade, gene: p.gene, cell, bimodal, few, canOpen: Boolean(onOpen) })
+  const tip = describeViolin({ clade: p.clade, gene: p.gene, cell, few, canOpen: Boolean(onOpen) })
 
   const svg = (
     <svg width={width} height={height} aria-hidden className="block">
@@ -99,7 +97,7 @@ export const LengthViolinCell = memo(function LengthViolinCell(p: CellProps) {
 
   const className = cn(
     "relative shrink-0 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring",
-    bimodal ? "text-amber-600 dark:text-amber-400" : "text-primary",
+    "text-primary",
     onOpen && "cursor-pointer hover:bg-muted/50",
   )
   const label = `${tip.primary}. ${tip.secondary.replace(/\n/g, ". ")}`

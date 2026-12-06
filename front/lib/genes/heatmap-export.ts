@@ -40,8 +40,8 @@ const ROW_H = 34
 const TILE_H = 28
 const GAP = 4
 const BAR_W = 360
-const TOP = 88
-const FOOT = 52
+const TOP = 104
+const FOOT = 66
 
 function noun(unit: CountUnit) {
   return unit === "species" ? "species" : "annotations"
@@ -57,7 +57,9 @@ export function renderHeatmapSvg({ columns, rows, rowCounts, bases, unit, title,
   const stride = cellW + GAP
   const gridW = TAXON_W + (single ? BAR_W : columns.length * stride)
   const width = Math.max(560, 40 + gridW)
-  const bodyTop = TOP + headerH
+  // One gene has no colour legend, so its header starts higher.
+  const top = single ? 64 : TOP
+  const bodyTop = top + headerH
   const height = bodyTop + rows.length * ROW_H + FOOT
   const x0 = 20
   const geneX = (ci: number) => x0 + TAXON_W + ci * stride
@@ -67,29 +69,30 @@ export function renderHeatmapSvg({ columns, rows, rowCounts, bases, unit, title,
   const ly = 72
   if (!single) {
     parts.push(`<text x="${x0}" y="${ly}" font-size="11" fill="${INK_SOFT}">Tile: share of the clade's ${noun(unit)} whose GFF carries gene names</text>`)
-    const lx = x0 + 400
+    // A second line: a few genes make a narrow image, and one long line would be cut off.
+    const sy = ly + 18
+    const lx = x0
     ;[0.02, 0.1, 0.25, 0.5, 0.75, 1].forEach((f, i) => {
-      parts.push(`<rect x="${lx + i * 16}" y="${ly - 9}" width="16" height="10" fill="${interpolateHeatmapBlue(cellColorT(f * 100, 100) ?? 0)}"/>`)
+      parts.push(`<rect x="${lx + i * 16}" y="${sy - 9}" width="16" height="10" fill="${interpolateHeatmapBlue(cellColorT(f * 100, 100) ?? 0)}"/>`)
     })
-    parts.push(`<text x="${lx + 104}" y="${ly}" font-size="11" fill="${INK_FAINT}">few → all · outline: alias only</text>`)
+    parts.push(`<text x="${lx + 104}" y="${sy}" font-size="11" fill="${INK_FAINT}">few → all · outline: alias only</text>`)
   }
 
   // Header
-  const hb = TOP + headerH
-  parts.push(`<text x="${x0 + 4}" y="${hb - 8}" font-size="11" fill="${INK_SOFT}">Clade · with gene names / in Annotrieve</text>`)
+  parts.push(`<text x="${x0 + 4}" y="${bodyTop - 8}" font-size="11" fill="${INK_SOFT}">Clade · with gene names / in Annotrieve</text>`)
   columns.forEach((col, ci) => {
     if (single) return
     const label = truncateLabel(col.name.toUpperCase(), rotate ? 18 : Math.max(4, Math.floor((cellW - 4) / 7)))
     if (rotate) {
       const x = geneX(ci) + cellW / 2 + 4
-      const y = hb - 8
+      const y = bodyTop - 8
       parts.push(`<text x="${x}" y="${y}" font-family="${MONO}" font-size="11" font-weight="600" fill="${INK}" transform="rotate(-90 ${x} ${y})">${escapeXml(label)}</text>`)
     } else {
-      parts.push(`<text x="${geneX(ci) + cellW / 2}" y="${hb - 8}" font-family="${MONO}" font-size="11" font-weight="600" fill="${INK}" text-anchor="middle">${escapeXml(label)}</text>`)
+      parts.push(`<text x="${geneX(ci) + cellW / 2}" y="${bodyTop - 8}" font-family="${MONO}" font-size="11" font-weight="600" fill="${INK}" text-anchor="middle">${escapeXml(label)}</text>`)
     }
   })
   if (single) {
-    parts.push(`<text x="${geneX(0) + 4}" y="${hb - 8}" font-family="${MONO}" font-size="11" font-weight="600" fill="${INK}">${escapeXml(truncateLabel((columns[0]?.name ?? "").toUpperCase(), 32))}</text>`)
+    parts.push(`<text x="${geneX(0) + 4}" y="${bodyTop - 8}" font-family="${MONO}" font-size="11" font-weight="600" fill="${INK}">${escapeXml(truncateLabel((columns[0]?.name ?? "").toUpperCase(), 32))}</text>`)
   }
   parts.push(`<line x1="${x0}" y1="${bodyTop}" x2="${x0 + gridW}" y2="${bodyTop}" stroke="${RULE}"/>`)
 
@@ -110,7 +113,7 @@ export function renderHeatmapSvg({ columns, rows, rowCounts, bases, unit, title,
       const bx = geneX(0) + 4
       parts.push(`<rect x="${bx}" y="${mid - 5}" width="${track}" height="10" rx="5" fill="${BAND}" stroke="${RULE}"/>`)
       if (fill) parts.push(`<rect x="${bx}" y="${mid - 5}" width="${fill}" height="10" rx="5" fill="${ACCENT}"/>`)
-      parts.push(`<text x="${bx + track + 8}" y="${mid + 4}" font-size="11" fill="${INK_SOFT}"><tspan font-weight="600" fill="${INK}">${fmt(k)}</tspan> / ${fmt(base)} (${formatShare(k, base)})</text>`)
+      parts.push(`<text x="${bx + track + 8}" y="${mid + 4}" font-size="11" fill="${INK_SOFT}"><tspan font-weight="600" fill="${INK}">${fmt(k)}</tspan> / ${fmt(base)} (${escapeXml(formatShare(k, base))})</text>`)
       return
     }
     columns.forEach((_, ci) => {
@@ -120,7 +123,7 @@ export function renderHeatmapSvg({ columns, rows, rowCounts, bases, unit, title,
       const ty = y + (ROW_H - TILE_H) / 2
       if (k > 0) {
         parts.push(`<rect x="${x}" y="${ty}" width="${cellW}" height="${TILE_H}" rx="3" fill="${cellBackground(k, base) ?? BAND}"/>`)
-        parts.push(`<text x="${x + cellW / 2}" y="${mid + 4}" font-size="10" font-weight="600" fill="${cellTextIsDark(k, base) ? INK : "#ffffff"}" text-anchor="middle">${formatShare(k, base)}</text>`)
+        parts.push(`<text x="${x + cellW / 2}" y="${mid + 4}" font-size="10" font-weight="600" fill="${cellTextIsDark(k, base) ? INK : "#ffffff"}" text-anchor="middle">${escapeXml(formatShare(k, base))}</text>`)
       } else if (alias > 0) {
         parts.push(`<rect x="${x + 1}" y="${ty + 1}" width="${cellW - 2}" height="${TILE_H - 2}" rx="3" fill="none" stroke="${ACCENT}" stroke-width="2"/>`)
       } else if (unsearchable) {
@@ -132,10 +135,12 @@ export function renderHeatmapSvg({ columns, rows, rowCounts, bases, unit, title,
   })
 
   const fy = bodyTop + rows.length * ROW_H + 22
-  parts.push(
-    `<text x="${x0}" y="${fy}" font-size="11" fill="${INK_FAINT}">${escapeXml(`Name match, not orthology: symbols written in GFF files. Dot: not found as a symbol; dashed: no gene names in that clade's GFFs.`)}</text>`,
-    `</svg>`,
-  )
+  const notes = [
+    "Name match, not orthology: symbols written in GFF files.",
+    single ? `Bar: share of the clade's ${noun(unit)} whose GFF carries gene names.` : "Dot: not found as a symbol; dashed: no gene names in that clade's GFFs.",
+  ]
+  notes.forEach((note, i) => parts.push(`<text x="${x0}" y="${fy + i * 15}" font-size="11" fill="${INK_FAINT}">${escapeXml(note)}</text>`))
+  parts.push(`</svg>`)
   return parts.join("")
 }
 

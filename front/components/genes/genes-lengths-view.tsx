@@ -212,7 +212,7 @@ export function GenesLengthsView({
       </DownloadItem>
       <DownloadItem
         title="Length summary table"
-        what={`${(nRows * shown.length).toLocaleString()} rows, one per clade and gene: annotations, 5th, 25th, median, 75th, 95th percentile, min, max, mean (bp), share with several copies, two size groups.`}
+        what={`${(nRows * shown.length).toLocaleString()} rows, one per clade and gene: annotations, 5th, 25th, median, 75th, 95th percentile, min, max, mean (bp), share with several copies.`}
       >
         <FormatButtons formats={[{ id: "tsv", label: "TSV" }]} onPick={() => onTable()} />
       </DownloadItem>

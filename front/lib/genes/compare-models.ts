@@ -40,6 +40,8 @@ export function pinInputFromGene(
     geneEnd: gene.end,
     strand: gene.strand ?? ".",
     sourceGeneId: gene.source_gene_id ?? null,
+    featureType: gene.feature_type,
+    biotype: gene.biotype,
     // Matched only through an alias: no match came from the symbol namespace.
     viaAlias: Boolean(gene.matches?.length) && gene.matches!.every((m) => m.ns === "alias"),
   }
@@ -141,6 +143,8 @@ export function pinInputFromLocus(t: CompareTarget, row: LocusRow, fallbackName:
     geneEnd: row.end,
     strand: row.strand || ".",
     sourceGeneId: row.gene_id ?? null,
+    featureType: row.feature_type,
+    biotype: row.biotype,
     viaAlias: row.matched_via === "alias",
   }
 }

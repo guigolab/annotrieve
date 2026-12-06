@@ -96,3 +96,30 @@ describe("renderHeatmapSvg", () => {
     for (const c of many) assert.ok(out.includes(c.name), c.name)
   })
 })
+
+describe("renderHeatmapSvg with tiny shares", () => {
+  // formatShare writes "<1%": unescaped it ends the XML, and neither the SVG nor the PNG opens.
+  const tiny = [{ n: 5000, byName: [3, 1, 2] }]
+  const input = { rows: [rows[1]!], rowCounts: tiny, bases: [5696], unit: "annotations" as const, title: "Presence" }
+
+  for (const [name, cols] of [["several genes", columns], ["one gene", columns.slice(0, 1)]] as const) {
+    it(`escapes them with ${name}`, () => {
+      const svg = renderHeatmapSvg({ ...input, columns: [...cols] })
+      assert.ok(svg.includes("&lt;1%"))
+      assert.ok(!/<[0-9]/.test(svg))
+    })
+  }
+})
+
+describe("renderHeatmapSvg when narrow", () => {
+  // About 6px a character at 11px: no legend or footnote line may run past the image's edge.
+  for (const [name, cols] of [["several genes", columns], ["one gene", columns.slice(0, 1)]] as const) {
+    it(`keeps legend and footnotes inside with ${name}`, () => {
+      const svg = renderHeatmapSvg({ columns: [...cols], rows, rowCounts, bases, unit: "annotations", title: "t" })
+      const width = Number(svg.match(/viewBox="0 0 ([\d.]+)/)![1])
+      for (const m of svg.matchAll(/<text x="([\d.]+)" y="[\d.]+" font-size="11" fill="#94a3b8">([^<]*)</g)) {
+        assert.ok(Number(m[1]) + m[2]!.length * 6 <= width, m[2])
+      }
+    })
+  }
+})

@@ -5,7 +5,6 @@
 import {
   axisTicks,
   formatBp,
-  isBimodal,
   logPosition,
   violinPath,
   VIOLIN_MIN_N,
@@ -13,7 +12,6 @@ import {
 } from "@/lib/genes/lengths"
 import {
   ACCENT,
-  AMBER,
   BAND,
   drawRowLabel,
   escapeXml,
@@ -44,7 +42,7 @@ export function renderLengthsTsv({ columns, rows, cells }: LengthsExportInput): 
   const lines = [
     [
       "taxon_id", "taxon", "rank", "gene", "n_annotations", "p5", "p25", "median", "p75", "p95", "min", "max", "mean",
-      "share_several_copies", "two_size_groups",
+      "share_several_copies",
     ].join("\t"),
   ]
   rows.forEach((row, ri) => {
@@ -52,7 +50,7 @@ export function renderLengthsTsv({ columns, rows, cells }: LengthsExportInput): 
       const c = cells[ri]?.[ci]
       const head = [row.id, tsvCell(row.label), tsvCell(row.rank ?? ""), tsvCell(col.name)]
       if (!c) {
-        lines.push([...head, "0", "", "", "", "", "", "", "", "", "", ""].join("\t"))
+        lines.push([...head, "0", "", "", "", "", "", "", "", "", ""].join("\t"))
         return
       }
       lines.push(
@@ -61,7 +59,6 @@ export function renderLengthsTsv({ columns, rows, cells }: LengthsExportInput): 
           c.n,
           num(c.p5), num(c.p25), num(c.median), num(c.p75), num(c.p95), num(c.min), num(c.max), num(c.mean),
           c.n > 0 ? (c.nMulti / c.n).toFixed(4) : "0",
-          isBimodal(c.hist) ? "1" : "0",
         ].join("\t"),
       )
     })
@@ -75,7 +72,7 @@ const GAP = 6
 const ROW_H = 40
 const TOP = 70
 const HEAD_H = 46
-const FOOT = 52
+const FOOT = 66
 const PAD = 8
 
 /** The violin grid as an SVG, each column on its gene's axis (as the Scale set it). */
@@ -129,7 +126,7 @@ export function renderLengthsSvg({
         parts.push(`<circle cx="${colX(ci) + CELL_W / 2}" cy="${mid}" r="1.75" fill="${INK_FAINT}"/>`)
         return
       }
-      const color = isBimodal(c.hist) ? AMBER : ACCENT
+      const color = ACCENT
       const x = (v: number) => (left + logPosition(v, axis.lo, axis.hi) * plotW).toFixed(1)
       if (c.n < VIOLIN_MIN_N) {
         parts.push(
@@ -150,9 +147,12 @@ export function renderLengthsSvg({
   })
 
   const fy = bodyTop + rows.length * ROW_H + 22
-  parts.push(
-    `<text x="${x0}" y="${fy}" font-size="11" fill="${INK_FAINT}">${escapeXml("Log scale. Outline: shape of the lengths; bar: middle half; white tick: median; line: 5th–95th percentile. Amber: two size groups. Under 5 annotations: median and range.")}</text>`,
-    `</svg>`,
-  )
+  // Short lines: one gene makes a narrow image, and a long line would be cut off.
+  const notes = [
+    "Log scale. Outline: shape of the lengths; bar: middle half; white tick: median;",
+    "line: 5th–95th percentile. Under 5 annotations: median and range.",
+  ]
+  notes.forEach((note, i) => parts.push(`<text x="${x0}" y="${fy + i * 15}" font-size="11" fill="${INK_FAINT}">${escapeXml(note)}</text>`))
+  parts.push(`</svg>`)
   return parts.join("")
 }

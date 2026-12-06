@@ -4,6 +4,7 @@ import assert from "node:assert/strict"
 import type { GffTranscript } from "@/lib/genes/gff"
 import {
   codingSummary,
+  frameWarning,
   COMPRESSED_INTRON_PX,
   featureCard,
   intronGaps,
@@ -78,5 +79,24 @@ describe("structure layout", () => {
 
   it("flags a CDS that is not a whole number of codons", () => {
     assert.deepEqual(codingSummary(tx("+")), { cdsBp: 130, aa: 43, frameOk: false })
+  })
+})
+
+describe("frameWarning", () => {
+  const cds = (len: number, phase = "0") => [{ start: 1, end: len, phase }]
+
+  it("is silent for whole codons and for transcripts without CDS", () => {
+    assert.equal(frameWarning({ strand: "+", cds: cds(300) }), null)
+    assert.equal(frameWarning({ strand: "+", cds: [] }), null)
+  })
+
+  it("says how many bases are left over", () => {
+    assert.match(frameWarning({ strand: "+", cds: cds(1208) })!.lines[0]!, /^1,208 bp of CDS: 2 bp left over/)
+  })
+
+  it("reads the 5′ block's phase on either strand", () => {
+    const blocks = [{ start: 1, end: 100, phase: "0" }, { start: 201, end: 300, phase: "2" }]
+    assert.match(frameWarning({ strand: "-", cds: blocks })!.lines[1]!, /phase 2/)
+    assert.match(frameWarning({ strand: "+", cds: blocks })!.lines[1]!, /Usual causes/)
   })
 })

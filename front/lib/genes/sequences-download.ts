@@ -141,7 +141,17 @@ export function downloadErrorMessage(err: unknown): string {
         return err.retryAfter
           ? `You have used today's downloads. The next one is free in about ${waitText(err.retryAfter)}.`
           : "You have used today's downloads. Try again later."
+      case "invalid_ncbi_api_key":
+      case "ncbi_api_key_rejected":
+        return "NCBI did not accept your API key. Check it, or remove it and try again."
+      case "ncbi_key_lost":
+        return "The server restarted and no longer has your NCBI key. Enter it again if needed, then run it again."
+      case "ncbi_key_rate_limited":
+        return "Your NCBI key is over its request limit. Try again in a moment."
+      case "ncbi_unreachable":
+        return "NCBI could not be reached to check your key. Try again in a moment."
       case "too_many_active_downloads":
+        if (err.detail?.lane === "user_key") return "You already have downloads with your NCBI key waiting or running. Wait for one to finish."
         return "You already have downloads waiting or running. Wait for one to finish."
       case "downloads_queue_full":
       case "downloads_capacity":

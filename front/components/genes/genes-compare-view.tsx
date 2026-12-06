@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { Dna, GitCompareArrows } from "lucide-react"
 
 import {
@@ -52,7 +52,6 @@ interface GenesCompareViewProps {
  * Genes are placed for all annotations; the gene slices are read only for the tracks on screen.
  */
 export function GenesCompareView({ pipeline, terms: found, queryNames, picks, onChange, download, className }: GenesCompareViewProps) {
-  const queryClient = useQueryClient()
   const setPins = useCompareStore((s) => s.setPins)
   const setResolved = useCompareStore((s) => s.setResolved)
   const storedTicked = useDataset((s) => s.selected)
@@ -61,7 +60,6 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, picks, on
   const [zoom, setZoom] = useState(1)
   const [featureMode, setFeatureMode] = useState<CompareFeatureMode>("all")
   const [grouping, setGrouping] = useState<CompareGrouping>("gene")
-  const [view, setView] = useState<"tracks" | "table">("tracks")
   const [layout, setLayout] = useState<StructureLayoutOptions>({ orient: "tx", compressIntrons: false })
   const [choices, setChoices] = useState<Record<string, string | null>>({})
 
@@ -210,8 +208,6 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, picks, on
             onGroupingChange={setGrouping}
             featureMode={featureMode}
             onFeatureModeChange={setFeatureMode}
-            view={view}
-            onViewChange={setView}
             layout={layout}
             onLayoutChange={setLayout}
             zoom={zoom}
@@ -231,7 +227,6 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, picks, on
             grouping={grouping}
             geneOrder={geneOrder}
             layout={layout}
-            view={view}
           />
         </>
       )}

@@ -10,7 +10,6 @@ import {
   columnsForNodes,
   formatBp,
   geneAxis,
-  isBimodal,
   lengthColumnsOfTerms,
   logPosition,
 } from "@/lib/genes/lengths"
@@ -84,13 +83,6 @@ test("geneAxis spans the whiskers, not the extremes, and handles a single value"
   assert.equal(geneAxis([undefined]), null)
   const one = geneAxis([cell(3000, 3000)])!
   assert.ok(one.lo < 3000 && one.hi > 3000)
-})
-
-test("isBimodal flags two separate groups and ignores one", () => {
-  assert.equal(isBimodal(hist([[18, 4], [19, 10], [20, 5], [30, 6], [31, 9], [32, 4]])), true)
-  assert.equal(isBimodal(hist([[18, 4], [19, 10], [20, 14], [21, 9], [22, 3]])), false)
-  assert.equal(isBimodal(hist([[10, 3], [30, 3]])), false) // too few annotations
-  assert.equal(isBimodal(hist([[10, 1], [20, 30], [35, 1]]).map((x) => x)), false) // tails are not a group
 })
 
 test("ridgeHeights peaks at 1 near the data and is flat far away", () => {

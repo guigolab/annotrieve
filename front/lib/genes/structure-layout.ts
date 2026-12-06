@@ -216,3 +216,23 @@ export function codingSummary(t: Pick<GffTranscript, "cds">): { cdsBp: number; a
   const cdsBp = cdsLength(t.cds)
   return { cdsBp, aa: Math.floor(cdsBp / 3), frameOk: cdsBp % 3 === 0 }
 }
+
+/** The card behind a track's warning sign; null when the CDS is a whole number of codons (or absent). */
+export function frameWarning(t: Pick<GffTranscript, "cds" | "strand">): { title: string; lines: string[] } | null {
+  const { cdsBp, frameOk } = codingSummary(t)
+  if (!cdsBp || frameOk) return null
+  const over = cdsBp % 3
+  // The CDS block at the 5′ end: a phase of 1 or 2 there says the model begins inside a codon.
+  const first = [...t.cds].sort((a, b) => (t.strand === "-" ? b.end - a.end : a.start - b.start))[0]
+  const midCodon = first?.phase === "1" || first?.phase === "2"
+  return {
+    title: "CDS is not a whole number of codons",
+    lines: [
+      `${cdsBp.toLocaleString("en-US")} bp of CDS: ${over} bp left over after the last full codon.`,
+      midCodon
+        ? `The GFF starts it at phase ${first.phase}, inside a codon: the 5′ end is likely incomplete.`
+        : "Usual causes: a partial model (start or end missing), a frameshift, or an annotation error.",
+      "The protein length shown is rounded down.",
+    ],
+  }
+}

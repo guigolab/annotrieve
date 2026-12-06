@@ -318,6 +318,8 @@ export interface DownloadStatus {
   links: { self: string; fasta?: string; report?: string }
   /** Unix seconds after which the stored file is deleted (only when `done`). */
   expires_at?: number
+  /** It runs on the requester's own NCBI key (absent from older servers). */
+  own_ncbi_key?: boolean
 }
 
 /** `GET /downloads/quota`: this client's rolling 24-hour allowance. */
@@ -333,6 +335,11 @@ export interface DownloadQuota {
   max_active: number
   /** A download of at most this many genes and sequences does not use the daily quota (0 = none). */
   free_max_genes?: number
+  /** NCBI requests per second the server's key allows, shared by the `slots` downloads on it. */
+  requests_per_s?: number | null
+  slots?: number
+  /** Downloads on a key the client brings (no daily quota). Absent: the server takes no keys. */
+  own_key?: { active: number; max_active: number; slots: number; requests_per_s: number }
 }
 
 /** Fixed log-size buckets shared by every `/distributions` cell. */

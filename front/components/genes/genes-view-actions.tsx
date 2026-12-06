@@ -155,7 +155,11 @@ export function GenesDownloadButton({
           </span>
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="max-h-[min(80vh,40rem)] w-[min(24rem,calc(100vw-2rem))] overflow-y-auto p-3">
+      <PopoverContent
+        align="end"
+        collisionPadding={8}
+        className="max-h-[min(var(--radix-popover-content-available-height),40rem)] w-[min(24rem,calc(100vw-2rem))] overflow-y-auto p-3"
+      >
         <p className="text-sm font-semibold">{label}</p>
         {context ? <p className="mt-0.5 text-xs leading-snug text-muted-foreground">{context}</p> : null}
         {showJob ? <div className="mt-3 border-t border-border/60 pt-3">{jobPanel}</div> : null}

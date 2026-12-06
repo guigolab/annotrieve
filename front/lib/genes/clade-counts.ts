@@ -125,11 +125,10 @@ export function describeViolin(opts: {
   clade: string
   gene: string
   cell: LengthCell
-  bimodal: boolean
   few: boolean
   canOpen: boolean
 }): Described {
-  const { clade, gene, cell, bimodal, few, canOpen } = opts
+  const { clade, gene, cell, few, canOpen } = opts
   const lines = [
     `Middle half ${formatBp(cell.p25)} – ${formatBp(cell.p75)} · 5th–95th ${formatBp(cell.p5)} – ${formatBp(cell.p95)}`,
     `Range ${formatBp(cell.min)} – ${formatBp(cell.max)} · mean ${formatBp(cell.mean)}`,
@@ -137,7 +136,6 @@ export function describeViolin(opts: {
     cell.nMulti > 0
       ? `${formatShare(cell.nMulti, cell.n)} (${fmt(cell.nMulti)}) carry several copies; each counts with their mean length`
       : null,
-    bimodal ? "The lengths form two size groups" : null,
     few ? `Only ${fmt(cell.n)}: median and range drawn, no shape` : null,
     canOpen ? "Click to see each annotation's length" : null,
   ].filter((l): l is string => l != null)

@@ -89,6 +89,7 @@ function JobRow({ record }: { record: JobRecord }) {
           <p className="truncate text-xs font-medium" title={record.label}>
             {record.label}
           </p>
+          {record.ownKey ? <p className="text-[11px] text-primary">On your NCBI key</p> : null}
           <p className={cn("text-xs leading-snug", job.phase === "error" ? "text-destructive" : "text-muted-foreground")}>
             {job.phase === "active" ? view.label : view.detail}
           </p>

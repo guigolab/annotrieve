@@ -84,6 +84,7 @@ function deps(over: Partial<Deps> = {}, storage = new MemoryStorage()): Deps {
     request: async () => RESULT,
     save: () => {},
     submit: async () => status({ id: "again" }),
+    ncbiKey: () => null,
     watch: async () => status({ state: "done", n_sequences: 3, n_skipped: 1, links: { self: "/s", report: "/r" } }),
     status: async () => status({ state: "done" }),
     cancelOnServer: async () => {},
@@ -325,5 +326,82 @@ describe("expiryNote", () => {
     assert.equal(expiryNote(1000 + 40 * 60, 1000 * 1000), "about 40 minutes left on the server")
     assert.equal(expiryNote(1000 + 120 * 60, 1000 * 1000), "about 2 hours left on the server")
     assert.equal(expiryNote(900, 1000 * 1000), "about to be removed from the server")
+  })
+})
+
+describe("downloads on the user's own NCBI key", () => {
+  const KEY = "0123456789abcdef0123456789abcdef0123"
+  const asked = { action: "cds" as const, query: { names: ["tp53"] } }
+
+  it("sends the key with the request and never remembers it", async () => {
+    const storage = new MemoryStorage()
+    let sent: string | null | undefined
+    const store = createDownloadJobStore(
+      deps({ ncbiKey: () => KEY, request: (_b, o) => ((sent = o.ncbiKey), new Promise(() => {})) }, storage),
+    )
+    void store.getState().start(asked)
+    await tick()
+    assert.equal(sent, KEY)
+    assert.equal(store.getState().jobs[0].ownKey, true)
+    const kept = storage.getItem(JOBS_STORAGE_KEY) ?? ""
+    assert.ok(kept.includes('"ownKey":true') && !kept.includes(KEY))
+  })
+
+  it("does not resend a keyed request without its key", async () => {
+    const storage = new MemoryStorage()
+    createDownloadJobStore(deps({ ncbiKey: () => KEY, request: () => new Promise(() => {}) }, storage)).getState().start(asked)
+    let submitted = 0
+    const later = createDownloadJobStore(deps({ submit: async () => (submitted++, status({ id: "x" })) }, storage))
+    later.getState().resume()
+    await tick()
+    assert.equal(submitted, 0)
+    const job = later.getState().jobs[0].job
+    assert.ok(job.phase === "error" && job.message.includes("NCBI key"))
+  })
+
+  it("does not run a keyed download again without a key", async () => {
+    let key: string | null = KEY
+    let requests = 0
+    const store = createDownloadJobStore(
+      deps({
+        ncbiKey: () => key,
+        request: async () => {
+          requests++
+          throw new Error("boom")
+        },
+      }),
+    )
+    await store.getState().start(asked)
+    key = null
+    store.getState().rerun(store.getState().jobs[0].key)
+    await tick()
+    assert.equal(requests, 1)
+    const job = store.getState().jobs[0].job
+    assert.ok(job.phase === "error" && job.message.includes("NCBI key"))
+    key = KEY
+    store.getState().rerun(store.getState().jobs[0].key)
+    await tick()
+    assert.equal(requests, 2)
+  })
+
+  it("moves a waiting download to the key when it is asked for again with one", async () => {
+    let key: string | null = null
+    const submitted: (string | null | undefined)[] = []
+    const store = createDownloadJobStore(
+      deps({
+        ncbiKey: () => key,
+        request: (_b, o) => (o.onProgress?.(status({ state: "queued" })), new Promise(() => {})),
+        submit: async (_b, k) => (submitted.push(k), status({ state: "queued", own_ncbi_key: true })),
+      }),
+    )
+    void store.getState().start(asked)
+    await tick()
+    await store.getState().start(asked)
+    assert.deepEqual(submitted, [])
+    key = KEY
+    await store.getState().start(asked)
+    assert.deepEqual(submitted, [KEY])
+    assert.equal(store.getState().jobs.length, 1)
+    assert.equal(store.getState().jobs[0].ownKey, true)
   })
 })

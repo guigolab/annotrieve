@@ -17,6 +17,7 @@ import {
   downloadPercent,
   triggerBlobDownload,
 } from "@/lib/genes/sequences-download"
+import { currentNcbiKey } from "@/lib/genes/ncbi-key"
 
 /** One FASTA download: running on the server, finished, or failed. */
 export type DownloadJob =
@@ -122,6 +123,8 @@ export interface JobRecord {
   createdAt: number
   /** The server's id, known once it answered. A job without one cannot be found again. */
   downloadId: string | null
+  /** Asked for with the user's own NCBI key (the key itself is never kept here). */
+  ownKey?: boolean
   job: DownloadJob
 }
 
@@ -133,6 +136,7 @@ interface StoredJob {
   createdAt: number
   /** Null while the server had not answered yet: the request is sent again on resume (an equal one returns the same download). */
   downloadId: string | null
+  ownKey?: boolean
   /** Set when it failed: kept so a reload does not hide that it did. */
   error?: string | null
   /** Present once the job finished unseen: the file waits on the server. */
@@ -149,12 +153,15 @@ export const JOBS_STORAGE_KEY = "annotrieve.genes.fasta-jobs.v1"
 /** A job that is still queued or running after this long is not worth looking for. */
 const ACTIVE_MAX_AGE_S = 24 * 3600
 const NOT_ON_SERVER = "The server no longer has this download. Run it again."
+const KEY_NEEDED = "Your NCBI key is no longer in this tab. Enter it again, then run it again."
 
 interface DownloadJobDeps {
   request: (body: DownloadBody, options: RequestDownloadOptions) => Promise<SequencesDownload>
   save: (blob: Blob, filename: string) => void
   /** Send the request again, to get the id of a download that may already exist. */
-  submit: (body: DownloadBody) => Promise<DownloadStatus>
+  submit: (body: DownloadBody, ncbiKey?: string | null) => Promise<DownloadStatus>
+  /** The user's own NCBI key right now, or null. */
+  ncbiKey: () => string | null
   /** Follow an existing download to its end without fetching the file. */
   watch: (id: string, options: { signal?: AbortSignal; onProgress?: (s: DownloadStatus) => void }) => Promise<DownloadStatus>
   status: (id: string) => Promise<DownloadStatus>
@@ -204,7 +211,7 @@ const bodyId = (b: DownloadBody) => JSON.stringify(b)
 function serialise(jobs: readonly JobRecord[]): StoredJob[] {
   const out: StoredJob[] = []
   for (const r of jobs) {
-    const base = { key: r.key, label: r.label, body: r.body, createdAt: r.createdAt, downloadId: r.downloadId }
+    const base = { key: r.key, label: r.label, body: r.body, createdAt: r.createdAt, downloadId: r.downloadId, ownKey: r.ownKey }
     const { job } = r
     if (job.phase === "active") {
       out.push({ ...base, ready: null })
@@ -317,7 +324,13 @@ export function createDownloadJobStore(deps: DownloadJobDeps) {
       const ctrl = new AbortController()
       ctrls.set(record.key, ctrl)
       try {
-        const status = await deps.submit(record.body)
+        const key = record.ownKey ? deps.ncbiKey() : null
+        if (record.ownKey && !key) {
+          // Sending it without the key would spend the daily quota behind the user's back.
+          patch(record.key, { job: { phase: "error", message: KEY_NEEDED } })
+          return
+        }
+        const status = await deps.submit(record.body, key)
         if (ctrl.signal.aborted) return
         const next = { ...record, downloadId: status.id }
         patch(record.key, { downloadId: status.id })
@@ -338,17 +351,31 @@ export function createDownloadJobStore(deps: DownloadJobDeps) {
 
       start: async (body, label = "FASTA download") => {
         const same = bodyId(body)
-        if (get().jobs.some((j) => j.job.phase === "active" && bodyId(j.body) === same)) return
+        const ncbiKey = deps.ncbiKey()
+        const running = get().jobs.find((j) => j.job.phase === "active" && bodyId(j.body) === same)
+        if (running) {
+          // Asked again, now with a key: the server moves a waiting download to that key's queue.
+          if (ncbiKey && !running.ownKey && running.job.phase === "active" && running.job.step === "queued") {
+            try {
+              const status = await deps.submit(body, ncbiKey)
+              if (status.own_ncbi_key) patch(running.key, { ownKey: true })
+            } catch {
+              // It stays where it was, waiting without the key.
+            }
+          }
+          return
+        }
         const key = newKey()
         const mine = new AbortController()
         ctrls.set(key, mine)
         commit([
-          { key, label, body, createdAt: deps.now(), downloadId: null, job: { phase: "active", step: "starting", status: null } },
+          { key, label, body, createdAt: deps.now(), downloadId: null, ownKey: Boolean(ncbiKey), job: { phase: "active", step: "starting", status: null } },
           ...get().jobs,
         ])
         try {
           const out = await deps.request(body, {
             signal: mine.signal,
+            ncbiKey,
             onProgress: (status) =>
               patch(key, {
                 downloadId: status.id,
@@ -400,6 +427,11 @@ export function createDownloadJobStore(deps: DownloadJobDeps) {
       rerun: (key) => {
         const record = get().jobs.find((j) => j.key === key)
         if (!record || record.job.phase === "active") return
+        if (record.ownKey && !deps.ncbiKey()) {
+          // Running it without the key would spend the daily quota behind the user's back.
+          patch(key, { job: { phase: "error", message: KEY_NEEDED } })
+          return
+        }
         remove(key)
         void get().start(record.body, record.label)
       },
@@ -418,7 +450,7 @@ export function createDownloadJobStore(deps: DownloadJobDeps) {
         const records: JobRecord[] = []
         for (const s of stored) {
           if (known.has(s.key)) continue
-          const base = { key: s.key, label: s.label, body: s.body, createdAt: s.createdAt, downloadId: s.downloadId }
+          const base = { key: s.key, label: s.label, body: s.body, createdAt: s.createdAt, downloadId: s.downloadId, ownKey: s.ownKey }
           const age = nowS - s.createdAt / 1000
           if (s.ready && s.downloadId) {
             if (s.ready.expiresAt && s.ready.expiresAt < nowS) continue
@@ -462,7 +494,8 @@ function failureText(err: unknown): string {
 export const useDownloadJob = createDownloadJobStore({
   request: requestDownload,
   save: triggerBlobDownload,
-  submit: (body) => submitDownload(body),
+  submit: (body, ncbiKey) => submitDownload(body, undefined, ncbiKey),
+  ncbiKey: currentNcbiKey,
   watch: (id, options) => watchDownload(id, options),
   status: (id) => getDownloadStatus(id),
   cancelOnServer: cancelDownload,

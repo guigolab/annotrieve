@@ -141,43 +141,6 @@ export function geneAxis(cells: (LengthCell | undefined)[]): { lo: number; hi: n
   return { lo: lo / 1.15, hi: hi * 1.15 }
 }
 
-/**
- * True when the lengths form two separate groups: two peaks that each hold a good share of the
- * annotations, with a clear dip between them. Used to flag cells where the mean is misleading.
- */
-export function isBimodal(hist: number[], minTotal = 10): boolean {
-  const total = hist.reduce((a, b) => a + b, 0)
-  if (total < minTotal) return false
-  // Light smoothing so a single ragged peak is not read as two.
-  const s = hist.map((_, i) => {
-    const a = hist[i - 1] ?? hist[i]!
-    const b = hist[i]!
-    const c = hist[i + 1] ?? hist[i]!
-    return (a + 2 * b + c) / 4
-  })
-  const peaks: number[] = []
-  for (let i = 0; i < s.length; i++) {
-    const left = s[i - 1] ?? -1
-    const right = s[i + 1] ?? -1
-    if (s[i]! > 0 && s[i]! >= left && s[i]! > right) peaks.push(i)
-  }
-  if (peaks.length < 2) return false
-  peaks.sort((a, b) => s[b]! - s[a]!)
-  const [p1, p2] = [peaks[0]!, peaks[1]!]
-  const [a, b] = p1 < p2 ? [p1, p2] : [p2, p1]
-  if (b - a < 3) return false
-  let valley = Infinity
-  for (let i = a; i <= b; i++) valley = Math.min(valley, s[i]!)
-  const lower = Math.min(s[a]!, s[b]!)
-  if (valley > lower * 0.5) return false
-  // Mass on each side of the deepest dip must be a real share of the annotations.
-  let split = a
-  for (let i = a; i <= b; i++) if (s[i]! === valley) split = i
-  const left = hist.slice(0, split + 1).reduce((x, y) => x + y, 0)
-  const right = total - left
-  return Math.min(left, right) / total >= 0.2
-}
-
 /** Plain-language summary of a cell for tooltips. */
 /** Under this many annotations a violin would invent a shape: draw the median and range only. */
 export const VIOLIN_MIN_N = 5

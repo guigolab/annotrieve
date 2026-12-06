@@ -1,11 +1,11 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Dna, Download, Loader2 } from "lucide-react"
 
 import { GenesJobsList } from "@/components/genes/genes-jobs-list"
-import { durationNote, SequenceOptions, SequenceSources, useFastaQuotaNote } from "@/components/genes/genes-download-parts"
+import { NcbiKeyField, SequenceOptions, SequenceSources, useDurationNote, useFastaQuotaNote } from "@/components/genes/genes-download-parts"
 import { bodyKey } from "@/components/genes/genes-sequences-drawer"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -130,6 +130,8 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
   // The quota is charged on the larger of genes and sequences; only an exact count says which.
   const quotaNote = useFastaQuotaNote(open, over || counted?.kind !== "exact" ? null : Math.max(count, estimate.data?.n_genes ?? 0))
 
+  const duration = useDurationNote(open, count)
+
   const fixes = useMemo(() => {
     if (!over) return []
     const out: { scope: DatasetScope; label: string }[] = []
@@ -142,8 +144,12 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
     return out
   }, [over, active, canBest, scopes])
 
+  // "Your downloads" sits on top of the sheet, Start below it: bring the new job (or why it was
+  // refused) into view.
+  const sheetBody = useRef<HTMLDivElement>(null)
   const onStart = useCallback(() => {
     if (!body) return
+    sheetBody.current?.scrollTo({ top: 0, behavior: "smooth" })
     setLastBody(body)
     const what = active === "pins" ? "compared gene models" : `${plural(geneCount, "gene")} · ${plural(annotationCount, "annotation")}`
     void startDownload(body, `${what} · ${seq.action}`)
@@ -207,7 +213,7 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
             <SheetDescription className="text-xs">FASTA from the genes and annotations you choose.</SheetDescription>
           </SheetHeader>
 
-          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          <div ref={sheetBody} className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
             <GenesJobsList />
               <>
                 <section className="space-y-2" aria-label="Genes">
@@ -295,6 +301,8 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                   <SequenceOptions value={seq} onChange={setSeq} idPrefix="ds-seq" withTranscript={active !== "pins"} />
                 </section>
 
+                <NcbiKeyField idPrefix="ds" />
+
                 <SequenceSources />
 
                 {over ? (
@@ -351,7 +359,7 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                 {estimate.data?.cached ? (
                   <p className="text-xs text-muted-foreground">Already prepared: it comes back at once.</p>
                 ) : estimate.isSuccess && !over && count > 0 ? (
-                  <p className="text-xs text-muted-foreground">{durationNote(count)}</p>
+                  <p className="text-xs text-muted-foreground">{duration}</p>
                 ) : null}
                 {skipped && !over ? <p className="text-xs text-muted-foreground">{skipped}.</p> : null}
                 {quotaNote ? <p className="text-xs text-amber-600 dark:text-amber-400">{quotaNote}</p> : null}

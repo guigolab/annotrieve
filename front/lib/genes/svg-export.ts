@@ -22,7 +22,6 @@ export const INK_FAINT = "#94a3b8"
 export const RULE = "#e2e8f0"
 export const BAND = "#f1f5f9"
 export const ACCENT = "#2563eb"
-export const AMBER = "#d97706"
 export const SANS = "system-ui,-apple-system,Segoe UI,sans-serif"
 export const MONO = "ui-monospace,SFMono-Regular,Menlo,monospace"
 

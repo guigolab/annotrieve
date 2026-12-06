@@ -5,10 +5,11 @@ import { useQuery } from "@tanstack/react-query"
 import { Dna, Download } from "lucide-react"
 
 import {
-  durationNote,
+  NcbiKeyField,
   FastaJobPanel,
   SequenceOptions,
   SequenceSources,
+  useDurationNote,
   useFastaQuotaNote,
 } from "@/components/genes/genes-download-parts"
 import { Button } from "@/components/ui/button"
@@ -68,6 +69,8 @@ function SequencesForm({ buildBody, idPrefix, note, withTranscript = true }: Seq
   // The quota is charged on the larger of genes and sequences; only an exact count says which.
   const quotaNote = useFastaQuotaNote(true, count?.kind === "exact" ? Math.max(count.n, estimate.data?.n_genes ?? 0) : null)
 
+  const duration = useDurationNote(true, n ?? 0)
+
   return (
     <>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
@@ -76,6 +79,7 @@ function SequencesForm({ buildBody, idPrefix, note, withTranscript = true }: Seq
           <SequenceOptions value={seq} onChange={setSeq} idPrefix={idPrefix} withTranscript={withTranscript} />
         </section>
         {note ? <p className="text-xs leading-snug text-muted-foreground">{note}</p> : null}
+        <NcbiKeyField idPrefix={idPrefix} />
         <SequenceSources />
       </div>
       <div className="space-y-2 border-t border-border bg-muted/30 px-5 py-4">
@@ -102,7 +106,7 @@ function SequencesForm({ buildBody, idPrefix, note, withTranscript = true }: Seq
         ) : estimate.data?.cached ? (
           <p className="text-xs text-muted-foreground">Already prepared: it comes back at once.</p>
         ) : estimate.isSuccess && n ? (
-          <p className="text-xs text-muted-foreground">{durationNote(n)}</p>
+          <p className="text-xs text-muted-foreground">{duration}</p>
         ) : null}
         {skipped && !over ? <p className="text-xs text-muted-foreground">{skipped}.</p> : null}
         {quotaNote ? <p className="text-xs text-amber-600 dark:text-amber-400">{quotaNote}</p> : null}

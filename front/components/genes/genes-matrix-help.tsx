@@ -101,8 +101,7 @@ export function LengthHelp({ unit, scope }: { unit: CountUnit; scope: CladeCount
           line the 5th to 95th percentile.
         </p>
         <p className="text-muted-foreground">
-          <span className="text-amber-600 dark:text-amber-400">Amber</span>: the lengths form two size groups. Under 5
-          annotations, only the median and the range are drawn. Hover a violin for every number, including how many
+          Under 5 annotations, only the median and the range are drawn. Hover a violin for every number, including how many
           annotations carry several copies.
         </p>
       </HelpSection>

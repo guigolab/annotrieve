@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 
 import { GenesSegmentedControl } from "@/components/genes/genes-segmented-control"
@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label"
 import { getDownloadQuota } from "@/lib/api/xrefs"
 import type { SequenceAction } from "@/lib/api/xrefs-types"
 import { describeJob, useDownloadJob, type DownloadJob } from "@/lib/genes/download-job"
+import { looksLikeNcbiKey, NCBI_SETTINGS_URL, useNcbiKey } from "@/lib/genes/ncbi-key"
 import {
   clampBufferBp,
   FASTA_TRANSCRIPT_CHOICES,
@@ -186,20 +187,36 @@ export function FastaJobPanel() {
   return <JobPanel job={job} onCancel={() => cancel()} onDismiss={() => dismiss()} />
 }
 
-/**
- * "2 FASTA downloads left today", only when it is getting low (null otherwise). A download of at
- * most `free_max_genes` sequences does not use the daily quota, so pass its `size` (sequences, or
- * null when unknown) to leave the note out for it.
- */
-export function useFastaQuotaNote(open: boolean, size: number | null = null): string | null {
+function useQuota(open: boolean) {
   const phase = useDownloadJob((s) => s.job.phase)
-  const quota = useQuery({
+  return useQuery({
     queryKey: ["genes-download-quota", phase],
     enabled: open,
     staleTime: 30 * 1000,
     retry: false,
     queryFn: ({ signal }) => getDownloadQuota({ signal }),
   })
+}
+
+/** The key downloads will use: the tab's own, when the server takes keys. */
+function useActiveNcbiKey(): string | null {
+  const key = useNcbiKey((s) => s.key)
+  const restore = useNcbiKey((s) => s.restore)
+  useEffect(() => {
+    restore()
+  }, [restore])
+  return key
+}
+
+/**
+ * "2 FASTA downloads left today", only when it is getting low (null otherwise). A download of at
+ * most `free_max_genes` sequences does not use the daily quota, so pass its `size` (sequences, or
+ * null when unknown) to leave the note out for it; one on the user's own NCBI key uses none.
+ */
+export function useFastaQuotaNote(open: boolean, size: number | null = null): string | null {
+  const key = useActiveNcbiKey()
+  const quota = useQuota(open)
+  if (key && quota.data?.own_key) return null
   const left = quota.data?.remaining
   const free = quota.data?.free_max_genes ?? 0
   if (size != null && free > 0 && size <= free) return null
@@ -207,12 +224,112 @@ export function useFastaQuotaNote(open: boolean, size: number | null = null): st
   return left === 0 ? "No FASTA downloads left today from this address." : `${left} FASTA download${left === 1 ? "" : "s"} left today.`
 }
 
-/** A rough wait, from the pace we measured: about 0.2 s per sequence at NCBI's 10 requests per second. */
-export function durationNote(sequences: number): string {
-  const seconds = sequences * 0.22 + 5
-  if (seconds < 60) return "Takes under a minute."
+/** A rough wait for `sequences`, from the requests per second the download can count on. */
+export function useDurationNote(open: boolean, sequences: number): string {
+  const key = useActiveNcbiKey()
+  const quota = useQuota(open).data
+  const own = key && quota?.own_key ? quota.own_key.requests_per_s : null
+  return durationNote(sequences, own ?? quota?.requests_per_s ?? null, own != null)
+}
+
+/** One download does not go faster than this, whatever the server's key allows. */
+const ONE_DOWNLOAD_PER_S = 20
+
+export function durationNote(sequences: number, requestsPerSecond: number | null = null, ownKey = false): string {
+  // Without a rate (older servers) the pace measured before: about 0.2 s per sequence.
+  const each = requestsPerSecond ? 1 / (0.85 * Math.min(requestsPerSecond, ONE_DOWNLOAD_PER_S)) : 0.22
+  const seconds = sequences * each + 5
+  const shared = ownKey ? "" : ", longer while others are downloading"
+  if (seconds < 60) return `Takes under a minute${shared}.`
   const minutes = Math.round(seconds / 60)
-  return `Takes about ${minutes} minute${minutes === 1 ? "" : "s"}, paced by NCBI's 10 requests per second.`
+  return `Takes about ${minutes} minute${minutes === 1 ? "" : "s"}${ownKey ? " on your NCBI key" : shared}.`
+}
+
+/**
+ * The user's own NCBI API key (optional). With one, a download waits in its own queue and does not
+ * count toward the daily limit. On a server that takes no keys the field is there but switched off,
+ * and says so.
+ */
+export function NcbiKeyField({ idPrefix }: { idPrefix: string }) {
+  const key = useActiveNcbiKey()
+  const use = useNcbiKey((s) => s.use)
+  const forget = useNcbiKey((s) => s.forget)
+  const quota = useQuota(true)
+  const [draft, setDraft] = useState("")
+  const own = quota.data?.own_key
+  const unavailable = own
+    ? null
+    : quota.isPending
+      ? "Checking whether the server takes keys…"
+      : quota.isError
+        ? "Could not check whether the server takes keys."
+        : "This server does not take NCBI keys yet."
+  const id = `${idPrefix}-ncbi-key`
+  const wrong = draft.trim().length > 0 && !looksLikeNcbiKey(draft)
+  return (
+    <section aria-label="Your NCBI API key" className="space-y-1.5">
+      <Label htmlFor={id} className="text-xs font-medium">
+        NCBI API key <span className="font-normal text-muted-foreground">(optional)</span>
+      </Label>
+      {key ? (
+        <div className="flex items-center justify-between gap-2 rounded-md border border-primary/40 bg-primary/5 px-3 py-1.5">
+          <span id={id} className="text-xs">
+            Using your key ending in <span className="font-mono">{key.slice(-4)}</span>
+          </span>
+          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={forget}>
+            Remove
+          </Button>
+        </div>
+      ) : (
+        <form
+          className="flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (own && use(draft)) setDraft("")
+          }}
+        >
+          <Input
+            id={id}
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="Paste your key"
+            className="h-8 min-w-0 flex-1 font-mono text-xs"
+            disabled={!own}
+            aria-invalid={wrong}
+            aria-describedby={`${id}-help`}
+          />
+          <Button type="submit" variant="outline" size="sm" className="h-8" disabled={!own || !looksLikeNcbiKey(draft)}>
+            Use key
+          </Button>
+        </form>
+      )}
+      {unavailable ? (
+        <p className="text-xs leading-snug text-amber-600 dark:text-amber-400" role="status">
+          {unavailable}
+          {key ? " Remove your key to download." : ""}
+        </p>
+      ) : null}
+      {wrong ? <p className="text-xs text-destructive">That does not look like an NCBI API key.</p> : null}
+      <div id={`${id}-help`} className="space-y-1 text-xs leading-snug text-muted-foreground">
+        <p>
+          With your own key a download does not count toward the daily limit and has its own queue
+          {own ? ` (up to ${own.max_active} waiting or running)` : ""}.{" "}
+          <a href={NCBI_SETTINGS_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-foreground">
+            Get a key in your NCBI account settings
+          </a>
+          .
+        </p>
+        <p>
+          <span className="font-medium text-foreground">We do not store your key.</span> It is used only to run your
+          download: the server keeps it in memory while the job waits and runs, then deletes it, and never saves it to disk
+          or logs. This tab remembers it until you close it.
+        </p>
+      </div>
+    </section>
+  )
 }
 
 /** Where the sequences come from: shown by every Get sequences drawer. */
@@ -226,7 +343,7 @@ export function SequenceSources() {
         </li>
         <li>
           <span className="font-medium text-foreground">Genome sequence</span> comes from the NCBI API (E-utilities). NCBI
-          allows 10 requests per second, so large downloads take minutes.
+          limits requests per second, so large downloads take minutes.
         </li>
         <li>
           <span className="font-medium text-foreground">gffread</span> cuts the CDS, transcript or protein out of them.

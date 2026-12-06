@@ -478,6 +478,8 @@ export interface RequestDownloadOptions {
   pollMs?: number
   /** Called once the job is done and the file starts to be fetched. */
   onFetching?: () => void
+  /** The user's own NCBI API key, sent with the request only. */
+  ncbiKey?: string | null
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -574,9 +576,16 @@ export async function getDownloadStatusPatient(id: string, signal?: AbortSignal,
   }
 }
 
+/** The header that carries the user's own NCBI API key with a download request. */
+export const NCBI_KEY_HEADER = "X-NCBI-API-Key"
+
+function withNcbiKey(init: RequestInit | undefined, key: string | null | undefined): RequestInit | undefined {
+  return key ? { ...init, headers: { ...(init?.headers as Record<string, string> | undefined), [NCBI_KEY_HEADER]: key } } : init
+}
+
 /** `POST /downloads`: ask for a download. An equal request returns the one that exists. */
-export function submitDownload(body: DownloadBody, init?: RequestInit): Promise<DownloadStatus> {
-  return xrefsPost<DownloadStatus>("/downloads", body, init)
+export function submitDownload(body: DownloadBody, init?: RequestInit, ncbiKey?: string | null): Promise<DownloadStatus> {
+  return xrefsPost<DownloadStatus>("/downloads", body, withNcbiKey(init, ncbiKey))
 }
 
 /**
@@ -614,8 +623,8 @@ export function downloadReportUrl(id: string): string {
 /**
  * FASTA export. `POST /downloads` queues the request (an equal one returns the download that
  * exists, at no cost in quota); the status is polled until it is `done`, then the gzipped FASTA
- * (`/downloads/{id}/fasta`) is fetched. One download runs at a time on the server, so a busy
- * server shows a `queue_position` first. Aborting `signal` cancels the download.
+ * (`/downloads/{id}/fasta`) is fetched. A few downloads run at once on the server, so a busy
+ * server shows a `queue_position` first. With `ncbiKey` the download spends the user's own key. Aborting `signal` cancels the download.
  */
 export async function requestDownload(
   body: DownloadBody,
@@ -624,7 +633,7 @@ export async function requestDownload(
 ): Promise<SequencesDownload> {
   const { signal, onProgress, pollMs = 2000, onFetching } = options
   const base = getXrefsApiBase()
-  let status = await xrefsPost<DownloadStatus>("/downloads", body, { ...init, signal })
+  let status = await submitDownload(body, { ...init, signal }, options.ncbiKey)
   const id = status.id
   onProgress?.(status)
   try {

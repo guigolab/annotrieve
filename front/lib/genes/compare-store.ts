@@ -20,6 +20,9 @@ export interface TranscriptPin {
   transcriptId: string | null
   /** The gene carries the queried name only as an alias (drawn hollow, ▢). */
   viaAlias?: boolean
+  /** The gene record's type and biotype: what it is before its GFF slice is read. */
+  featureType?: string | null
+  biotype?: string | null
 }
 
 export function pinIdFor(annotationId: string, localId: number): string {
@@ -67,6 +70,8 @@ export function toPin(input: PinGeneInput): TranscriptPin {
     sourceGeneId: input.sourceGeneId,
     transcriptId: input.transcriptId ?? null,
     viaAlias: input.viaAlias ?? false,
+    featureType: input.featureType ?? null,
+    biotype: input.biotype ?? null,
   }
 }
 

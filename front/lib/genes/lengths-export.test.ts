@@ -27,13 +27,13 @@ describe("renderLengthsTsv", () => {
     assert.equal(lines.length, 1 + rows.length * columns.length)
     assert.equal(
       lines[0],
-      "taxon_id\ttaxon\trank\tgene\tn_annotations\tp5\tp25\tmedian\tp75\tp95\tmin\tmax\tmean\tshare_several_copies\ttwo_size_groups",
+      "taxon_id\ttaxon\trank\tgene\tn_annotations\tp5\tp25\tmedian\tp75\tp95\tmin\tmax\tmean\tshare_several_copies",
     )
     assert.ok(lines[3]!.startsWith("33208\tMetazoa\tkingdom\tTP53\t4102\t9500\t17100\t19000"))
   })
 
   it("leaves a gene with no length empty, with n = 0", () => {
-    assert.equal(lines[4], "33208\tMetazoa\tkingdom\tMYC\t0\t\t\t\t\t\t\t\t\t\t")
+    assert.equal(lines[4], "33208\tMetazoa\tkingdom\tMYC\t0\t\t\t\t\t\t\t\t\t")
   })
 })
 

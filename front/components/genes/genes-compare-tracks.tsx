@@ -1,9 +1,8 @@
 "use client"
 
-import { forwardRef, Fragment, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { AlertTriangle, ArrowLeft, ArrowRight, Copy, Loader2, X } from "lucide-react"
-import { toast } from "sonner"
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { AlertTriangle, ArrowLeft, ArrowRight, Loader2, X } from "lucide-react"
 
 import {
   GenesCompareLegend,
@@ -13,11 +12,8 @@ import { GenesCompareTranscriptPicker } from "@/components/genes/genes-compare-t
 import { Button } from "@/components/ui/button"
 import type { TranscriptPin } from "@/lib/genes/compare-store"
 import { streamAnnotationGff } from "@/lib/api/annotations"
-import {
-  categoryTint,
-  geneCategoryOf,
-  GENE_CATEGORY_STYLE,
-} from "@/lib/genes/gene-category"
+import { legendContent, trackCategory } from "@/lib/genes/compare-legend"
+import { categoryTint, GENE_CATEGORY_STYLE, type GeneCategory } from "@/lib/genes/gene-category"
 import {
   findTranscriptById,
   parseGff,
@@ -31,6 +27,7 @@ import { useVariableVirtualWindow } from "@/lib/genes/virtual"
 import {
   codingSummary,
   featureCard,
+  frameWarning,
   layoutTranscript,
   structureScale,
   type StructureLayoutOptions,
@@ -51,10 +48,9 @@ const PAD_X = 12
 const RULER_H = 28
 const TICK_MIN_GAP = 48
 const LABEL_GUTTER_W = 12
-/** Heights of the rows the list draws: a gene heading, a track (label, drawing, rules), a table row. */
+/** Heights of the rows the list draws: a gene heading, a track (label, drawing, rules). */
 const HEAD_H = 32
 const ROW_H = 57
-const TABLE_ROW_H = 33
 
 interface GenesCompareTracksProps {
   pins: TranscriptPin[]
@@ -68,8 +64,6 @@ interface GenesCompareTracksProps {
   featureMode?: CompareFeatureMode
   grouping?: CompareGrouping
   layout?: StructureLayoutOptions
-  /** Table instead of tracks: the same models, one row each. */
-  view?: "tracks" | "table"
   className?: string
 }
 
@@ -165,6 +159,7 @@ const TrackTooltip = forwardRef<TrackTooltipHandle>(function TrackTooltip(_props
 
 const StructureTrack = memo(function StructureTrack({
   transcript,
+  category,
   scale,
   width,
   featureMode,
@@ -173,6 +168,7 @@ const StructureTrack = memo(function StructureTrack({
   tipRef,
 }: {
   transcript: GffTranscript
+  category: GeneCategory
   scale: StructureScale
   width: number
   featureMode: CompareFeatureMode
@@ -183,12 +179,7 @@ const StructureTrack = memo(function StructureTrack({
 }) {
   const svgRef = useRef<SVGSVGElement>(null)
   const [focusIdx, setFocusIdx] = useState<number | null>(null)
-  const cat = geneCategoryOf({
-    feature_type: transcript.type,
-    biotype: transcript.biotype,
-    hasCds: transcript.cds.length > 0,
-  })
-  const token = GENE_CATEGORY_STYLE[cat].token
+  const token = GENE_CATEGORY_STYLE[category].token
   const lineColor = categoryTint(token, 65)
   const exonFill =
     transcript.cds.length || transcript.utrs.length ? categoryTint(token, 22) : token
@@ -356,27 +347,6 @@ function ScaleRuler({
   )
 }
 
-/** One TSV row per model, for the Table view's copy button. */
-function tableTsv(rows: { pin: TranscriptPin; selected: GffTranscript | null }[]): string {
-  const head = ["species", "annotation_id", "gene", "transcript", "strand", "span_bp", "exons", "cds_bp", "aa", "whole_codons"]
-  const lines = rows.map(({ pin, selected }) => {
-    const c = selected ? codingSummary(selected) : null
-    return [
-      pin.species,
-      pin.annotationId,
-      pin.geneName,
-      selected?.id ?? "",
-      selected?.strand ?? pin.strand,
-      selected ? transcriptSpan(selected) : "",
-      selected?.exons.length ?? "",
-      c?.cdsBp ?? "",
-      c && c.cdsBp ? c.aa : "",
-      c && c.cdsBp ? (c.frameOk ? "yes" : "no") : "",
-    ].join("\t")
-  })
-  return [head.join("\t"), ...lines].join("\n") + "\n"
-}
-
 type ListItem = { kind: "head"; key: string; gene: string; count: number } | { kind: "track"; pin: TranscriptPin }
 
 const itemHeight = (item: ListItem | undefined) => (item?.kind === "head" ? HEAD_H : ROW_H)
@@ -444,6 +414,14 @@ const TrackRow = memo(function TrackRow({
   }, [pin.id, selected, query.isLoading, onLoaded])
   const c = selected ? codingSummary(selected) : null
   const strand = selected?.strand ?? pin.strand
+  const warning = selected ? frameWarning(selected) : null
+  const showWarning = (x: number, y: number) => {
+    if (warning) tipRef.current?.show({ x, y, ...warning })
+  }
+  const showWarningAt = (el: HTMLElement) => {
+    const rect = el.getBoundingClientRect()
+    showWarning(rect.left, rect.bottom - 8)
+  }
   const meta = selected
     ? `${formatBp(transcriptSpan(selected))} · ${selected.exons.length} exon${selected.exons.length === 1 ? "" : "s"}${
         c && c.cdsBp > 0 ? ` · ${formatBp(c.cdsBp)} CDS · ${c.aa.toLocaleString()} aa` : ""
@@ -470,8 +448,19 @@ const TrackRow = memo(function TrackRow({
               </>
             ) : null}
             <span className="ml-1 tabular-nums text-muted-foreground">{meta}</span>
-            {c && c.cdsBp > 0 && !c.frameOk ? (
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-label="CDS is not a whole number of codons" />
+            {warning ? (
+              <button
+                type="button"
+                className="shrink-0 cursor-help rounded-sm text-amber-600 outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-amber-400"
+                aria-label={`Warning: ${warning.title}. ${warning.lines.join(" ")}`}
+                onPointerEnter={(e) => showWarning(e.clientX, e.clientY)}
+                onPointerLeave={() => tipRef.current?.hide()}
+                onFocus={(e) => showWarningAt(e.currentTarget)}
+                onClick={(e) => showWarningAt(e.currentTarget)}
+                onBlur={() => tipRef.current?.hide()}
+              >
+                <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
+              </button>
             ) : null}
             <span className="shrink-0 text-muted-foreground" title={strand === "-" ? "Minus strand" : "Plus strand"}>
               {strand === "-" ? <ArrowLeft className="h-3 w-3" aria-label="minus strand" /> : <ArrowRight className="h-3 w-3" aria-label="plus strand" />}
@@ -508,6 +497,7 @@ const TrackRow = memo(function TrackRow({
           ) : selected ? (
             <StructureTrack
               transcript={selected}
+              category={trackCategory(pin, selected)}
               scale={scale}
               width={plotWidth}
               featureMode={featureMode}
@@ -526,42 +516,6 @@ const TrackRow = memo(function TrackRow({
   )
 })
 
-/** One row of the Table view; like a track, it reads its slice only while on screen. */
-const TableRow = memo(function TableRow({
-  pin,
-  onLoaded,
-}: {
-  pin: TranscriptPin
-  onLoaded: (pinId: string, transcript: GffTranscript | null) => void
-}) {
-  const { query, selected } = useTrackModel(pin)
-  useEffect(() => {
-    if (!query.isLoading) onLoaded(pin.id, selected)
-  }, [pin.id, selected, query.isLoading, onLoaded])
-  const c = selected ? codingSummary(selected) : null
-  return (
-    <tr className="border-b border-border/40 hover:bg-muted/40" style={{ height: TABLE_ROW_H }}>
-      <td className="px-2 italic">{pin.species}</td>
-      <td className="px-2 font-mono text-xs font-semibold uppercase">{pin.geneName}</td>
-      <td className="px-2 font-mono text-xs">{selected?.id ?? (query.isLoading ? "…" : "—")}</td>
-      <td className="px-2">{selected?.strand ?? pin.strand}</td>
-      <td className="px-2 text-right tabular-nums">{selected ? formatBp(transcriptSpan(selected)) : "—"}</td>
-      <td className="px-2 text-right tabular-nums">{selected?.exons.length ?? "—"}</td>
-      <td className="px-2 text-right tabular-nums">{c?.cdsBp ? formatBp(c.cdsBp) : "—"}</td>
-      <td className="px-2 text-right tabular-nums">
-        {c?.cdsBp ? (
-          <span className="inline-flex items-center gap-1">
-            {c.aa.toLocaleString()} aa
-            {!c.frameOk ? <AlertTriangle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" aria-label="CDS is not a whole number of codons" /> : null}
-          </span>
-        ) : (
-          "—"
-        )}
-      </td>
-    </tr>
-  )
-})
-
 export function GenesCompareTracks({
   pins,
   onSetTranscript,
@@ -572,12 +526,9 @@ export function GenesCompareTracks({
   featureMode = "all",
   grouping = "gene",
   layout = { orient: "tx", compressIntrons: false },
-  view = "tracks",
   className,
 }: GenesCompareTracksProps) {
-  const queryClient = useQueryClient()
   const viewportRef = useRef<HTMLDivElement>(null)
-  const tableRef = useRef<HTMLDivElement>(null)
   const [baseWidth, setBaseWidth] = useState(480)
   const tipRef = useRef<TrackTooltipHandle | null>(null)
 
@@ -589,7 +540,7 @@ export function GenesCompareTracks({
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [view])
+  }, [])
 
   const plotWidth = Math.max(280, Math.round(baseWidth * zoom))
   const drawW = Math.max(40, plotWidth - PAD_X * 2)
@@ -654,92 +605,16 @@ export function GenesCompareTracks({
     return out
   }, [axisMax, drawW])
 
-  const legendCategories = useMemo(() => {
-    const seen = new Set<"coding" | "non_coding" | "pseudogene">()
-    for (const { transcript } of loaded) {
-      if (!transcript) continue
-      seen.add(
-        geneCategoryOf({ feature_type: transcript.type, biotype: transcript.biotype, hasCds: transcript.cds.length > 0 }) as
-          | "coding"
-          | "non_coding"
-          | "pseudogene",
-      )
-    }
-    const order = ["coding", "non_coding", "pseudogene"] as const
-    return order.filter((c) => seen.has(c) || c !== "pseudogene")
-  }, [loaded])
+  // The legend speaks for every model in the view, read or not.
+  const legend = useMemo(
+    () => legendContent(pins, loadedRef.current),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pins, loadedVersion],
+  )
 
   const items = useMemo(() => buildItems(pins, grouping, geneOrder), [pins, grouping, geneOrder])
   const getItemHeight = useCallback((i: number) => itemHeight(items[i]), [items])
-  const win = useVariableVirtualWindow(viewportRef, view === "tracks" ? items.length : 0, getItemHeight, 6)
-
-  const tablePins = useMemo(() => items.flatMap((i) => (i.kind === "track" ? [i.pin] : [])), [items])
-  const getTableHeight = useCallback(() => TABLE_ROW_H, [])
-  const tableWin = useVariableVirtualWindow(tableRef, view === "table" ? tablePins.length : 0, getTableHeight, 8)
-
-  // Copy as TSV reads every model, not just the rows on screen: fetch what is missing, 3 at a time.
-  const copyTsv = async () => {
-    try {
-      const rows: { pin: TranscriptPin; selected: GffTranscript | null }[] = new Array(tablePins.length)
-      let next = 0
-      const worker = async () => {
-        while (true) {
-          const i = next++
-          if (i >= tablePins.length) return
-          const pin = tablePins[i]!
-          let model: GffModel | null = null
-          try {
-            const text = await queryClient.fetchQuery(gffSliceQuery(pin))
-            model = gffSelectorFor(pin)(text)
-          } catch {
-            model = null
-          }
-          const t = model?.transcripts ?? []
-          rows[i] = { pin, selected: findTranscriptById(t, pin.transcriptId) ?? pickLongestTranscript(t) }
-        }
-      }
-      if (tablePins.length > 12) toast.message(`Reading ${tablePins.length} gene models…`)
-      await Promise.all(Array.from({ length: 3 }, worker))
-      await navigator.clipboard.writeText(tableTsv(rows))
-      toast.message("Table copied as TSV")
-    } catch {
-      toast.error("Could not copy to the clipboard")
-    }
-  }
-
-  if (view === "table") {
-    const bottom = Math.max(0, tableWin.totalHeight - (tableWin.offsetForIndex(tableWin.end) ?? 0))
-    return (
-      <div ref={tableRef} className={cn("flex min-h-0 flex-1 flex-col overflow-auto", className)}>
-        <div className="flex items-center justify-end py-2">
-          <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" onClick={() => void copyTsv()}>
-            <Copy className="h-3.5 w-3.5" /> Copy as TSV
-          </Button>
-        </div>
-        <table className="w-full border-collapse text-sm">
-          <thead className="sticky top-0 bg-background text-left text-xs text-muted-foreground">
-            <tr className="border-b border-border">
-              <th className="px-2 py-2 font-medium">Organism</th>
-              <th className="px-2 py-2 font-medium">Gene</th>
-              <th className="px-2 py-2 font-medium">Transcript</th>
-              <th className="px-2 py-2 font-medium">Strand</th>
-              <th className="px-2 py-2 text-right font-medium">Span</th>
-              <th className="px-2 py-2 text-right font-medium">Exons</th>
-              <th className="px-2 py-2 text-right font-medium">CDS</th>
-              <th className="px-2 py-2 text-right font-medium">Protein</th>
-            </tr>
-          </thead>
-          <tbody>
-            {tableWin.offsetY > 0 ? <tr aria-hidden style={{ height: tableWin.offsetY }} /> : null}
-            {tableWin.visibleIndexes.map((i) => (
-              <TableRow key={tablePins[i]!.id} pin={tablePins[i]!} onLoaded={onLoaded} />
-            ))}
-            {bottom > 0 ? <tr aria-hidden style={{ height: bottom }} /> : null}
-          </tbody>
-        </table>
-      </div>
-    )
-  }
+  const win = useVariableVirtualWindow(viewportRef, items.length, getItemHeight, 6)
 
   return (
     <div ref={viewportRef} className={cn("relative flex min-h-0 flex-1 flex-col overflow-auto", className)}>
@@ -793,7 +668,7 @@ export function GenesCompareTracks({
 
         <GenesCompareLegend
           featureMode={featureMode}
-          categories={legendCategories}
+          content={legend}
           className="mt-auto"
           style={{ width: baseWidth + LABEL_GUTTER_W }}
         />

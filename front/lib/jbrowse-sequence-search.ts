@@ -29,14 +29,31 @@ export interface SequenceSearchTarget {
   open: (row: ChromosomeFileRow) => void
 }
 
-const targets = new Map<string, SequenceSearchTarget>()
-// sequences the adapter suggested recently, by lower-case ref name (what navigation receives)
-const suggested = new Map<string, ChromosomeFileRow>()
+// what navigation may hand over: the most recent suggestions, per registered assembly
+const MAX_SUGGESTED = 200
+
+interface Registered {
+  target: SequenceSearchTarget
+  /** Sequences the adapter suggested for this assembly, by lower-case ref name (oldest first). */
+  suggested: Map<string, ChromosomeFileRow>
+}
+
+const targets = new Map<string, Registered>()
 
 export function registerSequenceSearch(assemblyName: string, target: SequenceSearchTarget): () => void {
-  targets.set(assemblyName, target)
+  const entry: Registered = { target, suggested: new Map() }
+  targets.set(assemblyName, entry)
   return () => {
-    if (targets.get(assemblyName) === target) targets.delete(assemblyName)
+    if (targets.get(assemblyName) === entry) targets.delete(assemblyName)
+  }
+}
+
+function remember(entry: Registered, refName: string, row: ChromosomeFileRow) {
+  const key = refName.toLowerCase()
+  entry.suggested.delete(key)
+  entry.suggested.set(key, row)
+  while (entry.suggested.size > MAX_SUGGESTED) {
+    entry.suggested.delete(entry.suggested.keys().next().value as string)
   }
 }
 
@@ -62,9 +79,10 @@ export async function searchSequences(
   queryString: string,
   searchType?: string,
 ): Promise<BaseResult[]> {
-  const target = targets.get(assemblyName)
+  const entry = targets.get(assemblyName)
+  const target = entry?.target
   const query = queryString.trim()
-  if (!target || !query || query.length > 100) return []
+  if (!entry || !target || !query || query.length > 100) return []
   let rows: ChromosomeFileRow[]
   try {
     rows = (await fetchSequencesFromApi(target.accession, 0, SUGGESTIONS, query)).results
@@ -81,7 +99,7 @@ export async function searchSequences(
       const refName = browserRefName(row)
       // JBrowse already lists loaded names that start with the query
       if (loaded.has(refName) && refName.toLowerCase().startsWith(lower)) return null
-      suggested.set(refName.toLowerCase(), row)
+      remember(entry, refName, row)
       // show the identifier the query matched when it is not the name (JBrowse filters on this text)
       const via = identifiers(row).find((id) => id !== refName && id.toLowerCase().includes(lower))
       return new BaseResult({
@@ -159,11 +177,11 @@ export function refNameOf(loc: string): string | null {
 export function interceptSequenceNavigation(view: IAnyStateTreeNode, assemblyName: string): () => void {
   return addMiddleware(view, (call, next, abort) => {
     if (call.name === 'navToLocString' && call.context === view) {
-      const target = targets.get(assemblyName)
+      const entry = targets.get(assemblyName)
       const ref = refNameOf(String(call.args[0] ?? ''))
-      const row = ref ? suggested.get(ref.toLowerCase()) : undefined
-      if (target && ref && row && !target.loaded().has(browserRefName(row))) {
-        target.open(row)
+      const row = entry && ref ? entry.suggested.get(ref.toLowerCase()) : undefined
+      if (entry && row && !entry.target.loaded().has(browserRefName(row))) {
+        entry.target.open(row)
         abort(Promise.resolve())
         return
       }

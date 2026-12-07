@@ -1295,9 +1295,11 @@ paths:
             type: string
         - name: offset
           in: query
+          description: "offset + limit must be at most 1000 (a page is held in memory while the report is streamed); search with q to reach other sequences"
           schema:
             type: integer
             minimum: 0
+            maximum: 999
             default: 0
         - name: limit
           in: query
@@ -1387,9 +1389,11 @@ paths:
             type: string
         - name: offset
           in: query
+          description: "offset + limit must be at most 1000 (a page is held in memory while the report is streamed); search with q to reach other sequences"
           schema:
             type: integer
             minimum: 0
+            maximum: 999
             default: 0
         - name: limit
           in: query
@@ -1451,9 +1455,11 @@ paths:
             type: string
         - name: offset
           in: query
+          description: "offset + limit must be at most 1000; search with q to reach other sequences"
           schema:
             type: integer
             minimum: 0
+            maximum: 999
             default: 0
         - name: limit
           in: query

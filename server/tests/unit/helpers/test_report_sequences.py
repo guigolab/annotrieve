@@ -377,3 +377,37 @@ class TestIncludeSequences:
         with pytest.raises(HTTPException) as ctx:
             svc.get_report_sequences("GCA_1.1", 0, 2, include="x" * (svc.MAX_SEQUENCES_QUERY + 1))
         assert ctx.value.status_code == 422
+
+
+class TestMemoryBounds:
+    @pytest.fixture
+    def patched(self, report):
+        assembly = SimpleNamespace(taxid="9606", paired_assembly_accession=None)
+        with patch.object(svc, "get_assembly", return_value=assembly), \
+             patch.object(seq_files, "resolve_assembly_report_path", return_value=report):
+            yield
+
+    @pytest.mark.parametrize("offset,limit", [(svc.MAX_SEQUENCES_WINDOW, 1), (10_000_000, 1000), (1, svc.MAX_SEQUENCES_WINDOW)])
+    def test_pages_past_the_window_are_rejected_before_reading(self, patched, offset, limit):
+        with patch.object(sr, "list_report_sequences") as scan, pytest.raises(HTTPException) as ctx:
+            svc.get_report_sequences("GCA_1.1", offset, limit)
+        assert ctx.value.status_code == 422
+        scan.assert_not_called()
+
+    def test_last_page_of_the_window_is_allowed(self, patched):
+        out = svc.get_report_sequences("GCA_1.1", svc.MAX_SEQUENCES_WINDOW - 10, 10)
+        assert out["results"] == [] and out["total"] == 5
+
+    def test_searches_are_not_cached(self, report):
+        sr._list_report_sequences_cached.cache_clear()
+        sr.list_report_sequences_cached(report, 0, 10, None, "scafa")
+        sr.list_report_sequences_cached(report, 0, 10, None, "scafb")
+        assert sr._list_report_sequences_cached.cache_info().currsize == 0
+        sr.list_report_sequences_cached(report, 0, 10)
+        assert sr._list_report_sequences_cached.cache_info().currsize == 1
+
+    def test_report_vanishing_is_a_409_not_a_500(self, patched):
+        with patch.object(sr, "list_report_sequences_cached", side_effect=FileNotFoundError), \
+             pytest.raises(HTTPException) as ctx:
+            svc.get_report_sequences("GCA_1.1", 0, 10)
+        assert ctx.value.status_code == 409

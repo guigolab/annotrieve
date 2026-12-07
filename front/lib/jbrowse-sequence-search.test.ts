@@ -101,6 +101,27 @@ describe("interceptSequenceNavigation", () => {
     assert.deepEqual(view.navigated, [])
   })
 
+  it("never hands over a sequence suggested for another assembly, or after the page left", async () => {
+    register(["scaffold_001"])
+    await searchSequences("Asm", "scaffold")
+    const opened: string[] = []
+    cleanups.push(
+      registerSequenceSearch("Other", { accession: "GCA_2.1", loaded: () => new Set(), open: (r) => opened.push(String(r.sequence_name)) }),
+    )
+    const other = View.create({ id: "o" })
+    cleanups.push(interceptSequenceNavigation(other, "Other"))
+    await other.navToLocString("scaffold_126:1..500")
+    assert.deepEqual(opened, [])
+    assert.deepEqual(other.navigated, ["scaffold_126:1..500"])
+    // the assembly registers again (new page): earlier suggestions are gone
+    const again: string[] = []
+    cleanups.push(registerSequenceSearch("Asm", { accession: "GCA_1.1", loaded: () => new Set(), open: (r) => again.push(String(r.sequence_name)) }))
+    const view = View.create({ id: "v2" })
+    cleanups.push(interceptSequenceNavigation(view, "Asm"))
+    await view.navToLocString("scaffold_126:1..500")
+    assert.deepEqual(again, [])
+  })
+
   it("lets JBrowse handle loaded sequences and names it never suggested", async () => {
     const opened = register(["scaffold_001"])
     await searchSequences("Asm", "scaffold")

@@ -16,13 +16,24 @@ interface Props {
   atCap: boolean
   loading: boolean
   onShowMore: () => void
+  /** The last "show more" or pick failed; the previous list is still shown. */
+  error?: string | null
 }
 
 /**
  * One quiet row above the viewer: how many sequences are listed, list more, and why. Finding a
  * sequence happens in JBrowse's own location box (see lib/jbrowse-sequence-search.ts).
  */
-export function JBrowseSequenceToolbar({ shown, total, scaffoldsOnly, nextCount, atCap, loading, onShowMore }: Props) {
+export function JBrowseSequenceToolbar({
+  shown,
+  total,
+  scaffoldsOnly,
+  nextCount,
+  atCap,
+  loading,
+  onShowMore,
+  error,
+}: Props) {
   return (
     <div className="shrink-0 mx-3 mt-2 flex min-w-0 items-center gap-2 sm:gap-3">
       <p className="min-w-0 flex-1 text-sm tabular-nums text-muted-foreground sm:flex-none" role="status" aria-live="polite">
@@ -37,6 +48,11 @@ export function JBrowseSequenceToolbar({ shown, total, scaffoldsOnly, nextCount,
       {atCap && shown < total && (
         <p className="text-sm text-muted-foreground">
           Up to {BROWSER_SEQUENCES_MAX.toLocaleString()} listed: search for the rest.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="min-w-0 text-sm text-destructive">
+          {error}
         </p>
       )}
       <Popover>

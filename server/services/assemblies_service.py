@@ -187,6 +187,8 @@ MAX_SEQUENCES_LIMIT = 1000
 MAX_SEQIDS_ANNOTATIONS = 100
 MAX_SEQUENCES_QUERY = 100
 MAX_SEQUENCES_INCLUDE = 20
+# offset + limit: a page holds that many rows in memory while the report is streamed
+MAX_SEQUENCES_WINDOW = 1000
 
 
 def _roles_filter(role: str | None) -> frozenset[str] | None:
@@ -236,6 +238,11 @@ def _report_sequences_page(
         raise HTTPException(status_code=422, detail="offset must be >= 0")
     if limit < 1 or limit > MAX_SEQUENCES_LIMIT:
         raise HTTPException(status_code=422, detail=f"limit must be between 1 and {MAX_SEQUENCES_LIMIT}")
+    if offset + limit > MAX_SEQUENCES_WINDOW:
+        raise HTTPException(
+            status_code=422,
+            detail=f"offset + limit must be at most {MAX_SEQUENCES_WINDOW}: search by name (q) to reach other sequences",
+        )
     if q is not None and len(q) > MAX_SEQUENCES_QUERY:
         raise HTTPException(status_code=422, detail=f"q must be at most {MAX_SEQUENCES_QUERY} characters")
     include_names = _include_names(include)
@@ -247,13 +254,20 @@ def _report_sequences_page(
         raise HTTPException(
             status_code=409, detail=f"Assembly report for {accession} is not available yet"
         )
-    total, rows = sequence_resolver.list_report_sequences_cached(
-        path, offset, limit, _roles_filter(role), q
-    )
+    try:
+        total, rows = sequence_resolver.list_report_sequences_cached(
+            path, offset, limit, _roles_filter(role), q
+        )
+        found = sequence_resolver.find_report_sequences_cached(path, include_names) if include_names else []
+    except FileNotFoundError:
+        # replaced or removed between path resolution and reading
+        raise HTTPException(
+            status_code=409, detail=f"Assembly report for {accession} is not available yet"
+        )
     seqs = [seq_files.report_row_to_sequence(r) for r in rows]
     if include_names:
         have = {tuple(seq_files.sequence_identifiers(s)) for s in seqs}
-        for row in sequence_resolver.find_report_sequences_cached(path, include_names):
+        for row in found:
             extra = seq_files.report_row_to_sequence(row)
             key = tuple(seq_files.sequence_identifiers(extra))
             if key not in have:

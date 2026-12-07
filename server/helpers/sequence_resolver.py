@@ -210,7 +210,7 @@ def list_report_sequences(
     return total, [row for _, _, row in top[offset:]]
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=32)
 def _list_report_sequences_cached(
     path: str, mtime_ns: int, size: int, offset: int, limit: int, roles: frozenset[str] | None, query: str
 ):
@@ -225,7 +225,12 @@ def list_report_sequences_cached(
     roles: frozenset[str] | None = None,
     query: str | None = None,
 ) -> tuple[int, list[dict[str, str]]]:
-    """Same as list_report_sequences, memoised per (file version, page): the report is static."""
+    """
+    Same as list_report_sequences, memoised per (file version, page): the report is static.
+    Searches are not cached: each keystroke is a new query, they would only evict the pages.
+    """
+    if (query or "").strip():
+        return list_report_sequences(report_path, offset, limit, roles, query)
     st = os.stat(report_path)
     total, rows = _list_report_sequences_cached(
         report_path, st.st_mtime_ns, st.st_size, int(offset), int(limit), roles, (query or "").strip().lower()
@@ -250,7 +255,7 @@ def find_report_sequences(report_path: str, names: Iterable[str]) -> list[dict[s
     return found
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=64)
 def _find_report_sequences_cached(path: str, mtime_ns: int, size: int, names: tuple[str, ...]):
     return tuple(find_report_sequences(path, names))
 

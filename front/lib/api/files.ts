@@ -281,8 +281,10 @@ export async function resolveBrowserAliasesUri(
         })
   try {
     const response = await fetch(url)
-    // the body is read by the browser from its HTTP cache when JBrowse requests the same url
-    return response.ok ? url : loaded.aliasesUri
+    if (!response.ok) return loaded.aliasesUri
+    // read the body so the browser caches it whole: JBrowse then requests the same url
+    await response.text()
+    return url
   } catch {
     return loaded.aliasesUri
   }

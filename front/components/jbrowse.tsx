@@ -34,6 +34,12 @@ interface JBrowseLinearGenomeViewComponentProps {
   taxid?: string
   pairedAssemblyAccession?: string | null
 }
+interface ListState {
+  accession: string
+  count: number
+  pinned: string[]
+}
+const NO_PINS: string[] = []
 const filesBaseURL = getFilesBase()
 const configuration = {
   theme: {
@@ -80,9 +86,22 @@ function JBrowseLinearGenomeViewComponent({
   // set only when the list is capped (assembly without chromosomes.json): number of sequences it has
   const [sequencesTotal, setSequencesTotal] = useState<number | null>(null)
   // assemblies without chromosomes.json: how many of the longest sequences are listed, and the
-  // sequences the user picked by name (listed after them)
-  const [visibleCount, setVisibleCount] = useState(BROWSER_SEQUENCES_LIMIT)
-  const [pinned, setPinned] = useState<string[]>([])
+  // sequences the user picked by name (listed after them). Tied to the accession, so another
+  // assembly starts again from the longest 50.
+  const [list, setList] = useState<ListState>(() => ({ accession, count: BROWSER_SEQUENCES_LIMIT, pinned: NO_PINS }))
+  const current = list.accession === accession ? list : { accession, count: BROWSER_SEQUENCES_LIMIT, pinned: NO_PINS }
+  const visibleCount = current.count
+  const pinned = current.pinned
+  const updateList = (fn: (prev: ListState) => Partial<ListState>) => {
+    setListError(null)
+    setList((prev) => {
+      const base = prev.accession === accession ? prev : { accession, count: BROWSER_SEQUENCES_LIMIT, pinned: NO_PINS }
+      return { ...base, ...fn(base) }
+    })
+  }
+  // the list that loaded last, restored when a later "show more" or pick fails
+  const lastGoodRef = useRef<ListState | null>(null)
+  const [listError, setListError] = useState<string | null>(null)
   // the sequence to open once the list that holds it is loaded
   const jumpRef = useRef<string | null>(null)
   const chromosomesRef = useRef<any[]>([])
@@ -169,12 +188,23 @@ function JBrowseLinearGenomeViewComponent({
         )
         if (cancelled) return
         // set together so the view is built once, with its aliases
+        lastGoodRef.current = { accession, count: visibleCount, pinned }
         setChromosomes(chromosomeResults)
         setSequencesTotal(loaded.source === 'api' ? loaded.total : null)
         setChrAliasesUri(aliasesUri)
       } catch (error) {
+        // a superseded request must not touch the view the newer one built
+        if (cancelled) return
         console.error('Error fetching JBrowse data:', error)
-        setChrAliasesUri(null)
+        jumpRef.current = null
+        const good = lastGoodRef.current
+        if (good && good.accession === accession) {
+          // keep the sequences and aliases on screen; go back to the list that loaded
+          setListError('Could not load the sequences. Try again in a moment.')
+          if (good.count !== visibleCount || good.pinned !== pinned) setList(good)
+        } else {
+          setChrAliasesUri(null)
+        }
       } finally {
         if (!cancelled) setIsLoading(false)
       }
@@ -367,7 +397,9 @@ function JBrowseLinearGenomeViewComponent({
       open: (row) => {
         const refName = browserRefName(row)
         jumpRef.current = refName
-        setPinned((prev) => [...prev.filter((n) => n !== refName), refName].slice(-BROWSER_SEQUENCES_INCLUDE_MAX))
+        updateList((prev) => ({
+          pinned: [...prev.pinned.filter((n) => n !== refName), refName].slice(-BROWSER_SEQUENCES_INCLUDE_MAX),
+        }))
       },
     })
   }, [accession, assemblyName, sequencesTotal])
@@ -401,7 +433,10 @@ function JBrowseLinearGenomeViewComponent({
           }
           atCap={visibleCount >= BROWSER_SEQUENCES_MAX}
           loading={isLoading}
-          onShowMore={() => setVisibleCount((n) => Math.min(n + BROWSER_SEQUENCES_STEP, BROWSER_SEQUENCES_MAX))}
+          onShowMore={() =>
+            updateList((prev) => ({ count: Math.min(prev.count + BROWSER_SEQUENCES_STEP, BROWSER_SEQUENCES_MAX) }))
+          }
+          error={listError}
         />
       )}
       <div ref={containerRef} className="relative isolate flex-1 min-h-0 w-full">

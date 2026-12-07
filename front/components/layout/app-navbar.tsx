@@ -54,7 +54,8 @@ export function AppNavbar() {
           <div className="hidden sm:flex items-center gap-6" role="navigation" aria-label="Main pages">
             <NavLink href="/annotations" active={isAnnotations}>Annotations</NavLink>
             <NavLink href="/taxonomy" active={isTaxonomy}>Taxonomy</NavLink>
-            <NavLink href="/genes" active={isGenes}>Genes</NavLink>
+            {/* Genes is in a private beta: reachable by its URL, listed only while you are on it */}
+            {isGenes && <NavLink href="/genes" active>Genes</NavLink>}
           </div>
         </div>
 

@@ -1310,6 +1310,17 @@ paths:
           in: query
           description: "Comma-separated Sequence-Roles to keep (e.g. assembled-molecule); all roles when omitted"
           schema:
+        - name: q
+          in: query
+          description: "Case-insensitive substring filter on the sequence's own names and accessions (max 100 characters); total counts only matching sequences"
+          schema:
+            type: string
+            maxLength: 100
+        - name: include
+          in: query
+          description: "Comma-separated sequence names or accessions (max 20, exact match, case-insensitive). Those not already in the page are appended after it (longest first); `total` is unchanged. Lets the genome browser show a picked sequence next to the longest ones."
+          schema:
+            type: string
             type: string
       responses:
         "200":
@@ -1391,6 +1402,17 @@ paths:
           in: query
           description: "Comma-separated Sequence-Roles to keep (e.g. assembled-molecule); all roles when omitted"
           schema:
+        - name: q
+          in: query
+          description: "Case-insensitive substring filter on the sequence's own names and accessions (max 100 characters); total counts only matching sequences"
+          schema:
+            type: string
+            maxLength: 100
+        - name: include
+          in: query
+          description: "Comma-separated sequence names or accessions (max 20, exact match, case-insensitive). Those not already in the page are appended after it (longest first); `total` is unchanged. Lets the genome browser show a picked sequence next to the longest ones."
+          schema:
+            type: string
             type: string
       responses:
         "200":
@@ -1444,6 +1466,17 @@ paths:
           in: query
           description: "Comma-separated Sequence-Roles to keep"
           schema:
+        - name: q
+          in: query
+          description: "Case-insensitive substring filter on the sequence's own names and accessions (max 100 characters); total counts only matching sequences"
+          schema:
+            type: string
+            maxLength: 100
+        - name: include
+          in: query
+          description: "Comma-separated sequence names or accessions (max 20, exact match, case-insensitive). Those not already in the page are appended after it (longest first); `total` is unchanged. Lets the genome browser show a picked sequence next to the longest ones."
+          schema:
+            type: string
             type: string
         - name: format
           in: query

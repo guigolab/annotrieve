@@ -185,6 +185,8 @@ def resolve_sequence_aliases(accession: str, aliases: list[str]) -> list[dict]:
 DEFAULT_SEQUENCES_LIMIT = 50
 MAX_SEQUENCES_LIMIT = 1000
 MAX_SEQIDS_ANNOTATIONS = 100
+MAX_SEQUENCES_QUERY = 100
+MAX_SEQUENCES_INCLUDE = 20
 
 
 def _roles_filter(role: str | None) -> frozenset[str] | None:
@@ -193,8 +195,37 @@ def _roles_filter(role: str | None) -> frozenset[str] | None:
     return roles or None
 
 
-def _report_sequences_page(accession: str, offset: int, limit: int, role: str | None = None):
-    """(assembly, total, [AssemblyReportSequence]) of one page of the assembly's stored report."""
+def _include_names(include: str | list[str] | None) -> list[str]:
+    """`include` (comma-separated or list) -> distinct non-empty names, validated."""
+    if include is None:
+        return []
+    items = include.split(",") if isinstance(include, str) else include
+    names = list(dict.fromkeys(i.strip() for i in items if i and i.strip()))
+    if len(names) > MAX_SEQUENCES_INCLUDE:
+        raise HTTPException(
+            status_code=422, detail=f"include takes at most {MAX_SEQUENCES_INCLUDE} sequence names"
+        )
+    if any(len(n) > MAX_SEQUENCES_QUERY for n in names):
+        raise HTTPException(
+            status_code=422, detail=f"include names must be at most {MAX_SEQUENCES_QUERY} characters"
+        )
+    return names
+
+
+def _report_sequences_page(
+    accession: str,
+    offset: int,
+    limit: int,
+    role: str | None = None,
+    q: str | None = None,
+    include: str | list[str] | None = None,
+):
+    """
+    (assembly, total, [AssemblyReportSequence]) of one page of the assembly's stored report.
+    `include` names sequences (exact name or accession) that are appended after the page when it
+    does not already hold them, so the browser can show a picked sequence next to the longest ones.
+    `total` still counts the sequences matching role/q only.
+    """
     from helpers import sequence_resolver
 
     try:
@@ -205,6 +236,9 @@ def _report_sequences_page(accession: str, offset: int, limit: int, role: str | 
         raise HTTPException(status_code=422, detail="offset must be >= 0")
     if limit < 1 or limit > MAX_SEQUENCES_LIMIT:
         raise HTTPException(status_code=422, detail=f"limit must be between 1 and {MAX_SEQUENCES_LIMIT}")
+    if q is not None and len(q) > MAX_SEQUENCES_QUERY:
+        raise HTTPException(status_code=422, detail=f"q must be at most {MAX_SEQUENCES_QUERY} characters")
+    include_names = _include_names(include)
     assembly = get_assembly(accession)
     path = seq_files.resolve_assembly_report_path(
         assembly.taxid, accession, assembly.paired_assembly_accession
@@ -213,15 +247,31 @@ def _report_sequences_page(accession: str, offset: int, limit: int, role: str | 
         raise HTTPException(
             status_code=409, detail=f"Assembly report for {accession} is not available yet"
         )
-    total, rows = sequence_resolver.list_report_sequences_cached(path, offset, limit, _roles_filter(role))
-    return assembly, total, [seq_files.report_row_to_sequence(r) for r in rows]
+    total, rows = sequence_resolver.list_report_sequences_cached(
+        path, offset, limit, _roles_filter(role), q
+    )
+    seqs = [seq_files.report_row_to_sequence(r) for r in rows]
+    if include_names:
+        have = {tuple(seq_files.sequence_identifiers(s)) for s in seqs}
+        for row in sequence_resolver.find_report_sequences_cached(path, include_names):
+            extra = seq_files.report_row_to_sequence(row)
+            key = tuple(seq_files.sequence_identifiers(extra))
+            if key not in have:
+                have.add(key)
+                seqs.append(extra)
+    return assembly, total, seqs
 
 
 def get_report_sequences(
-    accession: str, offset: int = 0, limit: int = DEFAULT_SEQUENCES_LIMIT, role: str | None = None
+    accession: str,
+    offset: int = 0,
+    limit: int = DEFAULT_SEQUENCES_LIMIT,
+    role: str | None = None,
+    q: str | None = None,
+    include: str | None = None,
 ) -> dict:
     """Page of the assembly's sequences (any role unless `role`), longest first, from the stored assembly report."""
-    _, total, seqs = _report_sequences_page(accession, offset, limit, role)
+    _, total, seqs = _report_sequences_page(accession, offset, limit, role, q, include)
     return {
         "assembly_accession": accession,
         "total": total,
@@ -241,10 +291,15 @@ def _tsv_response(lines: list[str], max_age: int) -> Response:
 
 
 def get_report_sequences_aliases(
-    accession: str, offset: int = 0, limit: int = DEFAULT_SEQUENCES_LIMIT, role: str | None = None
+    accession: str,
+    offset: int = 0,
+    limit: int = DEFAULT_SEQUENCES_LIMIT,
+    role: str | None = None,
+    q: str | None = None,
+    include: str | None = None,
 ) -> Response:
     """The same page as a JBrowse RefNameAliasAdapter TSV (refName first, then its aliases)."""
-    _, _, seqs = _report_sequences_page(accession, offset, limit, role)
+    _, _, seqs = _report_sequences_page(accession, offset, limit, role, q, include)
     return _tsv_response([seq_files.build_alias_line(s) for s in seqs], 86400)
 
 
@@ -307,6 +362,8 @@ def get_sequences_seqids(
     limit: int = DEFAULT_SEQUENCES_LIMIT,
     role: str | None = None,
     as_tsv: bool = False,
+    q: str | None = None,
+    include: str | None = None,
 ):
     """
     For the displayed page of the assembly's sequences, the seqid each annotation's GFF uses for
@@ -319,7 +376,7 @@ def get_sequences_seqids(
             status_code=422,
             detail=f"Too many annotations ({len(ids)}), maximum is {MAX_SEQIDS_ANNOTATIONS}",
         )
-    assembly, total, seqs = _report_sequences_page(accession, offset, limit, role)
+    assembly, total, seqs = _report_sequences_page(accession, offset, limit, role, q, include)
     allowed = {accession, assembly.paired_assembly_accession} - {None}
 
     found = {

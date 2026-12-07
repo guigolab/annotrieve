@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import {
   assemblyHasBrowserSequences,
   assemblyHasChromosomesFile,
+  browserRefName,
   chrAliasesFileUrl,
   chromosomesFileUrl,
   contigsFileUrl,
@@ -223,5 +224,108 @@ describe("seqids aliases for the genome browser", () => {
     const sent = decodeURIComponent(new URL(uri, "http://x").searchParams.get("annotation_ids") ?? "").split(",")
     assert.equal(sent.length, 100)
     assert.equal(new Set(sent).size, 100)
+  })
+})
+
+describe("browserRefName (the name JBrowse shows)", () => {
+  it("prefers the chromosome name, then the sequence name, never an accession first", () => {
+    assert.equal(browserRefName({ chr_name: "X", sequence_name: "x", genbank_accession: "CM1.1" }), "X")
+    assert.equal(
+      browserRefName({ sequence_name: "scaffold_290", genbank_accession: "JH1.1", refseq_accession: "NW_1.1" }),
+      "scaffold_290",
+    )
+  })
+
+  it("takes the sequence name before the UCSC name, as the alias file does", () => {
+    // chr_name empty: the alias file's first column is the sequence name, so the viewer must agree
+    assert.equal(
+      browserRefName({ chr_name: "", sequence_name: "scafB", ucsc_style_name: "chrUn_scafB" }),
+      "scafB",
+    )
+  })
+
+  it("keeps the server's ref_name when there is one", () => {
+    assert.equal(browserRefName({ ref_name: "scafB", chr_name: "1", sequence_name: "other" }), "scafB")
+  })
+
+  it("falls back to UCSC name, then accessions, only when the report has no name", () => {
+    assert.equal(browserRefName({ ucsc_style_name: "chr1", genbank_accession: "CM1.1" }), "chr1")
+    assert.equal(browserRefName({ genbank_accession: "CM1.1", refseq_accession: "NC_1.1" }), "CM1.1")
+    assert.equal(browserRefName({ refseq_accession: "NC_1.1" }), "NC_1.1")
+    assert.equal(browserRefName({}), "")
+  })
+
+  it("ignores blanks", () => {
+    assert.equal(browserRefName({ chr_name: "  ", sequence_name: " s1 " }), "s1")
+  })
+})
+
+describe("loading more sequences and searching them", () => {
+  const page = (n: number, total: number) => ({
+    total,
+    offset: 0,
+    limit: n,
+    results: Array.from({ length: n }, (_, i) => ({ ref_name: `s${i}`, length: 100 - i })),
+  })
+
+  it("asks the API for the requested number of sequences, from offset 0, and keeps aliases on the same page", async () => {
+    withFetchHandler((url) => (url.includes("/sequences") ? mockJsonResponse(page(150, 900)) : mockJsonResponse([], { status: 404 })))
+    const out = await loadBrowserSequences("9606", "GCA_1.1", null, { limit: 150 })
+    const call = getFetchCalls().find((c) => c.url.includes("/assemblies/GCA_1.1/sequences?"))!
+    assert.ok(call.url.includes("offset=0") && call.url.includes("limit=150"))
+    assert.equal(out.rows.length, 150)
+    assert.ok(out.aliasesUri.includes("limit=150"))
+  })
+
+  it("never asks for more than the API's page limit", async () => {
+    withFetchHandler((url) => (url.includes("/sequences") ? mockJsonResponse(page(1, 1)) : mockJsonResponse([], { status: 404 })))
+    await loadBrowserSequences("9606", "GCA_1.1", null, { limit: 5000 })
+    assert.ok(getFetchCalls().some((c) => c.url.includes("limit=1000")))
+  })
+
+  it("passes the search to the sequences, the aliases and the seqids", async () => {
+    withFetchHandler((url) => (url.includes("/sequences") ? mockJsonResponse(page(2, 2)) : mockJsonResponse([], { status: 404 })))
+    const out = await loadBrowserSequences("9606", "GCA_1.1", null, { q: "  scaf 1 " })
+    assert.equal(out.query, "scaf 1")
+    assert.ok(getFetchCalls().some((c) => c.url.includes("/sequences?") && c.url.includes("q=scaf+1")))
+    assert.ok(out.aliasesUri.includes("q=scaf+1"))
+    withFetchHandler(() => mockTextResponse("", { status: 200 }))
+    const uri = await resolveBrowserAliasesUri(out, "GCA_1.1", ["m1"])
+    assert.ok(uri.includes("/sequences/seqids?") && uri.includes("q=scaf+1") && uri.includes("limit=50"))
+  })
+
+  it("asks the API to append picked sequences and resolves seqids for the same page and picks", async () => {
+    withFetchHandler((url) => (url.includes("/sequences") ? mockJsonResponse(page(3, 90)) : mockJsonResponse([], { status: 404 })))
+    const out = await loadBrowserSequences("9606", "GCA_1.1", null, { limit: 2, include: [" scaf 88 ", "scaf 88", "NW_9.1", ""] })
+    assert.deepEqual(out.include, ["scaf 88", "NW_9.1"])
+    assert.ok(getFetchCalls().some((c) => c.url.includes("/sequences?") && c.url.includes("include=scaf+88%2CNW_9.1")))
+    assert.ok(out.aliasesUri.includes("include=scaf+88%2CNW_9.1") && out.aliasesUri.includes("limit=2"))
+    withFetchHandler(() => mockTextResponse("", { status: 200 }))
+    const uri = await resolveBrowserAliasesUri(out, "GCA_1.1", ["m1"])
+    // rows hold 3 (page + pick) but the seqids page is the 2 requested
+    assert.ok(uri.includes("limit=2") && uri.includes("include=scaf+88%2CNW_9.1"))
+  })
+
+  it("never sends more picked sequences than the API accepts", async () => {
+    withFetchHandler((url) => (url.includes("/sequences") ? mockJsonResponse(page(1, 1)) : mockJsonResponse([], { status: 404 })))
+    const many = Array.from({ length: 30 }, (_, i) => `s${i}`)
+    const out = await loadBrowserSequences("9606", "GCA_1.1", null, { include: many })
+    assert.equal(out.include?.length, 20)
+  })
+
+  it("a search with no match returns no rows instead of failing; no search and no sequences still fails", async () => {
+    withFetchHandler((url) =>
+      url.includes("/sequences") ? mockJsonResponse({ total: 0, offset: 0, limit: 50, results: [] }) : mockJsonResponse([], { status: 404 }),
+    )
+    const none = await loadBrowserSequences("9606", "GCA_1.1", null, { q: "zzz" })
+    assert.deepEqual([none.rows.length, none.total, none.source], [0, 0, "api"])
+    await assert.rejects(() => loadBrowserSequences("9606", "GCA_1.1", null))
+  })
+
+  it("assemblies with chromosomes.json ignore limit and search (they show all their molecules)", async () => {
+    withFetchHandler((url) => (url.endsWith("chromosomes.json") ? mockJsonResponse([{ chr_name: "1", length: 5 }]) : mockTextResponse("", { status: 200 })))
+    const out = await loadBrowserSequences("9606", "GCA_1.1", null, { limit: 500, q: "x" })
+    assert.equal(out.source, "file")
+    assert.ok(!getFetchCalls().some((c) => c.url.includes("/sequences")))
   })
 })

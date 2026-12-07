@@ -172,26 +172,35 @@ def _row_length(row: dict[str, str]) -> int:
     return int(raw) if raw.isdigit() else 0
 
 
+def row_matches_query(row: dict[str, str], query_lower: str) -> bool:
+    """Case-insensitive substring of any identifier of the row (name, accessions, UCSC name)."""
+    return any(query_lower in ident.lower() for ident in _row_identifiers(row))
+
+
 def list_report_sequences(
     report_path: str,
     offset: int = 0,
     limit: int = 50,
     roles: frozenset[str] | None = None,
+    query: str | None = None,
 ) -> tuple[int, list[dict[str, str]]]:
     """
     Page of the report's sequences ordered by length, longest first (ties keep report order, so
     the order never depends on how the report is sorted). `roles` (lower-case) keeps only rows
-    with one of those Sequence-Roles. Returns (total number of matching sequences, rows of the
-    page). The file is streamed once and only offset+limit rows are held in memory.
+    with one of those Sequence-Roles, `query` keeps only rows with an identifier containing it
+    (case-insensitive). Returns (total number of matching sequences, rows of the page). The file is streamed once and only offset+limit rows are held in memory.
     """
     offset = max(int(offset), 0)
     limit = max(int(limit), 0)
+    query_lower = (query or "").strip().lower()
     total = 0
 
     def keyed() -> Iterator[tuple[int, int, dict[str, str]]]:
         nonlocal total
         for idx, row in enumerate(iter_report_rows(report_path)):
             if roles is not None and (row.get("sequence_role") or "").strip().lower() not in roles:
+                continue
+            if query_lower and not row_matches_query(row, query_lower):
                 continue
             total += 1
             yield (-_row_length(row), idx, row)
@@ -203,9 +212,9 @@ def list_report_sequences(
 
 @lru_cache(maxsize=256)
 def _list_report_sequences_cached(
-    path: str, mtime_ns: int, size: int, offset: int, limit: int, roles: frozenset[str] | None
+    path: str, mtime_ns: int, size: int, offset: int, limit: int, roles: frozenset[str] | None, query: str
 ):
-    total, rows = list_report_sequences(path, offset, limit, roles)
+    total, rows = list_report_sequences(path, offset, limit, roles, query)
     return total, tuple(rows)
 
 
@@ -214,13 +223,43 @@ def list_report_sequences_cached(
     offset: int = 0,
     limit: int = 50,
     roles: frozenset[str] | None = None,
+    query: str | None = None,
 ) -> tuple[int, list[dict[str, str]]]:
     """Same as list_report_sequences, memoised per (file version, page): the report is static."""
     st = os.stat(report_path)
     total, rows = _list_report_sequences_cached(
-        report_path, st.st_mtime_ns, st.st_size, int(offset), int(limit), roles
+        report_path, st.st_mtime_ns, st.st_size, int(offset), int(limit), roles, (query or "").strip().lower()
     )
     return total, list(rows)
+
+
+def find_report_sequences(report_path: str, names: Iterable[str]) -> list[dict[str, str]]:
+    """
+    Rows of the report that any of `names` identifies exactly (case-insensitive, on any name or
+    accession of the row), longest first. Streams the file once; holds only the matches.
+    """
+    wanted = {n.strip().lower() for n in names if n and n.strip()}
+    if not wanted:
+        return []
+    found = [
+        row
+        for row in iter_report_rows(report_path)
+        if wanted.intersection(ident.lower() for ident in _row_identifiers(row))
+    ]
+    found.sort(key=lambda r: -_row_length(r))  # stable: ties keep report order
+    return found
+
+
+@lru_cache(maxsize=256)
+def _find_report_sequences_cached(path: str, mtime_ns: int, size: int, names: tuple[str, ...]):
+    return tuple(find_report_sequences(path, names))
+
+
+def find_report_sequences_cached(report_path: str, names: Iterable[str]) -> list[dict[str, str]]:
+    """Same as find_report_sequences, memoised per (file version, names)."""
+    st = os.stat(report_path)
+    key = tuple(sorted({n.strip().lower() for n in names if n and n.strip()}))
+    return list(_find_report_sequences_cached(report_path, st.st_mtime_ns, st.st_size, key))
 
 
 def match_seqids(seqids: Iterable[str], identifiers: list[list[str]]) -> list[list[tuple[str, str]]]:

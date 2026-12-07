@@ -64,12 +64,14 @@ async def get_assembly_sequences(
     offset: int = Query(0, ge=0),
     limit: int = Query(assemblies_service.DEFAULT_SEQUENCES_LIMIT, ge=1, le=assemblies_service.MAX_SEQUENCES_LIMIT),
     role: Optional[str] = Query(None, description="Comma-separated Sequence-Roles to keep, e.g. assembled-molecule"),
+    q: Optional[str] = Query(None, max_length=assemblies_service.MAX_SEQUENCES_QUERY, description="Keep only sequences whose name or accession contains this text (case-insensitive)"),
+    include: Optional[str] = Query(None, description="Comma-separated sequence names or accessions (max 20) appended to the page when it does not hold them"),
 ):
     """
     Sequences of the assembly (chromosomes, scaffolds, contigs...), longest first, read from the
     stored assembly report. Fallback for assemblies without chromosomes.json.
     """
-    return assemblies_service.get_report_sequences(assembly_accession, offset, limit, role)
+    return assemblies_service.get_report_sequences(assembly_accession, offset, limit, role, q, include)
 
 
 @router.get("/assemblies/{assembly_accession}/sequences/aliases")
@@ -78,9 +80,11 @@ async def get_assembly_sequences_aliases(
     offset: int = Query(0, ge=0),
     limit: int = Query(assemblies_service.DEFAULT_SEQUENCES_LIMIT, ge=1, le=assemblies_service.MAX_SEQUENCES_LIMIT),
     role: Optional[str] = Query(None, description="Comma-separated Sequence-Roles to keep"),
+    q: Optional[str] = Query(None, max_length=assemblies_service.MAX_SEQUENCES_QUERY, description="Keep only sequences whose name or accession contains this text (case-insensitive)"),
+    include: Optional[str] = Query(None, description="Comma-separated sequence names or accessions (max 20) appended to the page when it does not hold them"),
 ):
     """Alias TSV (JBrowse RefNameAliasAdapter) for the same page of sequences."""
-    return assemblies_service.get_report_sequences_aliases(assembly_accession, offset, limit, role)
+    return assemblies_service.get_report_sequences_aliases(assembly_accession, offset, limit, role, q, include)
 
 
 @router.get("/assemblies/{assembly_accession}/sequences/seqids")
@@ -90,6 +94,8 @@ async def get_assembly_sequences_seqids(
     offset: int = Query(0, ge=0),
     limit: int = Query(assemblies_service.DEFAULT_SEQUENCES_LIMIT, ge=1, le=assemblies_service.MAX_SEQUENCES_LIMIT),
     role: Optional[str] = Query(None, description="Comma-separated Sequence-Roles to keep"),
+    q: Optional[str] = Query(None, max_length=assemblies_service.MAX_SEQUENCES_QUERY, description="Keep only sequences whose name or accession contains this text (case-insensitive)"),
+    include: Optional[str] = Query(None, description="Comma-separated sequence names or accessions (max 20) appended to the page when it does not hold them"),
     format: str = Query("json", pattern="^(json|tsv)$"),
 ):
     """
@@ -105,6 +111,8 @@ async def get_assembly_sequences_seqids(
         limit,
         role,
         as_tsv=(format == "tsv"),
+        q=q,
+        include=include,
     )
 
 

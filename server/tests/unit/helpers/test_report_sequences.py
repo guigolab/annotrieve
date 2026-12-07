@@ -286,3 +286,94 @@ class TestSeqidsEndpointService:
         self._run(tmp_path, [self._annotation("a")], {"a": ["1"]}, limit=2)
         info = svc._match_seqids_cached.cache_info()
         assert info.misses == 1
+
+
+class TestSequenceSearch:
+    def test_matches_names_and_accessions_case_insensitively(self, report):
+        assert names(sr.list_report_sequences(report, 0, 10, query="SCAF")[1]) == ["scafB", "scafC", "scafD", "scafA"]
+        assert names(sr.list_report_sequences(report, 0, 10, query="jh000003")[1]) == ["scafC"]
+        assert names(sr.list_report_sequences(report, 0, 10, query="NC_000001")[1]) == ["1"]
+        assert names(sr.list_report_sequences(report, 0, 10, query="chr1")[1]) == ["1"]  # UCSC name
+
+    def test_total_counts_matches_and_pages_stay_longest_first(self, report):
+        total, first = sr.list_report_sequences(report, 0, 2, query="scaf")
+        _, second = sr.list_report_sequences(report, 2, 2, query="scaf")
+        assert total == 4
+        assert names(first + second) == ["scafB", "scafC", "scafD", "scafA"]
+
+    def test_a_scaffold_is_not_found_through_its_parent_chromosome_name(self, tmp_path):
+        p = tmp_path / "r.txt"
+        p.write_text(HEADER + (
+            "Zeta\tassembled-molecule\tZeta\tChromosome\tCM1.1\t=\tNC1.1\tx\t900\tna\n"
+            "s1\tunlocalized-scaffold\tZeta\tChromosome\tJH2.1\t<>\tNW2.1\tx\t100\tna\n"
+        ))
+        total, rows = sr.list_report_sequences(str(p), 0, 10, query="zeta")
+        assert (total, names(rows)) == (1, ["Zeta"])
+
+    def test_no_match_is_an_empty_page_not_an_error(self, report):
+        assert sr.list_report_sequences(report, 0, 10, query="zzz") == (0, [])
+
+    def test_blank_query_means_no_filter(self, report):
+        assert sr.list_report_sequences(report, 0, 10, query="  ")[0] == 5
+
+    def test_combines_with_the_role_filter(self, report):
+        total, rows = sr.list_report_sequences(report, 0, 10, frozenset({"unplaced-scaffold"}), "scaf")
+        assert (total, names(rows)) == (3, ["scafC", "scafD", "scafA"])
+
+    def test_cache_separates_queries(self, report):
+        a = sr.list_report_sequences_cached(report, 0, 10, None, "scafa")
+        b = sr.list_report_sequences_cached(report, 0, 10, None, "scafb")
+        assert names(a[1]) == ["scafA"] and names(b[1]) == ["scafB"]
+
+    def test_service_passes_q_and_rejects_a_long_one(self, report):
+        assembly = SimpleNamespace(taxid="9606", paired_assembly_accession=None)
+        with patch.object(svc, "get_assembly", return_value=assembly), \
+             patch.object(seq_files, "resolve_assembly_report_path", return_value=report):
+            out = svc.get_report_sequences("GCA_1.1", 0, 10, q="scafc")
+            assert out["total"] == 1 and out["results"][0]["ref_name"] == "scafC"
+            tsv = svc.get_report_sequences_aliases("GCA_1.1", 0, 10, q="scafd")
+            assert tsv.body.decode().startswith("scafD\t")
+            with pytest.raises(HTTPException) as ctx:
+                svc.get_report_sequences("GCA_1.1", 0, 10, q="x" * (svc.MAX_SEQUENCES_QUERY + 1))
+            assert ctx.value.status_code == 422
+
+
+class TestIncludeSequences:
+    @pytest.fixture
+    def patched(self, report):
+        assembly = SimpleNamespace(taxid="9606", paired_assembly_accession=None)
+        with patch.object(svc, "get_assembly", return_value=assembly), \
+             patch.object(seq_files, "resolve_assembly_report_path", return_value=report):
+            yield
+
+    def test_find_matches_exactly_on_any_identifier(self, report):
+        assert names(sr.find_report_sequences(report, ["scafa"])) == ["scafA"]
+        assert names(sr.find_report_sequences(report, ["NW_000003.1"])) == ["scafC"]
+        assert sr.find_report_sequences(report, ["scaf"]) == []  # no substring match
+        assert sr.find_report_sequences(report, ["", "  "]) == []
+
+    def test_find_orders_longest_first(self, report):
+        assert names(sr.find_report_sequences_cached(report, ["scafA", "scafD", "scafB"])) == ["scafB", "scafD", "scafA"]
+
+    def test_included_sequence_follows_the_page_and_total_is_unchanged(self, patched):
+        out = svc.get_report_sequences("GCA_1.1", 0, 2, include="scafA")
+        assert [r["ref_name"] for r in out["results"]] == ["1", "scafB", "scafA"]
+        assert out["total"] == 5 and out["limit"] == 2
+
+    def test_included_sequence_already_on_the_page_is_not_repeated(self, patched):
+        out = svc.get_report_sequences("GCA_1.1", 0, 2, include="scafB,scafB")
+        assert [r["ref_name"] for r in out["results"]] == ["1", "scafB"]
+
+    def test_include_is_added_to_the_alias_file_in_the_same_order(self, patched):
+        tsv = svc.get_report_sequences_aliases("GCA_1.1", 0, 1, include="scafA").body.decode().splitlines()
+        assert [line.split("\t")[0] for line in tsv] == ["1", "scafA"]
+
+    def test_include_ignores_unknown_names_and_validates_size(self, patched):
+        out = svc.get_report_sequences("GCA_1.1", 0, 2, include="nope")
+        assert [r["ref_name"] for r in out["results"]] == ["1", "scafB"]
+        with pytest.raises(HTTPException) as ctx:
+            svc.get_report_sequences("GCA_1.1", 0, 2, include=",".join(f"s{i}" for i in range(svc.MAX_SEQUENCES_INCLUDE + 1)))
+        assert ctx.value.status_code == 422
+        with pytest.raises(HTTPException) as ctx:
+            svc.get_report_sequences("GCA_1.1", 0, 2, include="x" * (svc.MAX_SEQUENCES_QUERY + 1))
+        assert ctx.value.status_code == 422

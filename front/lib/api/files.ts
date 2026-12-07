@@ -36,6 +36,23 @@ export interface ChromosomeFileRow {
   ref_name?: string
 }
 
+/**
+ * The name the genome browser shows for a sequence, and the first column of its alias line. Same
+ * order as the server's alias writer (assembly_sequence_files._ref_name_for_aliases): a name
+ * (chromosome name, else the report's sequence name) before the UCSC name, and accessions only
+ * when the report gives no name at all. If the two ever disagree the aliases map to a reference
+ * name that does not exist and the GFF tracks stay empty.
+ */
+export function browserRefName(row: ChromosomeFileRow): string {
+  const pick = (...values: Array<string | undefined>) =>
+    values.map((v) => (v ?? '').trim()).find((v) => v) ?? ''
+  return (
+    pick(row.ref_name) ||
+    pick(row.chr_name, row.sequence_name) ||
+    pick(row.ucsc_style_name, row.genbank_accession, row.refseq_accession)
+  )
+}
+
 export async function fetchChromosomesFromFiles(
   taxid: string,
   assemblyAccession: string,
@@ -88,6 +105,11 @@ export async function assemblyHasChromosomesFile(
 
 /** Sequences shown in the genome browser when an assembly has no chromosomes.json. */
 export const BROWSER_SEQUENCES_LIMIT = 50
+/** Each "load more" adds this many sequences, up to the API's page limit. */
+export const BROWSER_SEQUENCES_STEP = 50
+export const BROWSER_SEQUENCES_MAX = 1000
+/** The API appends at most this many picked sequences to a page. */
+export const BROWSER_SEQUENCES_INCLUDE_MAX = 20
 
 export interface SequencesPage {
   total: number
@@ -105,8 +127,13 @@ export function sequencesAliasesApiUrl(
   assemblyAccession: string,
   offset = 0,
   limit = BROWSER_SEQUENCES_LIMIT,
+  q?: string,
+  include: string[] = [],
 ): string {
-  return `${joinUrl(getApiBase(), `${sequencesApiPath(assemblyAccession)}/aliases`)}?offset=${offset}&limit=${limit}`
+  const params = new URLSearchParams({ offset: String(offset), limit: String(limit) })
+  if (q) params.set('q', q)
+  if (include.length) params.set('include', include.join(','))
+  return `${joinUrl(getApiBase(), `${sequencesApiPath(assemblyAccession)}/aliases`)}?${params.toString()}`
 }
 
 /** Longest-first page of the assembly's sequences, read by the API from its stored report. */
@@ -114,8 +141,15 @@ export function fetchSequencesFromApi(
   assemblyAccession: string,
   offset = 0,
   limit = BROWSER_SEQUENCES_LIMIT,
+  q?: string,
+  include: string[] = [],
 ): Promise<SequencesPage> {
-  return apiGet<SequencesPage>(sequencesApiPath(assemblyAccession), { offset, limit })
+  return apiGet<SequencesPage>(sequencesApiPath(assemblyAccession), {
+    offset,
+    limit,
+    q,
+    include: include.length ? include.join(',') : undefined,
+  })
 }
 
 export interface BrowserSequences {
@@ -124,6 +158,12 @@ export interface BrowserSequences {
   total: number
   aliasesUri: string
   source: 'file' | 'api'
+  /** The name search the API rows were filtered with (api source only). */
+  query?: string
+  /** Page size asked from the API; rows may hold extra picked sequences after it (api source only). */
+  pageLimit?: number
+  /** Picked sequences the API was asked to append to the page (api source only). */
+  include?: string[]
 }
 
 /**
@@ -134,7 +174,14 @@ export async function loadBrowserSequences(
   taxid: string,
   assemblyAccession: string,
   pairedAccession?: string | null,
+  opts: { limit?: number; q?: string; include?: string[] } = {},
 ): Promise<BrowserSequences> {
+  const limit = Math.min(Math.max(opts.limit ?? BROWSER_SEQUENCES_LIMIT, 1), BROWSER_SEQUENCES_MAX)
+  const q = (opts.q ?? '').trim() || undefined
+  const include = Array.from(new Set((opts.include ?? []).map((n) => n.trim()).filter(Boolean))).slice(
+    0,
+    BROWSER_SEQUENCES_INCLUDE_MAX,
+  )
   try {
     const rows = await fetchChromosomesFromFiles(taxid, assemblyAccession, pairedAccession)
     if (rows.length > 0) {
@@ -148,15 +195,19 @@ export async function loadBrowserSequences(
   } catch {
     // no chromosomes.json: scaffold/contig-level assembly, fall back to the report
   }
-  const page = await fetchSequencesFromApi(assemblyAccession, 0, BROWSER_SEQUENCES_LIMIT)
-  if (!page.results.length) {
+  const page = await fetchSequencesFromApi(assemblyAccession, 0, limit, q, include)
+  // a search with no match is an answer, not an error
+  if (!page.results.length && !q) {
     throw new Error(`No sequences available for ${assemblyAccession}`)
   }
   return {
     rows: page.results,
     total: page.total,
-    aliasesUri: sequencesAliasesApiUrl(assemblyAccession, 0, BROWSER_SEQUENCES_LIMIT),
+    aliasesUri: sequencesAliasesApiUrl(assemblyAccession, 0, limit, q, include),
     source: 'api',
+    query: q,
+    pageLimit: limit,
+    include,
   }
 }
 
@@ -187,7 +238,7 @@ const MAX_SEQIDS_SEQUENCES = 1000
 export function sequencesSeqidsApiUrl(
   assemblyAccession: string,
   annotationIds: string[],
-  opts: { offset?: number; limit?: number; role?: string } = {},
+  opts: { offset?: number; limit?: number; role?: string; q?: string; include?: string[] } = {},
 ): string {
   const params = new URLSearchParams({
     annotation_ids: annotationIds.join(','),
@@ -196,6 +247,8 @@ export function sequencesSeqidsApiUrl(
     format: 'tsv',
   })
   if (opts.role) params.set('role', opts.role)
+  if (opts.q) params.set('q', opts.q)
+  if (opts.include?.length) params.set('include', opts.include.join(','))
   return `${joinUrl(getApiBase(), `${sequencesApiPath(assemblyAccession)}/seqids`)}?${params.toString()}`
 }
 
@@ -211,7 +264,7 @@ export async function resolveBrowserAliasesUri(
   annotationIds: string[],
 ): Promise<string> {
   const ids = Array.from(new Set(annotationIds.filter(Boolean))).slice(0, MAX_SEQIDS_ANNOTATIONS)
-  if (!ids.length || !loaded.rows.length || loaded.rows.length > MAX_SEQIDS_SEQUENCES) {
+  if (!ids.length || !loaded.rows.length || (loaded.pageLimit ?? loaded.rows.length) > MAX_SEQIDS_SEQUENCES) {
     return loaded.aliasesUri
   }
   // chromosomes.json lists the assembled molecules, the API fallback the longest sequences
@@ -221,7 +274,11 @@ export async function resolveBrowserAliasesUri(
           limit: loaded.rows.length,
           role: 'assembled-molecule',
         })
-      : sequencesSeqidsApiUrl(assemblyAccession, ids, { limit: loaded.rows.length })
+      : sequencesSeqidsApiUrl(assemblyAccession, ids, {
+          limit: loaded.pageLimit ?? loaded.rows.length,
+          q: loaded.query,
+          include: loaded.include,
+        })
   try {
     const response = await fetch(url)
     // the body is read by the browser from its HTTP cache when JBrowse requests the same url

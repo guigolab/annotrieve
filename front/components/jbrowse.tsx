@@ -7,11 +7,26 @@ import {
   ViewModel,
 } from '@jbrowse/react-linear-genome-view2'
 import { getAssembly } from '@/lib/api/assemblies'
-import { loadBrowserSequences, resolveBrowserAliasesUri } from '@/lib/api/files'
+import {
+  BROWSER_SEQUENCES_INCLUDE_MAX,
+  BROWSER_SEQUENCES_LIMIT,
+  BROWSER_SEQUENCES_MAX,
+  BROWSER_SEQUENCES_STEP,
+  browserRefName,
+  loadBrowserSequences,
+  resolveBrowserAliasesUri,
+} from '@/lib/api/files'
 import { getFilesBase, joinUrl } from '@/lib/config/env'
 import type { AnnotationRecord } from '@/lib/api/types'
 import { distributeEmbeddedTrackHeights } from '@/lib/jbrowse-viewport'
 import { AlertCircle } from 'lucide-react'
+import { JBrowseSequenceToolbar } from '@/components/jbrowse-sequence-toolbar'
+import {
+  SequenceSearchPlugin,
+  interceptSequenceNavigation,
+  registerSequenceSearch,
+  sequenceSearchAdapterConfig,
+} from '@/lib/jbrowse-sequence-search'
 
 interface JBrowseLinearGenomeViewComponentProps {
   accession: string
@@ -64,7 +79,16 @@ function JBrowseLinearGenomeViewComponent({
   const [chrAliasesUri, setChrAliasesUri] = useState<string | null>(null)
   // set only when the list is capped (assembly without chromosomes.json): number of sequences it has
   const [sequencesTotal, setSequencesTotal] = useState<number | null>(null)
+  // assemblies without chromosomes.json: how many of the longest sequences are listed, and the
+  // sequences the user picked by name (listed after them)
+  const [visibleCount, setVisibleCount] = useState(BROWSER_SEQUENCES_LIMIT)
+  const [pinned, setPinned] = useState<string[]>([])
+  // the sequence to open once the list that holds it is loaded
+  const jumpRef = useRef<string | null>(null)
+  const chromosomesRef = useRef<any[]>([])
+  const stopInterceptRef = useRef<(() => void) | null>(null)
   const [isLoading, setIsLoading] = useState(true)
+  const viewStateRef = useRef<ViewModel>()
   const containerRef = useRef<HTMLDivElement>(null)
   const [containerHeight, setContainerHeight] = useState(0)
   const isRefSeqAssembly = accession.startsWith("GCF_")
@@ -122,16 +146,19 @@ function JBrowseLinearGenomeViewComponent({
             paired = undefined
           }
         }
-        const loaded = await loadBrowserSequences(taxid, accession, paired)
+        const loaded = await loadBrowserSequences(taxid, accession, paired, {
+          limit: visibleCount,
+          include: pinned,
+        })
         if (cancelled) return
         const chromosomeResults = loaded.rows.map((row) => ({
-          ref_name: row.ref_name,
+          ref_name: browserRefName(row),
           chr_name: row.chr_name,
           sequence_name: row.sequence_name,
           ucsc_style_name: row.ucsc_style_name,
           genbank_accession: row.genbank_accession,
           refseq_accession: row.refseq_accession,
-          sequence_id: row.ref_name || row.chr_name || row.sequence_name,
+          sequence_id: browserRefName(row),
           length: row.length,
         }))
         // aliases that also name each GFF's seqid for the displayed sequences (falls back to the plain file)
@@ -155,7 +182,7 @@ function JBrowseLinearGenomeViewComponent({
 
     fetchData()
     return () => { cancelled = true }
-  }, [accession, annotations, taxidProp, pairedProp])
+  }, [accession, annotations, taxidProp, pairedProp, visibleCount, pinned])
 
   // Memoize tracks to prevent recreation on every render
   const tracks = useMemo(() => {
@@ -251,7 +278,23 @@ function JBrowseLinearGenomeViewComponent({
       return
     }
 
-    // Get the first chromosome for default location
+    // When the reference set grows, reopen where the user was looking (if that sequence is still
+    // in the set), else start on the first sequence. A sequence the user just picked wins.
+    let restoredLoc: string | undefined
+    const jump = jumpRef.current ? chromosomes.find((c) => c.ref_name === jumpRef.current) : undefined
+    if (jump) {
+      restoredLoc = `${jump.ref_name}:1..${Math.min(100000, Number(jump.length) || 100000)}`
+      jumpRef.current = null
+    }
+    try {
+      const visible = viewStateRef.current?.session?.view?.coarseVisibleLocStrings as string | undefined
+      const match = /^(.+):([\d,]+)\.\.([\d,]+)$/.exec((visible ?? '').split(';')[0].trim())
+      if (!restoredLoc && match && chromosomes.some((c) => c.ref_name === match[1])) {
+        restoredLoc = `${match[1]}:${match[2]}..${match[3]}`
+      }
+    } catch {
+      // no previous view yet
+    }
     const firstChromosome = chromosomes[0]
     const defaultRefName =
       firstChromosome?.ref_name ||
@@ -259,8 +302,10 @@ function JBrowseLinearGenomeViewComponent({
       firstChromosome?.sequence_name ||
       firstChromosome?.sequence_id
     const defaultLocation = firstChromosome && defaultRefName
-      ? `${defaultRefName}:1-${Math.min(100000, firstChromosome.length || 100000)}`
+      ? `${defaultRefName}:1..${Math.min(100000, firstChromosome.length || 100000)}`
       : undefined
+
+    const initialLoc = restoredLoc ?? defaultLocation
 
     // Create session tracks with all tracks visible by default
     const sessionTracks = tracks.map((track) => ({
@@ -276,10 +321,13 @@ function JBrowseLinearGenomeViewComponent({
 
     // JBrowse needs to create multiple workers for its RPC system
     // Don't use a singleton - let JBrowse manage worker lifecycle
+    // listed sequences come from the API: let JBrowse's location box find the others too
+    const searchable = sequencesTotal !== null
     const state = createViewState({
       assembly,
       tracks,
-      plugins: [RefGetPlugin],
+      plugins: searchable ? [RefGetPlugin, SequenceSearchPlugin] : [RefGetPlugin],
+      ...(searchable && { aggregateTextSearchAdapters: [sequenceSearchAdapterConfig(assemblyName)] }),
       configuration: {
         rpc: {
           defaultDriver: 'WebWorkerRpcDriver',
@@ -291,16 +339,8 @@ function JBrowseLinearGenomeViewComponent({
         view: {
           id: 'linearGenomeView',
           type: 'LinearGenomeView',
-          ...(defaultLocation && firstChromosome && defaultRefName && {
-            displayedRegions: [
-              {
-                refName: defaultRefName,
-                start: 0,
-                end: Math.min(100000, firstChromosome.length || 100000),
-                assemblyName,
-              }
-            ]
-          }),
+          // `init` fits the region to the view width; bare displayedRegions would open at 1 bp/px
+          ...(initialLoc && { init: { assembly: assemblyName, loc: initialLoc } }),
           tracks: sessionTracks,
         },
       },
@@ -308,8 +348,29 @@ function JBrowseLinearGenomeViewComponent({
         return new Worker(new URL('../app/rpcWorker.ts', import.meta.url))
       },
     })
+    stopInterceptRef.current?.()
+    stopInterceptRef.current = searchable ? interceptSequenceNavigation(state.session.view, assemblyName) : null
+    viewStateRef.current = state
     setViewState(state)
-  }, [assembly, tracks, chromosomes, assemblyName])
+  }, [assembly, tracks, chromosomes, assemblyName, sequencesTotal])
+
+  useEffect(() => () => stopInterceptRef.current?.(), [])
+
+  chromosomesRef.current = chromosomes
+  // JBrowse's location box: suggestions from the API; a pick that is not listed yet is added
+  // (the API appends it after the longest sequences) and opened.
+  useEffect(() => {
+    if (sequencesTotal === null || !assemblyName) return
+    return registerSequenceSearch(assemblyName, {
+      accession,
+      loaded: () => new Set(chromosomesRef.current.map((c) => c.ref_name)),
+      open: (row) => {
+        const refName = browserRefName(row)
+        jumpRef.current = refName
+        setPinned((prev) => [...prev.filter((n) => n !== refName), refName].slice(-BROWSER_SEQUENCES_INCLUDE_MAX))
+      },
+    })
+  }, [accession, assemblyName, sequencesTotal])
 
   const showLoading = isLoading || !viewState
 
@@ -328,16 +389,22 @@ function JBrowseLinearGenomeViewComponent({
           </div>
         </div>
       )}
-      {!showLoading && sequencesTotal !== null && sequencesTotal > chromosomes.length && (
-        <div className="shrink-0 flex items-start gap-3 p-3 mx-3 mt-3 bg-muted/50 border rounded-lg">
-          <AlertCircle className="h-5 w-5 text-muted-foreground mt-0.5 flex-shrink-0" />
-          <p className="text-sm text-muted-foreground">
-            This assembly is not assembled into chromosomes. Showing its {chromosomes.length.toLocaleString()} longest
-            sequences out of {sequencesTotal.toLocaleString()}.
-          </p>
-        </div>
+      {sequencesTotal !== null && sequencesTotal > BROWSER_SEQUENCES_LIMIT && (
+        <JBrowseSequenceToolbar
+          shown={chromosomes.length}
+          total={sequencesTotal}
+          scaffoldsOnly
+          nextCount={
+            visibleCount < BROWSER_SEQUENCES_MAX && visibleCount < sequencesTotal
+              ? Math.min(BROWSER_SEQUENCES_STEP, sequencesTotal - visibleCount)
+              : 0
+          }
+          atCap={visibleCount >= BROWSER_SEQUENCES_MAX}
+          loading={isLoading}
+          onShowMore={() => setVisibleCount((n) => Math.min(n + BROWSER_SEQUENCES_STEP, BROWSER_SEQUENCES_MAX))}
+        />
       )}
-      <div ref={containerRef} className="relative flex-1 min-h-0 w-full">
+      <div ref={containerRef} className="relative isolate flex-1 min-h-0 w-full">
         {viewState ? (
           <div
             className="jbrowse-embed h-full w-full"

@@ -229,6 +229,7 @@ export function GenesAnnotationBanner({
                   <GenesBannerGene
                     key={gene.local_id}
                     annotationId={ann.annotationId}
+                    assemblyAccession={ann.assemblyAccession ?? gene.assembly_accession ?? null}
                     gene={gene}
                     searchedAs={alias}
                     inCompare={hasGene(compareSet, ann.annotationId, gene.local_id)}

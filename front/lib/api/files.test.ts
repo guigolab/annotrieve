@@ -4,6 +4,7 @@ import {
   assemblyHasBrowserSequences,
   assemblyHasChromosomesFile,
   browserRefName,
+  findSequenceRow,
   chrAliasesFileUrl,
   chromosomesFileUrl,
   contigsFileUrl,
@@ -327,5 +328,60 @@ describe("loading more sequences and searching them", () => {
     const out = await loadBrowserSequences("9606", "GCA_1.1", null, { limit: 500, q: "x" })
     assert.equal(out.source, "file")
     assert.ok(!getFetchCalls().some((c) => c.url.includes("/sequences")))
+  })
+})
+
+describe("finding the sequence a GFF seqid names", () => {
+  const rows = [
+    { chr_name: "1", genbank_accession: "CM000001.2", refseq_accession: "NC_000001.11", ucsc_style_name: "chr1", length: 10 },
+    { sequence_name: "scaf_7", genbank_accession: "JH7.1", length: 5 },
+  ]
+  it("matches any name or accession, case-insensitively", () => {
+    assert.equal(findSequenceRow(rows, "NC_000001.11"), rows[0])
+    assert.equal(findSequenceRow(rows, "CHR1"), rows[0])
+    assert.equal(findSequenceRow(rows, "scaf_7"), rows[1])
+  })
+  it("falls back to another accession version, never to a substring", () => {
+    assert.equal(findSequenceRow(rows, "NC_000001.10"), rows[0])
+    assert.equal(findSequenceRow(rows, "scaf"), undefined)
+    assert.equal(findSequenceRow(rows, " "), undefined)
+  })
+  it("refuses an identifier two sequences share", () => {
+    assert.equal(findSequenceRow([...rows, { sequence_name: "x", ucsc_style_name: "chr1" }], "chr1"), undefined)
+  })
+})
+
+describe("chromosome-level assemblies and a gene off the chromosomes", () => {
+  const chromosomes = [{ chr_name: "1", refseq_accession: "NC_1.1", length: 100 }]
+  const scaffold = { sequence_name: "u1", refseq_accession: "NW_9.1", ref_name: "u1", length: 7 }
+
+  it("appends the scaffold from the report and resolves its seqids with the chromosomes", async () => {
+    withFetchHandler((url) => {
+      if (url.endsWith("chromosomes.json")) return mockJsonResponse(chromosomes)
+      if (url.includes("/sequences?")) return mockJsonResponse({ total: 2, offset: 0, limit: 1, results: [{ chr_name: "1", ref_name: "1", length: 100 }, scaffold] })
+      return mockTextResponse("", { status: 200 })
+    })
+    const out = await loadBrowserSequences("9606", "GCA_1.1", null, { include: ["NW_9.1"] })
+    assert.equal(out.source, "file")
+    assert.deepEqual(out.rows.map((r) => browserRefName(r)), ["1", "u1"])
+    assert.equal(out.pageLimit, 1)
+    assert.ok(getFetchCalls().some((c) => c.url.includes("/sequences?") && c.url.includes("include=NW_9.1")))
+    const uri = await resolveBrowserAliasesUri(out, "GCA_1.1", ["m1"])
+    assert.ok(uri.includes("role=assembled-molecule") && uri.includes("limit=1") && uri.includes("include=NW_9.1"))
+  })
+
+  it("asks nothing more when the gene is on a chromosome", async () => {
+    withFetchHandler((url) => (url.endsWith("chromosomes.json") ? mockJsonResponse(chromosomes) : mockTextResponse("", { status: 200 })))
+    const out = await loadBrowserSequences("9606", "GCA_1.1", null, { include: ["NC_1.1"] })
+    assert.equal(out.rows.length, 1)
+    assert.ok(!getFetchCalls().some((c) => c.url.includes("/sequences?")))
+  })
+
+  it("shows the chromosomes when the report is missing", async () => {
+    withFetchHandler((url) =>
+      url.endsWith("chromosomes.json") ? mockJsonResponse(chromosomes) : url.includes("/sequences?") ? mockJsonResponse({}, { status: 409 }) : mockTextResponse("", { status: 200 }),
+    )
+    const out = await loadBrowserSequences("9606", "GCA_1.1", null, { include: ["NW_9.1"] })
+    assert.deepEqual([out.rows.length, out.include], [1, []])
   })
 })

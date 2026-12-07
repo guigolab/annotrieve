@@ -1,8 +1,9 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import Link from "next/link"
 import { useQuery } from "@tanstack/react-query"
-import { Check, ChevronDown, ChevronUp, Code, Download, Layers, Link2, Loader2, Plus, Workflow, type LucideIcon } from "lucide-react"
+import { Check, ChevronDown, ChevronUp, Code, Download, Layers, Link2, Loader2, Plus, ScanSearch, Workflow, type LucideIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { GenesGeneBrowser } from "@/components/genes/genes-gene-browser"
@@ -16,6 +17,7 @@ import { cleanProse } from "@/lib/genes/banner-genes"
 import { formatBp, formatLocus, locusLength } from "@/lib/genes/format"
 import { geneCategoryOf, GENE_CATEGORY_STYLE, type GeneCategory } from "@/lib/genes/gene-category"
 import { parseGff, transcriptSpan } from "@/lib/genes/gff"
+import { genomeBrowserHref } from "@/lib/genome-browser-link"
 import { cn } from "@/lib/utils"
 
 /** Transcripts drawn: the longest ones. The GFF download and the xrefs hold the rest. */
@@ -25,6 +27,8 @@ const CATEGORY_ICON: Record<GeneCategory, LucideIcon> = { coding: Code, non_codi
 
 interface GenesBannerGeneProps {
   annotationId: string
+  /** The annotation's assembly: the genome browser opens on it. */
+  assemblyAccession: string | null
   gene: AnnotationGeneRow
   /** The name as searched, when it differs from the gene's own symbol (an alias). */
   searchedAs: string | null
@@ -37,7 +41,14 @@ interface GenesBannerGeneProps {
  * One searched gene in one annotation: its name, type, length and locus, and, opened, its
  * transcripts.
  */
-export function GenesBannerGene({ annotationId, gene, searchedAs, inCompare, onToggleCompare }: GenesBannerGeneProps) {
+export function GenesBannerGene({
+  annotationId,
+  assemblyAccession,
+  gene,
+  searchedAs,
+  inCompare,
+  onToggleCompare,
+}: GenesBannerGeneProps) {
   const [open, setOpen] = useState(false)
   const name = gene.primary_name || `Gene ${gene.local_id}`
   const description = cleanProse(gene.prose)
@@ -142,6 +153,23 @@ export function GenesBannerGene({ annotationId, gene, searchedAs, inCompare, onT
             <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
           )}
         </button>
+        {assemblyAccession && gene.seqid ? (
+          <Button asChild variant="outline" size="icon" className="h-8 w-8 shrink-0">
+            <Link
+              href={genomeBrowserHref({
+                accession: assemblyAccession,
+                annotationId,
+                locus: { seqid: gene.seqid, start: gene.start, end: gene.end },
+              })}
+              target="_blank"
+              rel="noopener"
+              aria-label={`View ${name} in the genome browser (new tab)`}
+              title="View in the genome browser (new tab)"
+            >
+              <ScanSearch className="h-4 w-4" aria-hidden />
+            </Link>
+          </Button>
+        ) : null}
         <Button
           type="button"
           variant="outline"

@@ -53,6 +53,35 @@ export function browserRefName(row: ChromosomeFileRow): string {
   )
 }
 
+/** Every name and accession a sequence row is known by (ref name first). */
+export function sequenceIdentifiers(row: ChromosomeFileRow): string[] {
+  const values = [
+    browserRefName(row),
+    row.chr_name,
+    row.sequence_name,
+    row.ucsc_style_name,
+    row.genbank_accession,
+    row.refseq_accession,
+  ]
+  return Array.from(new Set(values.map((v) => (v ?? '').trim()).filter(Boolean)))
+}
+
+const withoutVersion = (id: string) => id.toLowerCase().replace(/\.\d+$/, '')
+
+/**
+ * The row a GFF seqid names: exact identifier (case-insensitive) first, else the same accession
+ * with another version. Undefined when no row, or more than one, matches.
+ */
+export function findSequenceRow<T extends ChromosomeFileRow>(rows: T[], seqid: string): T | undefined {
+  const wanted = seqid.trim().toLowerCase()
+  if (!wanted) return undefined
+  const exact = rows.filter((r) => sequenceIdentifiers(r).some((id) => id.toLowerCase() === wanted))
+  if (exact.length) return exact.length === 1 ? exact[0] : undefined
+  const bare = withoutVersion(wanted)
+  const loose = rows.filter((r) => sequenceIdentifiers(r).some((id) => withoutVersion(id) === bare))
+  return loose.length === 1 ? loose[0] : undefined
+}
+
 export async function fetchChromosomesFromFiles(
   taxid: string,
   assemblyAccession: string,
@@ -160,9 +189,9 @@ export interface BrowserSequences {
   source: 'file' | 'api'
   /** The name search the API rows were filtered with (api source only). */
   query?: string
-  /** Page size asked from the API; rows may hold extra picked sequences after it (api source only). */
+  /** Page size asked from the API (or chromosomes.json rows); rows may hold extra picked sequences after it. */
   pageLimit?: number
-  /** Picked sequences the API was asked to append to the page (api source only). */
+  /** Picked sequences the API was asked to append to the page. */
   include?: string[]
 }
 
@@ -185,11 +214,17 @@ export async function loadBrowserSequences(
   try {
     const rows = await fetchChromosomesFromFiles(taxid, assemblyAccession, pairedAccession)
     if (rows.length > 0) {
+      // chromosome-level: a picked sequence that is not a chromosome (an unplaced scaffold
+      // holding a gene) is appended from the report
+      const missing = include.filter((name) => !findSequenceRow(rows, name))
+      const extra = missing.length ? await fetchIncludedSequences(assemblyAccession, missing) : []
       return {
-        rows,
-        total: rows.length,
+        rows: [...rows, ...extra],
+        total: rows.length + extra.length,
         aliasesUri: await resolveChrAliasesFileUrl(taxid, assemblyAccession, pairedAccession),
         source: 'file',
+        pageLimit: rows.length,
+        include: extra.length ? missing : [],
       }
     }
   } catch {
@@ -208,6 +243,16 @@ export async function loadBrowserSequences(
     query: q,
     pageLimit: limit,
     include,
+  }
+}
+
+/** Report rows the names identify (only those: the page they ride on is dropped). */
+async function fetchIncludedSequences(assemblyAccession: string, names: string[]): Promise<ChromosomeFileRow[]> {
+  try {
+    const page = await fetchSequencesFromApi(assemblyAccession, 0, 1, undefined, names)
+    return page.results.filter((row) => names.some((name) => findSequenceRow([row], name)))
+  } catch {
+    return [] // no stored report: the browser shows the chromosomes only
   }
 }
 
@@ -271,8 +316,9 @@ export async function resolveBrowserAliasesUri(
   const url =
     loaded.source === 'file'
       ? sequencesSeqidsApiUrl(assemblyAccession, ids, {
-          limit: loaded.rows.length,
+          limit: loaded.pageLimit ?? loaded.rows.length,
           role: 'assembled-molecule',
+          include: loaded.include,
         })
       : sequencesSeqidsApiUrl(assemblyAccession, ids, {
           limit: loaded.pageLimit ?? loaded.rows.length,

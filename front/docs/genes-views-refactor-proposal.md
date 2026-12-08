@@ -1,6 +1,6 @@
 # Genes views: refactor proposal (heatmap, annotations list, compare, pin endpoints)
 
-Scope: `genes-heatmap-*`, `genes-annotations-table/toolbar/view`, `genes-compare-*`, `lib/genes/pin-gene.ts`, and the `annotrieve-xrefs` API they call.
+Scope: `genes-heatmap-*`, `genes-annotations-table/toolbar/view`, `genes-compare-*`, `lib/genes/pin-gene.ts`, and the `annotrieve-genes` API they call.
 Method: code reading plus live calls to the production xrefs API (`/loci`, `/annotations/{id}/genes`, `/hits`, `/sequence-plans`, `/sequence-estimates`). Nothing in this document is implemented yet.
 
 ## 1. Quick-pin endpoints: what is wrong today

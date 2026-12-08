@@ -16,7 +16,7 @@ Scope: layout, UI and user flow only. Out of scope: phone layout, reduced-motion
 | 6 | The sheet (`FileOverviewSidebar`) gets a compact header (identity, Files menu, More, close) and two tabs, Overview and Genes. It opens on Genes from the Genes page and on Overview elsewhere. |
 | 7 | The Genes tab: gene search pre-filled with the page's query, Pin all, FASTA for all, gene rows that expand to transcripts and cross-references, Pin and FASTA on each row. |
 | 8 | The sheet is built in this app first, then mirrored to `annotrieve/front`. |
-| 9 | Searching genes inside one annotation needs a `prefix` parameter on `GET /annotations/{id}/genes` in `annotrieve-xrefs`. |
+| 9 | Searching genes inside one annotation needs a `prefix` parameter on `GET /annotations/{id}/genes` in `annotrieve-genes`. |
 | 10 | Annotations are grouped under species, collapsed by default. A species row shows annotation count, genes found and latest release. Expanding shows source, assembly and release per annotation. Per-gene glyph columns are dropped. |
 | 11 | The page gets a title and one-line description, and two card wrappers: the search card and the results card. |
 | 12 | Search: one field (chips inside), a labelled "Search in" scope, a Search button. Typing `seleno*` opens inline suggestions under the field; "Browse and pick" opens the existing left prefix sheet, which is kept. |
@@ -65,7 +65,7 @@ Genes:          search (pre-filled) | Pin all | FASTA for all (estimate + quota)
 
 | Phase | Work | Done when |
 |---|---|---|
-| 0. Backend | Add `prefix` to `GET /annotations/{id}/genes` in `annotrieve-xrefs`; confirm min length and alias behaviour. Per the xrefs rule, commit and push to main after asking. | A prefix query returns matching genes of one annotation. |
+| 0. Backend | Add `prefix` to `GET /annotations/{id}/genes` in `annotrieve-genes`; confirm min length and alias behaviour. Per the xrefs rule, commit and push to main after asking. | A prefix query returns matching genes of one annotation. |
 | 1. Page shell | Title and description, search card, results card, inline prefix suggestions, "Browse and pick" opening the existing left prefix sheet (kept). | The search flow works end to end with the new wrappers. |
 | 2. Sheet | Compact header, Files menu, tabs, Genes tab (search, rows, structure, Pin, FASTA), open it from the Genes page. | A gene can be searched, pinned and downloaded from the sheet. |
 | 3. Annotations | Group under species, collapse, summary columns, row opens the sheet, delete the right panel. | No right panel remains and the table has no per-gene glyph columns. |

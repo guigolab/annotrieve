@@ -1,6 +1,6 @@
 # Genes page roadmap
 
-Working notes for the end-to-end Genes flow: [annotrieve-xrefs API](../../../../annotrieve-xrefs/api/) + [front Genes page](../app/genes/page.tsx). Complements [genes-page-redesign.md](./genes-page-redesign.md) and the short wishlist in the repo-root `GENES PAGE.txt`.
+Working notes for the end-to-end Genes flow: [annotrieve-genes API](../../../../annotrieve-xrefs/api/) (repo folder still `annotrieve-xrefs`) + [front Genes page](../app/genes/page.tsx). Complements [genes-page-redesign.md](./genes-page-redesign.md) and the short wishlist in the repo-root `GENES PAGE.txt`.
 
 Last updated: 2026-10-30.
 
@@ -144,7 +144,7 @@ E. Multi-align on pins                            ← idea 4
 ## Open decisions
 
 1. **Resolve request shape:** exact `names[] × annotation_ids[]` (pin-shaped) vs `names[] × tax filters, top-K by hits order` (explore-shaped)? May need both modes on one endpoint.
-2. **GFF serving home:** keep slices on annotrieve `api/v0`, or move/mirror under annotrieve-xrefs for one base URL?
+2. **GFF serving home:** keep slices on annotrieve `api/v0`, or move/mirror under annotrieve-genes for one base URL?
 3. **MSA:** in-browser vs server job; CDS vs protein default.
 4. **Wishlist leftovers** (from `GENES PAGE.txt`): nuccore fetch; gffread `-u` on `POST /sequences`.
 

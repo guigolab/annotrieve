@@ -193,5 +193,5 @@ Total about 7.5 days. Phases 0 and 1 alone remove the real bugs and can ship fir
 ## 5. Not verified
 
 - Nothing above was run. Items tagged **(verify)** are suspected from reading the code only.
-- The backend (`annotrieve-xrefs`) behaviour, error shapes and rate limits were not inspected.
+- The backend (`annotrieve-genes`, formerly `annotrieve-xrefs`) behaviour, error shapes and rate limits were not inspected.
 - Contrast and touch-target claims are estimates from class names, not measured.

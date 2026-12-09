@@ -292,7 +292,7 @@ describe("loading more sequences and searching them", () => {
     assert.ok(out.aliasesUri.includes("q=scaf+1"))
     withFetchHandler(() => mockTextResponse("", { status: 200 }))
     const uri = await resolveBrowserAliasesUri(out, "GCA_1.1", ["m1"])
-    assert.ok(uri.includes("/sequences/seqids?") && uri.includes("q=scaf+1") && uri.includes("limit=50"))
+    assert.ok(uri.includes("/sequences/seqids?") && uri.includes("q=scaf+1") && uri.includes("limit=100"))
   })
 
   it("asks the API to append picked sequences and resolves seqids for the same page and picks", async () => {

@@ -1,7 +1,7 @@
 "use client"
 
 import { Button } from "@/components/ui/button"
-import { X, Download, Copy, Check, Eye, Activity, ExternalLink, MoreVertical, FileDown, FileJson, Info } from "lucide-react"
+import { X, Download, Copy, Check, Eye, Activity, ExternalLink, MoreVertical, FileDown, FileJson, Info, Loader2 } from "lucide-react"
 import { useState, useEffect } from "react"
 import type { PortalAnnotation } from "@/lib/types"
 import { buildEntityDetailsUrl, cn } from "@/lib/utils"
@@ -61,8 +61,8 @@ export function FileOverviewSidebar({ annotation, open, onOpenChange }: FileOver
   const [downloadingContigs, setDownloadingContigs] = useState(false)
   const [copiedSource, setCopiedSource] = useState(false)
   const [copiedBgzip, setCopiedBgzip] = useState(false)
-  const [canViewInBrowser, setCanViewInBrowser] = useState(false)
-  const [browserGateLoading, setBrowserGateLoading] = useState(false)
+  // whether the assembly has sequences the genome browser can show, and for which assembly that was checked
+  const [browserGate, setBrowserGate] = useState<{ key: string; ok: boolean } | null>(null)
   const [hasContigsFile, setHasContigsFile] = useState(false)
   const [moreMenuOpen, setMoreMenuOpen] = useState(false)
   const [primaryActionsOpen, setPrimaryActionsOpen] = useState(false)
@@ -74,16 +74,13 @@ export function FileOverviewSidebar({ annotation, open, onOpenChange }: FileOver
       !annotation.taxid ||
       !open
     ) {
-      setCanViewInBrowser(false)
       setHasContigsFile(false)
-      setBrowserGateLoading(false)
       return
     }
 
     const ann = annotation
+    const gateKey = `${ann.assembly_accession}|${ann.taxid}`
     let cancelled = false
-    setBrowserGateLoading(true)
-    setCanViewInBrowser(false)
 
     async function checkGates() {
       try {
@@ -100,7 +97,7 @@ export function FileOverviewSidebar({ annotation, open, onOpenChange }: FileOver
           ann.assembly_accession,
           paired,
         )
-        if (!cancelled) setCanViewInBrowser(hasSequences)
+        if (!cancelled) setBrowserGate({ key: gateKey, ok: hasSequences })
 
         if (ann.indexed_file_info?.bgzipped_path) {
           const contigsOk = await headFile(
@@ -112,11 +109,9 @@ export function FileOverviewSidebar({ annotation, open, onOpenChange }: FileOver
         }
       } catch {
         if (!cancelled) {
-          setCanViewInBrowser(false)
+          setBrowserGate({ key: gateKey, ok: false })
           setHasContigsFile(false)
         }
-      } finally {
-        if (!cancelled) setBrowserGateLoading(false)
       }
     }
 
@@ -236,7 +231,22 @@ export function FileOverviewSidebar({ annotation, open, onOpenChange }: FileOver
   const bgzipUrl = annotation.indexed_file_info?.bgzipped_path
     ? `https://genome.crg.es/annotrieve/files${annotation.indexed_file_info.bgzipped_path}`
     : undefined
-  const showViewInBrowser = !browserGateLoading && canViewInBrowser
+  // The genome browser button is there from the first frame: checking while the assembly's
+  // sequences are looked up, then ready, or disabled when there is nothing to show.
+  const showViewInBrowser = Boolean(annotation.assembly_accession && annotation.taxid)
+  const browserState: "checking" | "ready" | "unavailable" =
+    browserGate?.key === `${annotation.assembly_accession}|${annotation.taxid}`
+      ? browserGate.ok
+        ? "ready"
+        : "unavailable"
+      : "checking"
+  const browserTitle =
+    browserState === "checking"
+      ? "Checking the assembly's sequences…"
+      : browserState === "unavailable"
+        ? "The genome browser has no sequences for this assembly"
+        : "View in genome browser"
+  const browserHref = `/jbrowse/?accession=${annotation.assembly_accession}&annotationId=${annotation.annotation_id}`
   const hasPrimaryToolbarActions = Boolean(sourceUrl || bgzipUrl || showViewInBrowser)
 
   return (
@@ -387,13 +397,15 @@ export function FileOverviewSidebar({ annotation, open, onOpenChange }: FileOver
                     )}
                     {showViewInBrowser && (
                       <DropdownMenuItem
-                        onClick={() =>
-                          router.push(
-                            `/jbrowse/?accession=${annotation.assembly_accession}&annotationId=${annotation.annotation_id}`
-                          )
-                        }
+                        disabled={browserState !== "ready"}
+                        title={browserTitle}
+                        onClick={() => router.push(browserHref)}
                       >
-                        <Eye className="h-4 w-4 mr-2" />
+                        {browserState === "checking" ? (
+                          <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        ) : (
+                          <Eye className="h-4 w-4 mr-2" />
+                        )}
                         <span>View in genome browser</span>
                       </DropdownMenuItem>
                     )}
@@ -529,20 +541,23 @@ export function FileOverviewSidebar({ annotation, open, onOpenChange }: FileOver
               )}
 
               {showViewInBrowser && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-9 px-3 gap-1.5 shrink-0"
-                  onClick={() =>
-                    router.push(
-                      `/jbrowse/?accession=${annotation.assembly_accession}&annotationId=${annotation.annotation_id}`
-                    )
-                  }
-                  title="View in genome browser"
-                >
-                  <Eye className="h-4 w-4 shrink-0" />
-                  View in Browser
-                </Button>
+                <span className="inline-flex shrink-0" title={browserTitle}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-9 px-3 gap-1.5"
+                    disabled={browserState !== "ready"}
+                    aria-busy={browserState === "checking"}
+                    onClick={() => router.push(browserHref)}
+                  >
+                    {browserState === "checking" ? (
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                    ) : (
+                      <Eye className="h-4 w-4 shrink-0" />
+                    )}
+                    View in Browser
+                  </Button>
+                </span>
               )}
               </div>
 

@@ -1,10 +1,11 @@
 "use client"
 
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { cn } from "@/lib/utils"
 import type { AssemblyRecord, AnnotationRecord } from "@/lib/api/types"
-import { Building2, Calendar, Database, Dna, FileText, Loader2 } from "lucide-react"
+import { ArrowLeft, Building2, Calendar, Database, Dna, FileText, Loader2 } from "lucide-react"
 
 export const JBROWSE_SIDEBAR_WIDTH = 280
 
@@ -15,6 +16,8 @@ interface JBrowseSidebarProps {
   highlightedAnnotationId: string
   isLoading: boolean
   pairedAssemblyAccession?: string | null
+  /** Back to the page the user came from. */
+  onBack: () => void
 }
 
 function JBrowseAnnotationCard({
@@ -97,10 +100,20 @@ export function JBrowseSidebar({
   highlightedAnnotationId,
   isLoading,
   pairedAssemblyAccession,
+  onBack,
 }: JBrowseSidebarProps) {
   return (
     <div className="flex flex-col h-full min-h-0">
-      <div className="shrink-0 border-b border-border px-3 py-3 space-y-3">
+      <div className="shrink-0 border-b border-border px-3 pb-3 pt-2 space-y-3">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="-ml-2 hidden h-8 gap-1.5 px-2 text-muted-foreground hover:text-foreground md:inline-flex"
+          onClick={onBack}
+        >
+          <ArrowLeft className="h-4 w-4" />
+          <span className="text-sm">Back</span>
+        </Button>
         <div className="flex items-start gap-2">
           <Dna className="h-4 w-4 text-primary shrink-0 mt-0.5" />
           <div className="min-w-0">

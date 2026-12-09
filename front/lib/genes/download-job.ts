@@ -187,7 +187,8 @@ export interface DownloadJobState {
   ready: number
   /**
    * Queue a download, wait for it, and save the file. Several can run (the server queues them);
-   * asking again for one already running is ignored. `label` says what it is, in the jobs list.
+   * asking again for one already in the list (running or finished) is ignored, and for one that
+   * failed it replaces the failed row. `label` says what it is, in the jobs list.
    */
   start: (body: DownloadBody, label?: string) => Promise<void>
   /** Leave the queue or stop the extraction (the server cancels it). Without a key: the shown job. */
@@ -207,6 +208,17 @@ export function headlineJob(jobs: readonly JobRecord[]): DownloadJob {
 }
 
 const bodyId = (b: DownloadBody) => JSON.stringify(b)
+
+/**
+ * The download in the list that is the same request: still running, or finished (a failed one does
+ * not count, asking again is a retry). A sheet uses it to show that download instead of offering
+ * to start it twice; `start` uses it so a second identical request never adds a second row.
+ */
+export function findSameJob(jobs: readonly JobRecord[], body: DownloadBody | null | undefined): JobRecord | undefined {
+  if (!body) return undefined
+  const same = bodyId(body)
+  return jobs.find((j) => j.job.phase !== "error" && bodyId(j.body) === same)
+}
 
 function serialise(jobs: readonly JobRecord[]): StoredJob[] {
   const out: StoredJob[] = []
@@ -352,7 +364,12 @@ export function createDownloadJobStore(deps: DownloadJobDeps) {
       start: async (body, label = "FASTA download") => {
         const same = bodyId(body)
         const ncbiKey = deps.ncbiKey()
-        const running = get().jobs.find((j) => j.job.phase === "active" && bodyId(j.body) === same)
+        const listed = get().jobs.find((j) => bodyId(j.body) === same)
+        // A finished download is already in the list (and its file on the server): no second row.
+        if (listed?.job.phase === "done") return
+        // A failed one is replaced by this try, not kept beside it.
+        if (listed?.job.phase === "error") remove(listed.key)
+        const running = listed?.job.phase === "active" ? listed : undefined
         if (running) {
           // Asked again, now with a key: the server moves a waiting download to that key's queue.
           if (ncbiKey && !running.ownKey && running.job.phase === "active" && running.job.step === "queued") {

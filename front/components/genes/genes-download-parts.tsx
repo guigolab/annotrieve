@@ -2,15 +2,17 @@
 
 import { useEffect, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
+import { Check, ChevronDown, Download, Info, KeyRound, Loader2 } from "lucide-react"
 
 import { GenesSegmentedControl } from "@/components/genes/genes-segmented-control"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { getDownloadQuota } from "@/lib/api/xrefs"
 import type { SequenceAction } from "@/lib/api/xrefs-types"
-import { describeJob, useDownloadJob, type DownloadJob } from "@/lib/genes/download-job"
+import { describeJob, useDownloadJob, type DownloadJob, type JobRecord } from "@/lib/genes/download-job"
 import { looksLikeNcbiKey, NCBI_SETTINGS_URL, useNcbiKey } from "@/lib/genes/ncbi-key"
 import {
   clampBufferBp,
@@ -29,10 +31,10 @@ const SEQUENCE_OPTIONS: { id: SequenceAction; label: string }[] = [
 ]
 
 const SEQUENCE_HELP: Record<SequenceAction, string> = {
-  cds: "Coding sequence only (spliced CDS).",
-  transcript: "Full transcript sequence, with optional flank.",
-  protein: "Translated protein sequence from the CDS.",
-  genomic: "The whole transcript span on the genome, introns included, with optional flank.",
+  cds: "Spliced coding sequence.",
+  transcript: "Spliced transcript, optional flank.",
+  protein: "Translated from the CDS.",
+  genomic: "Whole span, introns included, optional flank.",
 }
 
 /** Sequence type, flank and exon coordinates: the options every FASTA item shares. */
@@ -246,8 +248,9 @@ export function durationNote(sequences: number, requestsPerSecond: number | null
 }
 
 /**
- * The user's own NCBI API key (optional). With one, a download waits in its own queue and does not
- * count toward the daily limit. On a server that takes no keys the field is there but switched off,
+ * The user's own NCBI API key (optional), folded away: most people never need it. With one, a
+ * download waits in its own queue and does not count toward the daily limit. The folded heading
+ * says when a key is in use. On a server that takes no keys the field is there but switched off,
  * and says so.
  */
 export function NcbiKeyField({ idPrefix }: { idPrefix: string }) {
@@ -256,6 +259,7 @@ export function NcbiKeyField({ idPrefix }: { idPrefix: string }) {
   const forget = useNcbiKey((s) => s.forget)
   const quota = useQuota(true)
   const [draft, setDraft] = useState("")
+  const [open, setOpen] = useState(false)
   const own = quota.data?.own_key
   const unavailable = own
     ? null
@@ -267,88 +271,155 @@ export function NcbiKeyField({ idPrefix }: { idPrefix: string }) {
   const id = `${idPrefix}-ncbi-key`
   const wrong = draft.trim().length > 0 && !looksLikeNcbiKey(draft)
   return (
-    <section aria-label="Your NCBI API key" className="space-y-1.5">
-      <Label htmlFor={id} className="text-xs font-medium">
-        NCBI API key <span className="font-normal text-muted-foreground">(optional)</span>
-      </Label>
-      {key ? (
-        <div className="flex items-center justify-between gap-2 rounded-md border border-primary/40 bg-primary/5 px-3 py-1.5">
-          <span id={id} className="text-xs">
-            Using your key ending in <span className="font-mono">{key.slice(-4)}</span>
+    <Collapsible open={open} onOpenChange={setOpen} className="rounded-md border border-border" aria-label="Your NCBI API key">
+      <CollapsibleTrigger className="group flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <KeyRound className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        <span className="font-medium">NCBI API key</span>
+        {key ? (
+          <span className="text-primary">
+            in use · ending <span className="font-mono">{key.slice(-4)}</span>
           </span>
-          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={forget}>
-            Remove
-          </Button>
+        ) : (
+          <span className="text-muted-foreground">optional</span>
+        )}
+        <ChevronDown className="ml-auto h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" aria-hidden />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="space-y-2 border-t border-border/60 px-3 py-3">
+        {key ? (
+          <div className="flex items-center justify-between gap-2 rounded-md border border-primary/40 bg-primary/5 px-3 py-1.5">
+            <span id={id} className="text-xs">
+              Using your key ending in <span className="font-mono">{key.slice(-4)}</span>
+            </span>
+            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={forget}>
+              Remove
+            </Button>
+          </div>
+        ) : (
+          <form
+            className="flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (own && use(draft)) setDraft("")
+            }}
+          >
+            <Label htmlFor={id} className="sr-only">
+              NCBI API key
+            </Label>
+            <Input
+              id={id}
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="Paste your key"
+              className="h-8 min-w-0 flex-1 font-mono text-xs"
+              disabled={!own}
+              aria-invalid={wrong}
+              aria-describedby={`${id}-help`}
+            />
+            <Button type="submit" variant="outline" size="sm" className="h-8" disabled={!own || !looksLikeNcbiKey(draft)}>
+              Use key
+            </Button>
+          </form>
+        )}
+        {unavailable ? (
+          <p className="text-xs leading-snug text-amber-600 dark:text-amber-400" role="status">
+            {unavailable}
+            {key ? " Remove your key to download." : ""}
+          </p>
+        ) : null}
+        {wrong ? <p className="text-xs text-destructive">That does not look like an NCBI API key.</p> : null}
+        <div id={`${id}-help`} className="space-y-1 text-xs leading-snug text-muted-foreground">
+          <p>
+            Skips the daily limit and has its own queue{own ? ` (up to ${own.max_active})` : ""}.{" "}
+            <a href={NCBI_SETTINGS_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-foreground">
+              Get a key from NCBI
+            </a>
+            .
+          </p>
+          <p>
+            <span className="font-medium text-foreground">We never store it.</span> The server holds it in memory only while
+            your download waits and runs; this tab keeps it until you close it.
+          </p>
         </div>
-      ) : (
-        <form
-          className="flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (own && use(draft)) setDraft("")
-          }}
-        >
-          <Input
-            id={id}
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="Paste your key"
-            className="h-8 min-w-0 flex-1 font-mono text-xs"
-            disabled={!own}
-            aria-invalid={wrong}
-            aria-describedby={`${id}-help`}
-          />
-          <Button type="submit" variant="outline" size="sm" className="h-8" disabled={!own || !looksLikeNcbiKey(draft)}>
-            Use key
-          </Button>
-        </form>
-      )}
-      {unavailable ? (
-        <p className="text-xs leading-snug text-amber-600 dark:text-amber-400" role="status">
-          {unavailable}
-          {key ? " Remove your key to download." : ""}
-        </p>
-      ) : null}
-      {wrong ? <p className="text-xs text-destructive">That does not look like an NCBI API key.</p> : null}
-      <div id={`${id}-help`} className="space-y-1 text-xs leading-snug text-muted-foreground">
-        <p>
-          With your own key a download does not count toward the daily limit and has its own queue
-          {own ? ` (up to ${own.max_active} waiting or running)` : ""}.{" "}
-          <a href={NCBI_SETTINGS_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-foreground">
-            Get a key in your NCBI account settings
-          </a>
-          .
-        </p>
-        <p>
-          <span className="font-medium text-foreground">We do not store your key.</span> It is used only to run your
-          download: the server keeps it in memory while the job waits and runs, then deletes it, and never saves it to disk
-          or logs. This tab remembers it until you close it.
-        </p>
-      </div>
-    </section>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
-/** Where the sequences come from: shown by every Get sequences drawer. */
+/** Where the sequences come from: shown by every Get sequences drawer, folded behind an info line. */
 export function SequenceSources() {
   return (
-    <section aria-label="Where the sequences come from" className="space-y-1.5 border-t border-border/60 pt-4">
-      <p className="text-xs font-medium">Where the sequences come from</p>
-      <ul className="space-y-1 text-xs leading-snug text-muted-foreground">
-        <li>
-          <span className="font-medium text-foreground">Gene models</span> are read from each annotation&apos;s GFF file.
-        </li>
-        <li>
-          <span className="font-medium text-foreground">Genome sequence</span> comes from the NCBI API (E-utilities). NCBI
-          limits requests per second, so large downloads take minutes.
-        </li>
-        <li>
-          <span className="font-medium text-foreground">gffread</span> cuts the CDS, transcript or protein out of them.
-        </li>
-      </ul>
-    </section>
+    <Collapsible aria-label="Where the sequences come from">
+      <CollapsibleTrigger className="group inline-flex items-center gap-1.5 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        Where the sequences come from
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 transition-transform group-data-[state=open]:rotate-180" aria-hidden />
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <ul className="mt-2 space-y-1 border-l border-border/60 pl-3 text-xs leading-snug text-muted-foreground">
+          <li>
+            <span className="font-medium text-foreground">Gene models</span> are read from each annotation&apos;s GFF file.
+          </li>
+          <li>
+            <span className="font-medium text-foreground">Genome sequence</span> comes from NCBI (E-utilities), which limits
+            requests per second: large downloads take minutes.
+          </li>
+          <li>
+            <span className="font-medium text-foreground">gffread</span> cuts the CDS, transcript or protein out.
+          </li>
+        </ul>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+/**
+ * The footer when the options are a download already in the list: that download's state in place
+ * of Start, so the same request is never offered twice. A running one can be shown in the list; a
+ * finished one is downloaded again from the same file (no new row, no quota).
+ */
+export function ExistingJobNotice({ record, onShow }: { record: JobRecord; onShow: () => void }) {
+  const rerun = useDownloadJob((s) => s.rerun)
+  const { job } = record
+  const view = describeJob(job)
+  if (job.phase === "active") {
+    return (
+      <div role="status" className="space-y-2 rounded-md border border-border bg-background p-3">
+        <p className="flex items-center gap-2 text-sm font-medium">
+          <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-hidden />
+          Already running · {view.label}
+        </p>
+        <p className="text-xs leading-snug text-muted-foreground">You asked for exactly this. It keeps running if you leave the page.</p>
+        <Button type="button" variant="outline" className="h-9 w-full" onClick={onShow}>
+          Show it in Your downloads
+        </Button>
+      </div>
+    )
+  }
+  if (job.phase !== "done") return null
+  const ready = Boolean(job.fileUrl)
+  return (
+    <div role="status" className="space-y-2 rounded-md border border-border bg-background p-3">
+      <p className="flex items-center gap-2 text-sm font-medium">
+        <Check className="h-4 w-4 text-emerald-600" aria-hidden />
+        {ready ? "Already prepared" : "Already downloaded"}
+      </p>
+      <p className="text-xs leading-snug text-muted-foreground">{view.detail}</p>
+      {ready ? (
+        <Button asChild className="h-9 w-full gap-1.5">
+          <a href={job.fileUrl ?? undefined} download={job.filename}>
+            <Download className="h-4 w-4" aria-hidden />
+            Download again
+          </a>
+        </Button>
+      ) : (
+        <Button type="button" className="h-9 w-full gap-1.5" onClick={() => rerun(record.key)}>
+          <Download className="h-4 w-4" aria-hidden />
+          Download again
+        </Button>
+      )}
+    </div>
   )
 }

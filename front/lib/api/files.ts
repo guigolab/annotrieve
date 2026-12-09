@@ -132,10 +132,12 @@ export async function assemblyHasChromosomesFile(
 }
 
 
-/** Sequences shown in the genome browser when an assembly has no chromosomes.json. */
-export const BROWSER_SEQUENCES_LIMIT = 50
-/** Each "load more" adds this many sequences, up to the API's page limit. */
-export const BROWSER_SEQUENCES_STEP = 50
+/**
+ * Sequences shown in the genome browser when an assembly has no chromosomes.json: the longest
+ * ones. Any other sequence is found by name in the browser's location box.
+ */
+export const BROWSER_SEQUENCES_LIMIT = 100
+/** The most sequences one request may ask the API for. */
 export const BROWSER_SEQUENCES_MAX = 1000
 /** The API appends at most this many picked sequences to a page. */
 export const BROWSER_SEQUENCES_INCLUDE_MAX = 20

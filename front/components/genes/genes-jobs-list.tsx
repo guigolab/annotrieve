@@ -74,7 +74,12 @@ function JobRow({ record }: { record: JobRecord }) {
   const ready = job.phase === "done" && Boolean(job.fileUrl)
 
   return (
-    <li className="rounded-md border border-border px-3 py-2" aria-live="polite">
+    <li
+      id={`job-${record.key}`}
+      tabIndex={-1}
+      className="rounded-md border border-border px-3 py-2 focus:outline-none focus:ring-2 focus:ring-ring"
+      aria-live="polite"
+    >
       <div className="flex items-start gap-2">
         <span className="mt-0.5 shrink-0">
           {job.phase === "active" ? (

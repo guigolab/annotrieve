@@ -3,7 +3,7 @@ import { describe, it } from "node:test"
 
 import type { DownloadBody, DownloadStatus, SequencesDownload } from "@/lib/api/xrefs-types"
 import { XrefsApiError } from "@/lib/api/xrefs"
-import { createDownloadJobStore, describeJob, expiryNote, JOBS_STORAGE_KEY, type DownloadJob } from "./download-job"
+import { createDownloadJobStore, describeJob, expiryNote, findSameJob, JOBS_STORAGE_KEY, type DownloadJob } from "./download-job"
 
 function status(over: Partial<DownloadStatus>): DownloadStatus {
   return {
@@ -141,6 +141,46 @@ describe("download job store", () => {
     release.forEach((r) => r())
     await Promise.all([a, b])
     assert.equal(store.getState().pending, 0)
+  })
+
+  it("does not add a second row for a download that is already finished", async () => {
+    let calls = 0
+    const store = createDownloadJobStore(deps({ request: async () => (calls++, RESULT) }))
+    await store.getState().start(BODY)
+    await store.getState().start(BODY)
+    assert.equal(calls, 1)
+    assert.equal(store.getState().jobs.length, 1)
+    // It is found as the same request, and a different request is not.
+    assert.equal(findSameJob(store.getState().jobs, BODY)?.job.phase, "done")
+    assert.equal(findSameJob(store.getState().jobs, { action: "protein", loci: [] } as unknown as DownloadBody), undefined)
+  })
+
+  it("replaces a failed download by the new try instead of keeping both", async () => {
+    let fail = true
+    const store = createDownloadJobStore(
+      deps({
+        request: async () => {
+          if (fail) throw new XrefsApiError("boom", 500, { code: "x", message: "boom" })
+          return RESULT
+        },
+      }),
+    )
+    await store.getState().start(BODY)
+    assert.equal(store.getState().jobs[0].job.phase, "error")
+    assert.equal(findSameJob(store.getState().jobs, BODY), undefined)      // a failed one is a retry, not a duplicate
+    fail = false
+    await store.getState().start(BODY)
+    assert.deepEqual(store.getState().jobs.map((j) => j.job.phase), ["done"])
+  })
+
+  it("lets a finished download be asked for again once it is removed from the list", async () => {
+    let calls = 0
+    const store = createDownloadJobStore(deps({ request: async () => (calls++, RESULT) }))
+    await store.getState().start(BODY)
+    store.getState().dismiss()
+    await store.getState().start(BODY)
+    assert.equal(calls, 2)
+    assert.equal(store.getState().jobs.length, 1)
   })
 
   it("goes back to nothing when cancelled", async () => {

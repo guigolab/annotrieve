@@ -5,7 +5,14 @@ import { useQuery } from "@tanstack/react-query"
 import { Dna, Download, Loader2 } from "lucide-react"
 
 import { GenesJobsList } from "@/components/genes/genes-jobs-list"
-import { NcbiKeyField, SequenceOptions, SequenceSources, useDurationNote, useFastaQuotaNote } from "@/components/genes/genes-download-parts"
+import {
+  ExistingJobNotice,
+  NcbiKeyField,
+  SequenceOptions,
+  SequenceSources,
+  useDurationNote,
+  useFastaQuotaNote,
+} from "@/components/genes/genes-download-parts"
 import { bodyKey } from "@/components/genes/genes-sequences-drawer"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -23,7 +30,7 @@ import {
   type DatasetScope,
 } from "@/lib/genes/dataset"
 import { useDataset, type DrawerScope } from "@/lib/genes/dataset-store"
-import { describeJob, useDownloadJob } from "@/lib/genes/download-job"
+import { describeJob, findSameJob, useDownloadJob } from "@/lib/genes/download-job"
 import type { ScoredAnnotation } from "@/lib/genes/keep"
 import {
   buildQueryBody,
@@ -155,6 +162,13 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
     void startDownload(body, `${what} · ${seq.action}`)
   }, [body, setLastBody, startDownload, active, geneCount, annotationCount, seq.action])
 
+  // The options are a download already in the list: the footer shows that one instead of Start.
+  const sameJob = useDownloadJob((s) => findSameJob(s.jobs, body))
+  const showJob = useCallback((key: string) => {
+    sheetBody.current?.scrollTo({ top: 0, behavior: "smooth" })
+    document.getElementById(`job-${key}`)?.focus({ preventScroll: true })
+  }, [])
+
   const toggleGene = useCallback((termIndex: number) => {
     setExcluded((cur) => {
       const next = new Set(cur)
@@ -165,6 +179,8 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
   }, [])
 
   const ready = Boolean(pipeline) && geneTerms.length > 0
+  // Downloads are reachable whatever state the list is in: while it loads, or if it failed.
+  const hasJobs = useDownloadJob((s) => s.jobs.length > 0)
   const options: { id: DrawerScope; title: string; detail: string; sequences: number | null; disabled?: boolean }[] = [
     {
       id: "listed",
@@ -205,7 +221,7 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
 
   return (
     <>
-      <GetSequencesButton disabled={!ready} onClick={() => openDrawer("listed")} />
+      <GetSequencesButton disabled={!ready && !hasJobs} onClick={() => openDrawer("listed")} />
       <Sheet open={open} onOpenChange={(o) => (o ? openDrawer() : closeDrawer())}>
         <SheetContent side="right" className="w-full gap-0 p-0 sm:max-w-[480px]">
           <SheetHeader className="space-y-1 border-b border-border px-5 py-4 pr-12">
@@ -215,12 +231,20 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
 
           <div ref={sheetBody} className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
             <GenesJobsList />
+            {!ready ? (
+              <p className="text-xs leading-snug text-muted-foreground" role="status">
+                {pipeline ? "Search for genes to start a new download." : "Loading the annotation list… you can start a new download once it is here."}
+              </p>
+            ) : (
               <>
                 <section className="space-y-2" aria-label="Genes">
-                  <p className="text-xs font-medium">Genes</p>
-                  {active === "pins" ? (
-                    <p className="text-xs leading-snug text-muted-foreground">The compared gene models carry their own genes.</p>
-                  ) : (
+                  <p className="flex items-baseline justify-between text-xs font-medium">
+                    <span>Genes</span>
+                    <span className="font-normal text-muted-foreground">
+                      {active === "pins" ? "From the Compare tab" : "Click one to leave it out"}
+                    </span>
+                  </p>
+                  {active === "pins" ? null : (
                     <>
                       <div className="flex flex-wrap gap-1.5">
                         {geneTerms.map((t) => {
@@ -242,9 +266,6 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                           )
                         })}
                       </div>
-                      <p className="text-xs leading-snug text-muted-foreground">
-                        From your search. Click a gene to leave it out.
-                      </p>
                     </>
                   )}
                 </section>
@@ -303,8 +324,6 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
 
                 <NcbiKeyField idPrefix="ds" />
 
-                <SequenceSources />
-
                 {over ? (
                   <section
                     role="alert"
@@ -327,9 +346,13 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                     ) : null}
                   </section>
                 ) : null}
+
+                <SequenceSources />
               </>
+            )}
           </div>
 
+          {ready ? (
           <div className="space-y-2 border-t border-border bg-muted/30 px-5 py-4">
             <>
                 <p className="flex items-baseline justify-between gap-3 text-sm" role="status" aria-live="polite">
@@ -356,24 +379,31 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                     </button>
                   </p>
                 ) : null}
-                {estimate.data?.cached ? (
-                  <p className="text-xs text-muted-foreground">Already prepared: it comes back at once.</p>
-                ) : estimate.isSuccess && !over && count > 0 ? (
-                  <p className="text-xs text-muted-foreground">{duration}</p>
-                ) : null}
-                {skipped && !over ? <p className="text-xs text-muted-foreground">{skipped}.</p> : null}
-                {quotaNote ? <p className="text-xs text-amber-600 dark:text-amber-400">{quotaNote}</p> : null}
-                <Button
-                  type="button"
-                  className="h-9 w-full gap-1.5"
-                  disabled={!body || !estimate.isSuccess || over}
-                  onClick={onStart}
-                >
-                  <Download className="h-4 w-4" aria-hidden />
-                  Start download
-                </Button>
+                {sameJob ? (
+                  <ExistingJobNotice record={sameJob} onShow={() => showJob(sameJob.key)} />
+                ) : (
+                  <>
+                    {estimate.data?.cached ? (
+                      <p className="text-xs text-muted-foreground">Already prepared: it comes back at once.</p>
+                    ) : estimate.isSuccess && !over && count > 0 ? (
+                      <p className="text-xs text-muted-foreground">{duration}</p>
+                    ) : null}
+                    {skipped && !over ? <p className="text-xs text-muted-foreground">{skipped}.</p> : null}
+                    {quotaNote ? <p className="text-xs text-amber-600 dark:text-amber-400">{quotaNote}</p> : null}
+                    <Button
+                      type="button"
+                      className="h-9 w-full gap-1.5"
+                      disabled={!body || !estimate.isSuccess || over}
+                      onClick={onStart}
+                    >
+                      <Download className="h-4 w-4" aria-hidden />
+                      Start download
+                    </Button>
+                  </>
+                )}
             </>
           </div>
+          ) : null}
         </SheetContent>
       </Sheet>
     </>

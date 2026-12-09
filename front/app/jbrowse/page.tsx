@@ -11,7 +11,7 @@ import { parseLocParam } from "@/lib/genome-browser-link"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { AssemblyRecord, AnnotationRecord } from "@/lib/api/types"
-import { ArrowLeft, Dna, PanelLeft, PanelLeftClose } from "lucide-react"
+import { ArrowLeft, PanelLeft, PanelLeftClose } from "lucide-react"
 
 function JBrowseContent() {
   const router = useRouter()
@@ -26,6 +26,7 @@ function JBrowseContent() {
   const [annotations, setAnnotations] = useState<AnnotationRecord[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [statusHost, setStatusHost] = useState<HTMLElement | null>(null)
 
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 768px)")
@@ -131,46 +132,40 @@ function JBrowseContent() {
       </aside>
 
       <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
-        <header className="flex-shrink-0 border-b border-border bg-background px-4 py-3 sm:px-5">
-          <div className="flex items-center justify-between gap-2 sm:gap-3">
-            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 px-2 gap-1.5 shrink-0"
-                onClick={() => setSidebarOpen((v) => !v)}
-                aria-label={sidebarOpen ? "Close sidebar" : "Open sidebar"}
-                title={sidebarOpen ? "Close sidebar" : "Open sidebar"}
-              >
-                {sidebarOpen ? (
-                  <PanelLeftClose className="h-4 w-4" />
-                ) : (
-                  <PanelLeft className="h-4 w-4" />
-                )}
-                <span className="hidden sm:inline text-sm">
-                  {sidebarOpen ? "Hide" : "Details"}
-                </span>
-              </Button>
-              <div className="h-5 w-px bg-border/60 shrink-0 hidden sm:block" />
-              <div className="flex items-center gap-2 min-w-0">
-                <Dna className="h-4 w-4 text-primary shrink-0" />
-                <div className="min-w-0">
-                  <h1 className="text-base font-semibold truncate">Genome Browser</h1>
-                  <p className="text-xs text-muted-foreground font-mono truncate hidden sm:block">
-                    {accession}
-                  </p>
-                </div>
-              </div>
-            </div>
+        <header className="flex-shrink-0 border-b border-border bg-background px-2 sm:px-4">
+          <div className="flex h-12 items-center gap-1 sm:gap-2">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-9 w-9 shrink-0 sm:h-8 sm:w-8"
+              onClick={() => router.back()}
+              aria-label="Back"
+              title="Back"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </Button>
             <Button
               variant="ghost"
               size="sm"
-              className="h-8 px-2 gap-1.5 shrink-0"
-              onClick={() => router.back()}
+              className="h-9 shrink-0 gap-1.5 px-2 sm:h-8"
+              onClick={() => setSidebarOpen((v) => !v)}
+              aria-label={sidebarOpen ? "Close sidebar" : "Open sidebar"}
+              title={sidebarOpen ? "Close sidebar" : "Open sidebar"}
             >
-              <ArrowLeft className="h-4 w-4" />
-              <span className="hidden sm:inline text-sm">Back</span>
+              {sidebarOpen ? (
+                <PanelLeftClose className="h-4 w-4" />
+              ) : (
+                <PanelLeft className="h-4 w-4" />
+              )}
+              <span className="hidden sm:inline text-sm">{sidebarOpen ? "Hide" : "Details"}</span>
             </Button>
+            <div className="hidden h-5 w-px shrink-0 bg-border/60 sm:block" />
+            <div className="flex min-w-0 flex-1 items-baseline gap-2">
+              <h1 className="shrink-0 text-base font-semibold">Genome Browser</h1>
+              <span className="hidden truncate font-mono text-xs text-muted-foreground md:inline">{accession}</span>
+            </div>
+            {/* the sequence count and notices of the browser below are rendered here */}
+            <div ref={setStatusHost} className="flex shrink-0 items-center justify-end" />
           </div>
         </header>
 
@@ -192,6 +187,7 @@ function JBrowseContent() {
                 taxid={assembly?.taxid}
                 pairedAssemblyAccession={assembly?.paired_assembly_accession}
                 locus={locus}
+                statusHost={statusHost}
               />
           </Suspense>
           </div>

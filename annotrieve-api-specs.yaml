@@ -1280,6 +1280,274 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /assemblies/{assembly_accession}/sequences:
+    get:
+      tags:
+        - "assemblies"
+      operationId: "getAssemblySequences"
+      summary: "List the sequences of an assembly, longest first"
+      description: "Reads the stored NCBI assembly report and returns its sequences (chromosomes, scaffolds, contigs...) ordered by length, longest first, with the same fields as chromosomes.json plus `ref_name` (the name used as first column of the aliases TSV). Works for any assembly level; used by the genome browser when an assembly has no chromosomes.json."
+      parameters:
+        - name: assembly_accession
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: offset
+          in: query
+          description: "offset + limit must be at most 1000 (a page is held in memory while the report is streamed); search with q to reach other sequences"
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 999
+            default: 0
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 50
+        - name: role
+          in: query
+          description: "Comma-separated Sequence-Roles to keep (e.g. assembled-molecule); all roles when omitted"
+          schema:
+        - name: q
+          in: query
+          description: "Case-insensitive substring filter on the sequence's own names and accessions (max 100 characters); total counts only matching sequences"
+          schema:
+            type: string
+            maxLength: 100
+        - name: include
+          in: query
+          description: "Comma-separated sequence names or accessions (max 20, exact match, case-insensitive). Those not already in the page are appended after it (longest first); `total` is unchanged. Lets the genome browser show a picked sequence next to the longest ones."
+          schema:
+            type: string
+            type: string
+      responses:
+        "200":
+          description: "Page of sequences"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  assembly_accession:
+                    type: string
+                  total:
+                    type: integer
+                    description: "Number of sequences in the report"
+                  offset:
+                    type: integer
+                  limit:
+                    type: integer
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        canonical_id:
+                          type: string
+                        ref_name:
+                          type: string
+                        chr_name:
+                          type: string
+                          description: "Only set for assembled molecules (a scaffold's Assigned-Molecule is its parent chromosome, not its own name)"
+                        sequence_name:
+                          type: string
+                        ucsc_style_name:
+                          type: string
+                        genbank_accession:
+                          type: string
+                        refseq_accession:
+                          type: string
+                        sequence_role:
+                          type: string
+                        length:
+                          type: integer
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "The assembly report is not stored yet"
+        "422":
+          description: "Invalid offset or limit"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /assemblies/{assembly_accession}/sequences/aliases:
+    get:
+      tags:
+        - "assemblies"
+      operationId: "getAssemblySequencesAliases"
+      summary: "Alias TSV for a page of the assembly's sequences"
+      description: "Same page as /assemblies/{assembly_accession}/sequences, as a TSV for the JBrowse RefNameAliasAdapter: refName first, then its aliases."
+      parameters:
+        - name: assembly_accession
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: offset
+          in: query
+          description: "offset + limit must be at most 1000 (a page is held in memory while the report is streamed); search with q to reach other sequences"
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 999
+            default: 0
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 50
+        - name: role
+          in: query
+          description: "Comma-separated Sequence-Roles to keep (e.g. assembled-molecule); all roles when omitted"
+          schema:
+        - name: q
+          in: query
+          description: "Case-insensitive substring filter on the sequence's own names and accessions (max 100 characters); total counts only matching sequences"
+          schema:
+            type: string
+            maxLength: 100
+        - name: include
+          in: query
+          description: "Comma-separated sequence names or accessions (max 20, exact match, case-insensitive). Those not already in the page are appended after it (longest first); `total` is unchanged. Lets the genome browser show a picked sequence next to the longest ones."
+          schema:
+            type: string
+            type: string
+      responses:
+        "200":
+          description: "TSV"
+          content:
+            text/tab-separated-values:
+              schema:
+                type: string
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "The assembly report is not stored yet"
+        "422":
+          description: "Invalid offset or limit"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /assemblies/{assembly_accession}/sequences/seqids:
+    get:
+      tags:
+        - "assemblies"
+      operationId: "getAssemblySequencesSeqids"
+      summary: "Seqid each annotation's GFF uses for a page of the assembly's sequences"
+      description: "For the displayed page of sequences (same offset, limit and role as /assemblies/{assembly_accession}/sequences, longest first), returns the seqid each given annotation's GFF uses for each sequence: exact match on any of the sequence's names or accessions, else a normalised match (case, accession version and 'chr' prefix ignored). Identifiers shared by two sequences never match. Only the displayed sequences are resolved, so the cost follows the page size, not the number of sequences or contigs. With format=tsv it returns the alias file for the genome browser (refName, its aliases, then the GFF seqids)."
+      parameters:
+        - name: assembly_accession
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: annotation_ids
+          in: query
+          required: true
+          description: "Comma-separated annotation ids (md5), at most 100. Annotations of the assembly or its paired assembly."
+          schema:
+            type: string
+        - name: offset
+          in: query
+          description: "offset + limit must be at most 1000; search with q to reach other sequences"
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 999
+            default: 0
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 50
+        - name: role
+          in: query
+          description: "Comma-separated Sequence-Roles to keep"
+          schema:
+        - name: q
+          in: query
+          description: "Case-insensitive substring filter on the sequence's own names and accessions (max 100 characters); total counts only matching sequences"
+          schema:
+            type: string
+            maxLength: 100
+        - name: include
+          in: query
+          description: "Comma-separated sequence names or accessions (max 20, exact match, case-insensitive). Those not already in the page are appended after it (longest first); `total` is unchanged. Lets the genome browser show a picked sequence next to the longest ones."
+          schema:
+            type: string
+            type: string
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [json, tsv]
+            default: json
+      responses:
+        "200":
+          description: "Seqids per displayed sequence"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  assembly_accession:
+                    type: string
+                  total:
+                    type: integer
+                  offset:
+                    type: integer
+                  limit:
+                    type: integer
+                  annotations:
+                    type: object
+                    description: "Per annotation id: ok, not_found, other_assembly (belongs to another assembly) or no_contigs (no readable GFF)"
+                    additionalProperties:
+                      type: string
+                      enum: [ok, not_found, other_assembly, no_contigs]
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        ref_name:
+                          type: string
+                        sequence_name:
+                          type: string
+                        length:
+                          type: integer
+                        seqids:
+                          type: object
+                          description: "annotation id -> seqids of its GFF naming this sequence"
+                          additionalProperties:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                seqid:
+                                  type: string
+                                match:
+                                  type: string
+                                  enum: [exact, normalized]
+            text/tab-separated-values:
+              schema:
+                type: string
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "The assembly report is not stored yet"
+        "422":
+          description: "Invalid offset, limit or too many annotations"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /assemblies/{assembly_accession}/chr-aliases:
     get:
       tags:

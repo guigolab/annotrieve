@@ -38,6 +38,17 @@ export const getFilesBase = (): string => {
   return stripTrailingSlash(`${getFrontendBase()}/files`)
 }
 
+/** Production annotrieve-genes API (formerly annotrieve-xrefs). Override with NEXT_PUBLIC_GENES_API_BASE. */
+export const PRODUCTION_XREFS_API_BASE = 'https://genome.crg.es/annotrieve-genes/api/v1'
+
+export const getXrefsApiBase = (): string => {
+  const envValue = process.env.NEXT_PUBLIC_GENES_API_BASE
+  if (envValue && envValue.trim().length > 0) {
+    return stripTrailingSlash(envValue.trim())
+  }
+  return PRODUCTION_XREFS_API_BASE
+}
+
 export const joinUrl = (base: string, path: string): string => {
   const cleanedBase = stripTrailingSlash(base)
   const cleanedPath = path.replace(/^\/+/, '')

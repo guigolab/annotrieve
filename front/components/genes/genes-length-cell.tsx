@@ -1,0 +1,134 @@
+"use client"
+
+import { memo, useMemo } from "react"
+
+import { AXIS_PAD } from "@/components/genes/genes-gene-axis"
+import { describeViolin } from "@/lib/genes/clade-counts"
+import {
+  axisTicks,
+  logPosition,
+  violinPath,
+  VIOLIN_MIN_N,
+  type LengthCell,
+} from "@/lib/genes/lengths"
+import { cn } from "@/lib/utils"
+
+
+interface CellProps {
+  gene: string
+  clade: string
+  cell: LengthCell | undefined
+  width: number
+  height: number
+  /** The gene's axis, shared by its whole column. */
+  axis: { lo: number; hi: number } | null
+  /** Lists the annotations behind the cell (same as a Presence tile). */
+  onOpen?: () => void
+}
+
+function Empty({ gene, clade, width, height }: Pick<CellProps, "gene" | "clade" | "width" | "height">) {
+  return (
+    <div
+      role="gridcell"
+      data-tip-primary={`${gene} not found as a gene symbol in ${clade}`}
+      className="flex shrink-0 items-center justify-center text-muted-foreground/50"
+      style={{ width, height }}
+    >
+      <span aria-hidden>·</span>
+      <span className="sr-only">{gene} not found</span>
+    </div>
+  )
+}
+
+/**
+ * A violin on the gene's log axis: the length histogram mirrored around a centre line, the middle
+ * half (p25–p75) as a dark bar, the median as a light tick, p5–p95 as a thin whisker. The numbers
+ * are in the tooltip.
+ */
+export const LengthViolinCell = memo(function LengthViolinCell(p: CellProps) {
+  const { cell, axis, width, height, onOpen } = p
+  const path = useMemo(() => {
+    if (!cell || !axis || cell.n < VIOLIN_MIN_N) return ""
+    const plotW = width - AXIS_PAD * 2
+    return violinPath(cell.hist, axis, AXIS_PAD, plotW, height / 2, height / 2 - 5)
+  }, [cell, axis, width, height])
+
+  if (!cell || !axis) return <Empty {...p} />
+  const mid = height / 2
+  const w = width - AXIS_PAD * 2
+  const x = (v: number) => AXIS_PAD + logPosition(v, axis.lo, axis.hi) * w
+  const few = cell.n < VIOLIN_MIN_N
+  const tip = describeViolin({ clade: p.clade, gene: p.gene, cell, few, canOpen: Boolean(onOpen) })
+
+  const svg = (
+    <svg width={width} height={height} aria-hidden className="block">
+      {axisTicks(axis.lo, axis.hi, 4).map((t) => (
+        <line key={t} x1={x(t)} x2={x(t)} y1={0} y2={height} className="stroke-border" strokeOpacity={0.5} />
+      ))}
+      {few ? (
+        <>
+          <line x1={x(cell.min)} x2={x(cell.max)} y1={mid} y2={mid} stroke="currentColor" strokeWidth={1.5} />
+          <line x1={x(cell.median)} x2={x(cell.median)} y1={mid - 6} y2={mid + 6} stroke="currentColor" strokeWidth={2.5} />
+        </>
+      ) : (
+        <>
+          <path d={path} fill="currentColor" fillOpacity={0.22} stroke="currentColor" strokeWidth={1.2} />
+          <line x1={x(cell.p5)} x2={x(cell.p95)} y1={mid} y2={mid} stroke="currentColor" strokeWidth={1} />
+          <rect
+            x={x(cell.p25)}
+            y={mid - 2.5}
+            width={Math.max(2, x(cell.p75) - x(cell.p25))}
+            height={5}
+            rx={1.5}
+            fill="currentColor"
+          />
+          <line
+            x1={x(cell.median)}
+            x2={x(cell.median)}
+            y1={mid - 3.5}
+            y2={mid + 3.5}
+            className="stroke-background"
+            strokeWidth={2}
+          />
+        </>
+      )}
+    </svg>
+  )
+
+  const className = cn(
+    "relative shrink-0 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring",
+    "text-primary",
+    onOpen && "cursor-pointer hover:bg-muted/50",
+  )
+  const label = `${tip.primary}. ${tip.secondary.replace(/\n/g, ". ")}`
+
+  if (onOpen) {
+    return (
+      <button
+        type="button"
+        role="gridcell"
+        data-tip-primary={tip.primary}
+        data-tip-secondary={tip.secondary}
+        aria-label={label}
+        onClick={onOpen}
+        className={className}
+        style={{ width, height }}
+      >
+        {svg}
+      </button>
+    )
+  }
+  return (
+    <div
+      role="gridcell"
+      data-tip-primary={tip.primary}
+      data-tip-secondary={tip.secondary}
+      tabIndex={0}
+      aria-label={label}
+      className={className}
+      style={{ width, height }}
+    >
+      {svg}
+    </div>
+  )
+})

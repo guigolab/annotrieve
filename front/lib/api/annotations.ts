@@ -110,13 +110,34 @@ export interface StreamGffParams extends Query {
   biotype?: string
 }
 
+const GFF_API_BASE = 'https://genome.crg.es/annotrieve/api/v0'
+
+/** Link to an annotation's whole GFF (plain text, streamed). */
+export function annotationGffUrl(md5_checksum: string): string {
+  return `${GFF_API_BASE}/annotations/${md5_checksum}/gff`
+}
+
+/**
+ * Link to the GFF lines of one gene: region `seqid`, 0-based half-open window of the
+ * 1-based inclusive locus `start..end` (the same slice `/loci` returns as `gff_url`).
+ */
+export function annotationGffSliceUrl(
+  md5_checksum: string,
+  locus: { seqid: string; start: number; end: number },
+): string {
+  return `${GFF_API_BASE}/annotations/${md5_checksum}/gff${buildQuery({
+    region: locus.seqid,
+    start: Math.max(0, locus.start - 1),
+    end: locus.end,
+  })}`
+}
+
 export function streamAnnotationGff(
   md5_checksum: string,
   params?: StreamGffParams,
   options?: RequestInit,
 ): Promise<Response> {
-  const API_BASE = 'https://genome.crg.es/annotrieve/api/v0'
-  const url = `${API_BASE}/annotations/${md5_checksum}/gff${buildQuery(params || {})}`
+  const url = `${GFF_API_BASE}/annotations/${md5_checksum}/gff${buildQuery(params || {})}`
   const mergedHeaders = new Headers({ Accept: 'text/plain' })
   if (options?.headers) {
     const customHeaders = new Headers(options.headers as HeadersInit)

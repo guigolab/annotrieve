@@ -8,7 +8,7 @@ import { buildEntityDetailsUrl, cn } from "@/lib/utils"
 import { useRouter } from "next/navigation"
 import { downloadContigs } from "@/lib/api/annotations"
 import { getAssembly } from "@/lib/api/assemblies"
-import { assemblyHasChromosomesFile, contigsFileUrl, headFile } from "@/lib/api/files"
+import { assemblyHasBrowserSequences, contigsFileUrl, headFile } from "@/lib/api/files"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -95,12 +95,12 @@ export function FileOverviewSidebar({ annotation, open, onOpenChange }: FileOver
           paired = undefined
         }
         if (cancelled) return
-        const hasChromosomes = await assemblyHasChromosomesFile(
+        const hasSequences = await assemblyHasBrowserSequences(
           ann.taxid,
           ann.assembly_accession,
           paired,
         )
-        if (!cancelled) setCanViewInBrowser(hasChromosomes)
+        if (!cancelled) setCanViewInBrowser(hasSequences)
 
         if (ann.indexed_file_info?.bgzipped_path) {
           const contigsOk = await headFile(

@@ -285,7 +285,7 @@ const faqItems: FAQItem[] = [
           <li>Navigate chromosomes and regions</li>
           <li>Compare multiple annotation tracks</li>
         </ul>
-        <p>Use the “View in JBrowse” button on any assembly details modal card to open the genome browser. Only chromosome or complete genome assemblies are supported.</p>
+        <p>Use the “View in JBrowse” button on any assembly details modal card to open the genome browser. Chromosome-level assemblies show all their chromosomes; for scaffold or contig assemblies the browser shows the 50 longest sequences.</p>
       </>
     ),
   },

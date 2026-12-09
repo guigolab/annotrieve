@@ -1,12 +1,13 @@
 "use client"
 
-import { Suspense, useState, useEffect } from "react"
+import { Suspense, useState, useEffect, useMemo } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
 import JBrowseLinearGenomeViewComponent from "@/components/jbrowse"
 import { JBrowseSidebar, JBROWSE_SIDEBAR_WIDTH } from "@/components/jbrowse/jbrowse-sidebar"
 import { getAssembly } from "@/lib/api/assemblies"
 import { listAnnotations } from "@/lib/api/annotations"
+import { parseLocParam } from "@/lib/genome-browser-link"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { AssemblyRecord, AnnotationRecord } from "@/lib/api/types"
@@ -17,6 +18,9 @@ function JBrowseContent() {
   const searchParams = useSearchParams()
   const accession = searchParams.get("accession")
   const highlightedAnnotationId = searchParams.get("annotationId") ?? ""
+  // loc=seqid:start..end opens the browser on that locus (e.g. a gene from the Genes page)
+  const locParam = searchParams.get("loc")
+  const locus = useMemo(() => parseLocParam(locParam), [locParam])
 
   const [assembly, setAssembly] = useState<AssemblyRecord | null>(null)
   const [annotations, setAnnotations] = useState<AnnotationRecord[]>([])
@@ -187,6 +191,7 @@ function JBrowseContent() {
                 annotations={annotations}
                 taxid={assembly?.taxid}
                 pairedAssemblyAccession={assembly?.paired_assembly_accession}
+                locus={locus}
               />
           </Suspense>
           </div>

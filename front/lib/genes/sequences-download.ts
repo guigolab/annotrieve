@@ -1,0 +1,232 @@
+import type { TranscriptPin } from "@/lib/genes/compare-store"
+import { XrefsApiError } from "@/lib/api/xrefs"
+import type {
+  DownloadEstimate,
+  DownloadStatus,
+  SequenceAction,
+  DownloadBody,
+  SequencesLocus,
+  TranscriptPreset,
+} from "@/lib/api/xrefs-types"
+
+export const MAX_SEQUENCES_BUFFER_BP = 10_000
+
+/** The server never returns more than this many sequences from one download. */
+/** The sequence types a flank (`buffer_bp`) applies to: the transcript and the whole span with introns. */
+export function usesFlank(action: SequenceAction): boolean {
+  return action === "transcript" || action === "genomic"
+}
+
+export const MAX_FASTA_SEQUENCES = 5000
+
+/** Which transcript of each gene a gene-level download takes. The server's default is the longest. */
+export const FASTA_TRANSCRIPT_CHOICES: { id: TranscriptPreset; label: string; help: string }[] = [
+  { id: "longest", label: "Longest", help: "The longest transcript of each gene." },
+  { id: "longest_cds", label: "Longest CDS", help: "The transcript with the longest coding sequence." },
+  { id: "all", label: "All", help: "Every transcript of each gene, one sequence each." },
+]
+
+export interface SequencesDownloadParams {
+  action: SequenceAction
+  bufferBp?: number
+  includeExonCoords?: boolean
+  /** Gene-level downloads only (loci and queries); pinned models carry their own transcript. */
+  transcript?: TranscriptPreset
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement("a")
+  a.href = url
+  a.download = filename
+  a.rel = "noopener"
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
+}
+
+export function clampBufferBp(raw: number | string | null | undefined): number {
+  const n = typeof raw === "number" ? raw : Number(raw)
+  if (!Number.isFinite(n) || n < 0) return 0
+  return Math.min(MAX_SEQUENCES_BUFFER_BP, Math.floor(n))
+}
+
+/**
+ * Build a `/downloads` body from the selection and the transcripts the structure view drew.
+ * A pin whose transcript is not known yet (its GFF was never drawn) is sent without one, so
+ * the server picks its longest transcript. Returns null for an empty selection.
+ */
+export function buildSequencesBody(
+  pins: readonly TranscriptPin[],
+  resolvedTranscripts: Record<string, string | null | undefined>,
+  params: SequencesDownloadParams,
+): DownloadBody | null {
+  if (!pins.length) return null
+  const loci: SequencesLocus[] = []
+  for (const pin of pins) {
+    const transcriptId = pin.transcriptId ?? resolvedTranscripts[pin.id]
+    const locus_ref = `${pin.annotationId}:${pin.localId}`
+    loci.push(transcriptId ? { locus_ref, transcript_id: transcriptId } : { locus_ref })
+  }
+  const action = params.action
+  const buffer_bp =
+    usesFlank(action) ? clampBufferBp(params.bufferBp) : 0
+  return {
+    action,
+    loci,
+    on_error: "skip",
+    buffer_bp,
+    include_exon_coords: Boolean(params.includeExonCoords),
+  }
+}
+
+/** A `/downloads` body for genes of one annotation, from their `local_id`s. */
+export function buildLociBody(
+  annotationId: string,
+  localIds: readonly number[],
+  params: SequencesDownloadParams,
+): DownloadBody | null {
+  if (!localIds.length) return null
+  return {
+    action: params.action,
+    loci: localIds.map((id) => ({ locus_ref: `${annotationId}:${id}` })),
+    ...(params.transcript ? { transcript: params.transcript } : {}),
+    on_error: "skip",
+    buffer_bp: usesFlank(params.action) ? clampBufferBp(params.bufferBp) : 0,
+    include_exon_coords: Boolean(params.includeExonCoords),
+  }
+}
+
+/**
+ * A `/downloads` body for the genes of a gene set in some annotations: one gene per name and
+ * annotation, picked by the server. `max_genes` makes an over-large request fail the count
+ * instead of being cut. Returns null with no names or no annotations.
+ */
+export function buildQueryBody(
+  names: readonly string[],
+  annotationIds: readonly string[],
+  params: SequencesDownloadParams,
+): DownloadBody | null {
+  if (!names.length || !annotationIds.length) return null
+  return {
+    action: params.action,
+    query: { names: [...names], annotation_ids: [...annotationIds], alias: "include" },
+    ...(params.transcript ? { transcript: params.transcript } : {}),
+    max_genes: MAX_FASTA_SEQUENCES,
+    on_error: "skip",
+    buffer_bp: usesFlank(params.action) ? clampBufferBp(params.bufferBp) : 0,
+    include_exon_coords: Boolean(params.includeExonCoords),
+  }
+}
+
+/** Whole-number percent of genes done, or null while unknown. */
+export function downloadPercent(status: DownloadStatus | null): number | null {
+  const total = status?.progress.genes_total
+  if (!status || !total) return null
+  return Math.min(100, Math.round((status.progress.genes_done / total) * 100))
+}
+
+function waitText(seconds: number): string {
+  if (seconds >= 3600) return `${Math.ceil(seconds / 3600)} hour${seconds > 3600 * 1.5 ? "s" : ""}`
+  if (seconds >= 60) return `${Math.ceil(seconds / 60)} minutes`
+  return `${seconds} seconds`
+}
+
+/** A message a person can act on, from what the API answered to a download request. */
+export function downloadErrorMessage(err: unknown): string {
+  if (err instanceof XrefsApiError) {
+    switch (err.code) {
+      case "daily_quota_exceeded":
+        return err.retryAfter
+          ? `You have used today's downloads. The next one is free in about ${waitText(err.retryAfter)}.`
+          : "You have used today's downloads. Try again later."
+      case "invalid_ncbi_api_key":
+      case "ncbi_api_key_rejected":
+        return "NCBI did not accept your API key. Check it, or remove it and try again."
+      case "ncbi_key_lost":
+        return "The server restarted and no longer has your NCBI key. Enter it again if needed, then run it again."
+      case "ncbi_key_rate_limited":
+        return "Your NCBI key is over its request limit. Try again in a moment."
+      case "ncbi_unreachable":
+        return "NCBI could not be reached to check your key. Try again in a moment."
+      case "too_many_active_downloads":
+        if (err.detail?.lane === "user_key") return "You already have downloads with your NCBI key waiting or running. Wait for one to finish."
+        return "You already have downloads waiting or running. Wait for one to finish."
+      case "downloads_queue_full":
+      case "downloads_capacity":
+        return "The download queue is full. Try again in a few minutes."
+      case "too_many_genes":
+      case "too_many_sequences":
+        return "This selection is more than one download can hold (1,000 sequences). Narrow it and try again."
+      case "no_genes_matched":
+        return "No gene matches this selection."
+    }
+    if (err.status === 429 || err.status === 503) {
+      return err.retryAfter
+        ? `The server is busy. Try again in ${waitText(err.retryAfter)}.`
+        : "The server is busy. Try again in a moment."
+    }
+    return err.detail?.message ?? err.message
+  }
+  if (err instanceof Error) return err.message
+  return "The request failed. Check your connection and try again."
+}
+
+
+/** Why the server skips a gene, in words a person can use. */
+const SKIP_REASON_TEXT: Record<string, string> = {
+  no_cds: "no coding sequence",
+  no_transcript: "no transcript with exons",
+  filtered_out: "no transcript passed the filters",
+  annotation_not_found: "annotation not found",
+  locus_not_found: "gene not found",
+}
+
+/** What a dry run says the FASTA will hold. */
+export interface SequenceCount {
+  /** Sequences: exact, or a bound when `kind` says so. */
+  n: number
+  /** exact: counted from the GFFs · at_least: counting stopped or was not done · up_to: genes, some may be skipped. */
+  kind: "exact" | "at_least" | "up_to"
+  /** Genes the download will skip, with the reason; null when unknown. */
+  skipped: number | null
+  skipReason: string | null
+}
+
+/**
+ * The count to show for an estimate. The server counts the sequences when it can (genes without a
+ * coding sequence give none, "all transcripts" gives several). An older server, or a request too
+ * large to count, only knows the genes: that is a ceiling for one transcript per gene and a floor
+ * for all of them.
+ */
+export function sequenceCount(e: DownloadEstimate, transcript?: TranscriptPreset): SequenceCount {
+  if (e.n_sequences != null) {
+    const reasons = Object.entries(e.skip_reasons ?? {}).sort((a, b) => b[1] - a[1])
+    return {
+      n: e.n_sequences,
+      kind: "exact",
+      skipped: e.n_skipped ?? 0,
+      skipReason: reasons.length ? reasons.map(([r]) => SKIP_REASON_TEXT[r] ?? r.replace(/_/g, " ")).join(", ") : null,
+    }
+  }
+  // Counting stopped above the limit: what it had counted is a floor.
+  if (e.n_sequences_at_least != null) {
+    return { n: e.n_sequences_at_least, kind: "at_least", skipped: null, skipReason: null }
+  }
+  const genes = e.n_genes ?? e.n_genes_at_least
+  return { n: genes, kind: transcript === "all" || !e.complete ? "at_least" : "up_to", skipped: null, skipReason: null }
+}
+
+/** "41 sequences", "at least 7 sequences", "up to 10 sequences" (or only the number part with `noun: false`). */
+export function formatSequenceCount(c: SequenceCount, { noun = true }: { noun?: boolean } = {}): string {
+  const prefix = c.kind === "exact" ? "" : c.kind === "at_least" ? "at least " : "up to "
+  const word = noun ? ` sequence${c.n === 1 && c.kind === "exact" ? "" : "s"}` : ""
+  return `${prefix}${c.n.toLocaleString()}${word}`
+}
+
+/** "3 genes skipped: no coding sequence", or null when none are. */
+export function skippedNote(c: SequenceCount): string | null {
+  if (!c.skipped) return null
+  return `${c.skipped.toLocaleString()} gene${c.skipped === 1 ? "" : "s"} skipped${c.skipReason ? `: ${c.skipReason}` : ""}`
+}

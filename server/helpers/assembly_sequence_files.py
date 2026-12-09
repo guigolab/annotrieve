@@ -369,6 +369,41 @@ def load_chr_aliases_index(
     return index
 
 
+def report_row_to_sequence(row: dict[str, str]) -> AssemblyReportSequence:
+    """
+    Build an AssemblyReportSequence from a raw report row (sequence_resolver.iter_report_rows).
+    Assigned-Molecule is the sequence's own chromosome name only for assembled molecules; for
+    scaffolds it names the *parent* chromosome, so it is not used as the sequence's chr_name.
+    """
+    role = (row.get("sequence_role") or "").strip()
+    own_molecule = role.lower() == ASSEMBLED_MOLECULE_ROLE
+    length = (row.get("sequence_length") or "").replace(",", "")
+    return AssemblyReportSequence(
+        chr_name=row.get("assigned_molecule", "") if own_molecule else "",
+        sequence_name=row.get("sequence_name", ""),
+        genbank_accn=row.get("genbank_accn", ""),
+        refseq_accn=row.get("refseq_accn", ""),
+        sequence_length=int(length) if length.isdigit() else 0,
+        ucsc_style_name=row.get("ucsc_style_name", ""),
+        sequence_role=role,
+    )
+
+
+def sequence_identifiers(seq: AssemblyReportSequence) -> list[str]:
+    """Every name that can designate the sequence in a GFF (own chromosome name only for molecules)."""
+    out: list[str] = []
+    for v in (seq.chr_name, seq.sequence_name, seq.ucsc_style_name, seq.genbank_accn, seq.refseq_accn):
+        v = (v or "").strip()
+        if v and v not in out:
+            out.append(v)
+    return out
+
+
+def browser_sequence_dict(seq: AssemblyReportSequence) -> dict[str, Any]:
+    """chromosomes.json row plus `ref_name`: the name the browser and the alias file both use."""
+    return {**report_sequence_to_chromosome_dict(seq), "ref_name": _ref_name_for_aliases(seq)}
+
+
 def filter_assembled_molecules(
     sequences: list[AssemblyReportSequence],
 ) -> list[AssemblyReportSequence]:

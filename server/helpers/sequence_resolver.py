@@ -6,8 +6,11 @@ are kept, so memory is bounded by the number of aliases, not by the report size.
 
 from __future__ import annotations
 
+import heapq
+import os
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Iterable, Iterator
 
 MATCH_EXACT = "exact"
@@ -162,3 +165,152 @@ def resolve_aliases_in_report(
             )
         )
     return results
+
+
+def _row_length(row: dict[str, str]) -> int:
+    raw = row.get("sequence_length", "").replace(",", "")
+    return int(raw) if raw.isdigit() else 0
+
+
+def row_matches_query(row: dict[str, str], query_lower: str) -> bool:
+    """Case-insensitive substring of any identifier of the row (name, accessions, UCSC name)."""
+    return any(query_lower in ident.lower() for ident in _row_identifiers(row))
+
+
+def list_report_sequences(
+    report_path: str,
+    offset: int = 0,
+    limit: int = 50,
+    roles: frozenset[str] | None = None,
+    query: str | None = None,
+) -> tuple[int, list[dict[str, str]]]:
+    """
+    Page of the report's sequences ordered by length, longest first (ties keep report order, so
+    the order never depends on how the report is sorted). `roles` (lower-case) keeps only rows
+    with one of those Sequence-Roles, `query` keeps only rows with an identifier containing it
+    (case-insensitive). Returns (total number of matching sequences, rows of the page). The file is streamed once and only offset+limit rows are held in memory.
+    """
+    offset = max(int(offset), 0)
+    limit = max(int(limit), 0)
+    query_lower = (query or "").strip().lower()
+    total = 0
+
+    def keyed() -> Iterator[tuple[int, int, dict[str, str]]]:
+        nonlocal total
+        for idx, row in enumerate(iter_report_rows(report_path)):
+            if roles is not None and (row.get("sequence_role") or "").strip().lower() not in roles:
+                continue
+            if query_lower and not row_matches_query(row, query_lower):
+                continue
+            total += 1
+            yield (-_row_length(row), idx, row)
+
+    # idx is unique, so tuples never compare the row dicts
+    top = heapq.nsmallest(offset + limit, keyed(), key=lambda t: (t[0], t[1]))
+    return total, [row for _, _, row in top[offset:]]
+
+
+@lru_cache(maxsize=32)
+def _list_report_sequences_cached(
+    path: str, mtime_ns: int, size: int, offset: int, limit: int, roles: frozenset[str] | None, query: str
+):
+    total, rows = list_report_sequences(path, offset, limit, roles, query)
+    return total, tuple(rows)
+
+
+def list_report_sequences_cached(
+    report_path: str,
+    offset: int = 0,
+    limit: int = 50,
+    roles: frozenset[str] | None = None,
+    query: str | None = None,
+) -> tuple[int, list[dict[str, str]]]:
+    """
+    Same as list_report_sequences, memoised per (file version, page): the report is static.
+    Searches are not cached: each keystroke is a new query, they would only evict the pages.
+    """
+    if (query or "").strip():
+        return list_report_sequences(report_path, offset, limit, roles, query)
+    st = os.stat(report_path)
+    total, rows = _list_report_sequences_cached(
+        report_path, st.st_mtime_ns, st.st_size, int(offset), int(limit), roles, (query or "").strip().lower()
+    )
+    return total, list(rows)
+
+
+def find_report_sequences(report_path: str, names: Iterable[str]) -> list[dict[str, str]]:
+    """
+    Rows of the report that any of `names` identifies exactly (case-insensitive, on any name or
+    accession of the row), longest first. Streams the file once; holds only the matches.
+    """
+    wanted = {n.strip().lower() for n in names if n and n.strip()}
+    if not wanted:
+        return []
+    found = [
+        row
+        for row in iter_report_rows(report_path)
+        if wanted.intersection(ident.lower() for ident in _row_identifiers(row))
+    ]
+    found.sort(key=lambda r: -_row_length(r))  # stable: ties keep report order
+    return found
+
+
+@lru_cache(maxsize=64)
+def _find_report_sequences_cached(path: str, mtime_ns: int, size: int, names: tuple[str, ...]):
+    return tuple(find_report_sequences(path, names))
+
+
+def find_report_sequences_cached(report_path: str, names: Iterable[str]) -> list[dict[str, str]]:
+    """Same as find_report_sequences, memoised per (file version, names)."""
+    st = os.stat(report_path)
+    key = tuple(sorted({n.strip().lower() for n in names if n and n.strip()}))
+    return list(_find_report_sequences_cached(report_path, st.st_mtime_ns, st.st_size, key))
+
+
+def match_seqids(seqids: Iterable[str], identifiers: list[list[str]]) -> list[list[tuple[str, str]]]:
+    """
+    For each sequence (given as the list of all its identifiers) find the seqids of an annotation
+    that name it. Returns, per sequence, [(seqid, match)] where match is MATCH_EXACT, or
+    MATCH_NORMALIZED (case, accession version and 'chr' prefix ignored) when the sequence has no
+    exact seqid. An identifier shared by two sequences never matches exactly, and a normalised
+    seqid that could be either of two sequences is dropped: no guessing.
+
+    `seqids` is streamed once and only the displayed sequences are tracked, so cost and memory
+    depend on the page size, not on how many contigs the annotation has. The scan stops early
+    once every sequence has an exact seqid.
+    """
+    exact: dict[str, int] = {}
+    shared: set[str] = set()
+    norm: dict[str, set[int]] = {}
+    for i, idents in enumerate(identifiers):
+        for ident in idents:
+            if exact.setdefault(ident, i) != i:
+                shared.add(ident)
+            norm.setdefault(normalize(ident), set()).add(i)
+    for ident in shared:
+        exact.pop(ident, None)
+
+    wanted = {i for i, idents in enumerate(identifiers) if idents}
+    exact_found: list[list[str]] = [[] for _ in identifiers]
+    norm_found: list[list[str]] = [[] for _ in identifiers]
+    for name in seqids:
+        i = exact.get(name)
+        if i is not None:
+            if name not in exact_found[i]:
+                exact_found[i].append(name)
+            if all(exact_found[w] for w in wanted):
+                break
+            continue
+        owners = norm.get(normalize(name))
+        if owners and len(owners) == 1:
+            (j,) = owners
+            if name not in norm_found[j]:
+                norm_found[j].append(name)
+
+    out: list[list[tuple[str, str]]] = []
+    for ex, nm in zip(exact_found, norm_found):
+        if ex:
+            out.append([(n, MATCH_EXACT) for n in ex])
+        else:
+            out.append([(n, MATCH_NORMALIZED) for n in nm])
+    return out

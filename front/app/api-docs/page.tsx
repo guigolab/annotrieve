@@ -211,6 +211,11 @@ export default function ApiDocsPage() {
     },
   }
 
+  // TEMPORARILY HIDDEN: the Annotrieve API / Genes API switch stays off until testers have tried
+  // the genes docs page. To bring it back, restore the block below (and drop `const tabs = null`).
+  // The Genes docs still open at ?api=genes.
+  const tabs = null
+  /*
   const tabs = (
     <nav
       className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b px-4 py-2"
@@ -242,6 +247,7 @@ export default function ApiDocsPage() {
       </p>
     </nav>
   )
+  */
 
   if (error) {
     return (

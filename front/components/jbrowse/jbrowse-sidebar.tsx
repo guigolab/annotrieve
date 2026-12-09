@@ -108,7 +108,7 @@ export function JBrowseSidebar({
         <Button
           variant="ghost"
           size="sm"
-          className="-ml-2 h-9 gap-1.5 px-2 text-muted-foreground hover:text-foreground sm:h-8"
+          className="-ml-2 hidden h-8 gap-1.5 px-2 text-muted-foreground hover:text-foreground md:inline-flex"
           onClick={onBack}
         >
           <ArrowLeft className="h-4 w-4" />

@@ -135,6 +135,17 @@ function JBrowseContent() {
       <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
         <header className="flex-shrink-0 border-b border-border bg-background px-2 sm:px-4">
           <div className="flex h-12 items-center gap-1 sm:gap-2">
+            {/* where the sidebar is a drawer, Back stays in reach here; otherwise it heads the sidebar */}
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-9 w-9 shrink-0 md:hidden"
+              onClick={() => router.back()}
+              aria-label="Back"
+              title="Back"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </Button>
             <Button
               variant="ghost"
               size="sm"

@@ -127,6 +127,7 @@ function JBrowseContent() {
             highlightedAnnotationId={highlightedAnnotationId}
             isLoading={isLoading}
             pairedAssemblyAccession={assembly?.paired_assembly_accession}
+            onBack={() => router.back()}
           />
         </div>
       </aside>
@@ -134,16 +135,6 @@ function JBrowseContent() {
       <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
         <header className="flex-shrink-0 border-b border-border bg-background px-2 sm:px-4">
           <div className="flex h-12 items-center gap-1 sm:gap-2">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-9 w-9 shrink-0 sm:h-8 sm:w-8"
-              onClick={() => router.back()}
-              aria-label="Back"
-              title="Back"
-            >
-              <ArrowLeft className="h-4 w-4" />
-            </Button>
             <Button
               variant="ghost"
               size="sm"

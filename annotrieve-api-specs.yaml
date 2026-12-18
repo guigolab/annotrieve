@@ -3,7 +3,7 @@ openapi: 3.1.0
 info:
   version: "1.0.0"
   title: "Annotrieve API"
-  description: "API for retrieving and managing eukaryotic genome annotations"
+  description: "Annotrieve is a central catalogue of eukaryotic genome annotations. Every week it collects GFF3 annotations from Ensembl, NCBI RefSeq, NCBI GenBank and a community registry, then normalises and indexes them and computes feature statistics. The API serves this catalogue: annotation and assembly metadata, filtered GFF3 streaming, gene, transcript and BUSCO statistics, taxonomy navigation, and sequence-name resolution. It is the same API that powers the Annotrieve web portal (https://genome.crg.es/annotrieve) and the annocli command-line client. It is public and read-only, and needs no authentication."
   contact:
     email: "emilio.righi@crg.eu"
 
@@ -13,17 +13,17 @@ servers:
 
 tags:
   - name: "annotations"
-    description: "Genome annotation endpoints"
+    description: "Genome annotation records: search and filter, metadata reports, filtered GFF3 streaming, and feature statistics (genes, transcripts, BUSCO)."
   - name: "assemblies"
-    description: "Assembly information endpoints"
+    description: "Genome assemblies the annotations are built on: metadata, sequence reports, chromosome aliases, and sequence-name resolution."
   - name: "organisms"
-    description: "Organism information endpoints"
+    description: "Organisms (species-level taxa) that have at least one annotation."
   - name: "taxons"
-    description: "Taxonomy information endpoints"
+    description: "NCBI taxonomy restricted to annotated organisms: nodes, lineages, children and the flattened tree."
   - name: "bioprojects"
-    description: "BioProject information endpoints"
+    description: "NCBI BioProjects linked to the annotated assemblies."
   - name: "analytics"
-    description: "Public usage analytics endpoints"
+    description: "Anonymous, aggregated public usage statistics of Annotrieve (no IPs or identifiers are exposed)."
 
 paths:
   /annotations:
@@ -31,8 +31,8 @@ paths:
       tags:
         - "annotations"
       operationId: "getAnnotations"
-      summary: "Get annotations"
-      description: "Returns annotation metadata filtered, sorted, and paginated via query parameters."
+      summary: "Search genome annotations"
+      description: "Returns a paginated list of annotation records that match the given filters. Each record holds the annotation's source (database, provider, pipeline, source URL), the assembly and organism it belongs to, the release date, a features summary (feature types, sources, biotypes) and the computed gene and transcript statistics. An annotation is identified by the MD5 checksum of its source GFF3. The free-text `filter` matches organism names, taxids, assembly names and accessions. Accepts the standard annotation filters (taxonomy, assembly, BioProject, source database, provider, pipeline, feature type/source/biotype, checksums, release dates and assembly metadata). This is the main entry point of the API; it drives the annotations browser, favourites and comparison views of the portal."
       parameters:
         - $ref: "#/components/parameters/filter"
         - $ref: "#/components/parameters/limit"
@@ -72,8 +72,8 @@ paths:
       tags:
         - "annotations"
       operationId: "postAnnotations"
-      summary: "Get annotations via POST"
-      description: "Same as GET /annotations, but accepts filters in the request body."
+      summary: "Search genome annotations (POST)"
+      description: "Same as `GET /annotations`, with the filters in a JSON body instead of the query string. Use it when the filter lists (for example hundreds of taxids, accessions or checksums) would make the URL too long."
       requestBody:
         required: true
         content:
@@ -97,8 +97,8 @@ paths:
       tags:
         - "annotations"
       operationId: "getAnnotationsReport"
-      summary: "Download annotation metadata as TSV"
-      description: "Streams a TSV file with annotation metadata columns. By default exports annotation_id, assembly_accession, assembly_name, organism_name, taxid, database, provider, source_url, bgzip_path, and csi_path. Use selected_fields to append additional extended columns, including assembly-derived fields (assembly_refseq_category, assembly_download_url, assembly_gc_percent) resolved via a join on assembly_accession."
+      summary: "Export annotation metadata as TSV"
+      description: "Streams the annotations that match the filters as a tab-separated file, one row per annotation. The default columns identify each annotation and say where to download it: annotation_id, assembly_accession, assembly_name, organism_name, taxid, database, provider, source_url, bgzip_path and csi_path. `selected_fields` appends extra columns after the defaults, including assembly-derived fields (assembly_refseq_category, assembly_download_url, assembly_gc_percent) joined on assembly_accession. Accepts the standard annotation filters (taxonomy, assembly, BioProject, source database, provider, pipeline, feature type/source/biotype, checksums, release dates and assembly metadata). It is meant for bulk download and pipelines: feed the file paths into a download tool. It backs the \"Download TSV\" action of the portal."
       parameters:
         - $ref: "#/components/parameters/filter"
         - $ref: "#/components/parameters/limit"
@@ -139,8 +139,8 @@ paths:
       tags:
         - "annotations"
       operationId: "postAnnotationsReport"
-      summary: "Download annotation metadata via POST"
-      description: "Same as GET /annotations/report, but accepts filters in the request body. Omit selected_fields to preserve the default production column set; provide it to append extended columns after the defaults, including assembly-derived fields (assembly_refseq_category, assembly_download_url, assembly_gc_percent) resolved via a join on assembly_accession."
+      summary: "Export annotation metadata as TSV (POST)"
+      description: "Same as `GET /annotations/report`, with the filters in a JSON body instead of the query string. Use it when the filter lists (for example hundreds of taxids, accessions or checksums) would make the URL too long."
       requestBody:
         required: true
         content:
@@ -165,7 +165,8 @@ paths:
       tags:
         - "annotations"
       operationId: "getAnnotationFrequencyFields"
-      summary: "List allowed annotation frequency fields"
+      summary: "List fields available for frequency counts"
+      description: "Returns the annotation fields that `GET /annotations/frequencies/{field}` can count (for example database, provider, pipeline, biotype, feature type, organism or release date). Use it to discover the valid values of `{field}`."
       responses:
         "200":
           description: "Frequency-capable fields"
@@ -181,8 +182,8 @@ paths:
       tags:
         - "annotations"
       operationId: "getAnnotationFrequencies"
-      summary: "Get annotation field frequencies"
-      description: "Returns frequency counts for the selected field across filtered annotations."
+      summary: "Count annotations by field value"
+      description: "For the annotations that match the filters, returns how many annotations have each value of `{field}` (for example annotations per database, per provider or per release date). Accepts the standard annotation filters (taxonomy, assembly, BioProject, source database, provider, pipeline, feature type/source/biotype, checksums, release dates and assembly metadata). The portal builds its filter facets with counts, the home-page source overview and growth chart, the BUSCO overview, the taxon pages and the community page from it."
       parameters:
         - name: field
           in: path
@@ -223,7 +224,15 @@ paths:
       tags:
         - "annotations"
       operationId: "postAnnotationFrequencies"
-      summary: "Get annotation field frequencies via POST"
+      summary: "Count annotations by field value (POST)"
+      description: "Same as `GET /annotations/frequencies/{field}`, with the filters in a JSON body instead of the query string. Use it when the filter lists (for example hundreds of taxids, accessions or checksums) would make the URL too long."
+      parameters:
+        - name: field
+          in: path
+          required: true
+          description: "Field to aggregate (see the GET operation for allowed values)."
+          schema:
+            type: string
       requestBody:
         required: true
         content:
@@ -247,7 +256,8 @@ paths:
       tags:
         - "annotations"
       operationId: "getAnnotationErrors"
-      summary: "List annotation import errors"
+      summary: "List annotation files that failed to import"
+      description: "Returns, paginated, the source annotation files that Annotrieve found but could not process, with their assembly, organism, source URL and the error message. It makes the import transparent: you can check why an expected annotation is missing from the catalogue."
       parameters:
         - $ref: "#/components/parameters/offset"
         - $ref: "#/components/parameters/limit"
@@ -268,8 +278,8 @@ paths:
       tags:
         - "annotations"
       operationId: "getAnnotationsAggregatesByTaxonRank"
-      summary: "Get annotation aggregates grouped by taxon rank"
-      description: "Returns one record per taxon at the given rank with average coding/non-coding/pseudogene gene counts and annotation count."
+      summary: "Average gene counts per taxon at a rank"
+      description: "Groups all annotations by their ancestor at the given taxonomic rank (domain to genus). For each taxon it returns the number of annotations and the average number of coding genes, non-coding genes and pseudogenes, as a compact table (`fields` and `rows`) for comparing gene content across clades."
       parameters:
         - name: rank
           in: query
@@ -295,8 +305,8 @@ paths:
       tags:
         - "annotations"
       operationId: "getGeneStats"
-      summary: "Get gene stats summary"
-      description: "Returns gene stats summary with aggregated statistics across all categories (coding, non_coding, pseudogene)."
+      summary: "Summarise gene statistics across annotations"
+      description: "For the annotations that match the filters, returns summary statistics of the gene categories (coding, non-coding, pseudogene): how many annotations report each category, and the distribution of gene counts and mean gene lengths. Accepts the standard annotation filters (taxonomy, assembly, BioProject, source database, provider, pipeline, feature type/source/biotype, checksums, release dates and assembly metadata). It powers the gene panels of the portal's annotation analytics view."
       parameters:
         - $ref: "#/components/parameters/filter"
         - $ref: "#/components/parameters/taxids"
@@ -331,8 +341,8 @@ paths:
       tags:
         - "annotations"
       operationId: "postGeneStats"
-      summary: "Get gene stats summary via POST"
-      description: "Same as GET /annotations/gene-stats, but accepts filters in the request body."
+      summary: "Summarise gene statistics across annotations (POST)"
+      description: "Same as `GET /annotations/gene-stats`, with the filters in a JSON body instead of the query string. Use it when the filter lists (for example hundreds of taxids, accessions or checksums) would make the URL too long."
       requestBody:
         required: true
         content:
@@ -356,8 +366,8 @@ paths:
       tags:
         - "annotations"
       operationId: "getGeneCategoryDetails"
-      summary: "Get detailed statistics for a specific gene category"
-      description: "Returns detailed statistics for a specific gene category (coding, non_coding, or pseudogene)."
+      summary: "Detailed statistics for one gene category"
+      description: "Same as `GET /annotations/gene-stats`, for one category (coding, non_coding or pseudogene). It adds how many matching annotations have no data for that category. Accepts the standard annotation filters (taxonomy, assembly, BioProject, source database, provider, pipeline, feature type/source/biotype, checksums, release dates and assembly metadata)."
       parameters:
         - name: category
           in: path
@@ -398,8 +408,8 @@ paths:
       tags:
         - "annotations"
       operationId: "postGeneCategoryDetails"
-      summary: "Get gene category details via POST"
-      description: "Same as GET /annotations/gene-stats/{category}, but accepts filters in the request body."
+      summary: "Detailed statistics for one gene category (POST)"
+      description: "Same as `GET /annotations/gene-stats/{category}`, with the filters in a JSON body instead of the query string. Use it when the filter lists (for example hundreds of taxids, accessions or checksums) would make the URL too long."
       parameters:
         - name: category
           in: path
@@ -430,8 +440,8 @@ paths:
       tags:
         - "annotations"
       operationId: "getGeneCategoryMetricValues"
-      summary: "Get raw values for a specific metric in a gene category"
-      description: "Returns raw values for a specific metric in a specific gene category (for plotting histograms)."
+      summary: "Per-annotation values of a gene metric"
+      description: "Returns the raw value of `{metric}` (total_count or average_mean_length) of one gene category for every matching annotation. With `include_annotations=true` it also returns the annotation ids in the same order, to link outliers back to their annotation. Accepts the standard annotation filters (taxonomy, assembly, BioProject, source database, provider, pipeline, feature type/source/biotype, checksums, release dates and assembly metadata). It feeds the histograms and comparison charts of the portal's analytics view."
       parameters:
         - name: category
           in: path
@@ -486,8 +496,8 @@ paths:
       tags:
         - "annotations"
       operationId: "postGeneCategoryMetricValues"
-      summary: "Get gene category metric values via POST"
-      description: "Same as GET /annotations/gene-stats/{category}/{metric}, but accepts filters in the request body."
+      summary: "Per-annotation values of a gene metric (POST)"
+      description: "Same as `GET /annotations/gene-stats/{category}/{metric}`, with the filters in a JSON body instead of the query string. Use it when the filter lists (for example hundreds of taxids, accessions or checksums) would make the URL too long."
       parameters:
         - name: category
           in: path
@@ -533,8 +543,8 @@ paths:
       tags:
         - "annotations"
       operationId: "getTranscriptStats"
-      summary: "Get transcript stats summary"
-      description: "Returns transcript stats summary with aggregated statistics across all transcript types."
+      summary: "Summarise transcript statistics across annotations"
+      description: "For the annotations that match the filters, returns summary statistics for each transcript type found (for example mRNA, lncRNA, tRNA): how many annotations report it, the transcript counts and lengths, and their exon and CDS structure. Accepts the standard annotation filters (taxonomy, assembly, BioProject, source database, provider, pipeline, feature type/source/biotype, checksums, release dates and assembly metadata). It powers the transcript panels of the portal's analytics view."
       parameters:
         - $ref: "#/components/parameters/filter"
         - $ref: "#/components/parameters/taxids"
@@ -569,8 +579,8 @@ paths:
       tags:
         - "annotations"
       operationId: "postTranscriptStats"
-      summary: "Get transcript stats summary via POST"
-      description: "Same as GET /annotations/transcript-stats, but accepts filters in the request body."
+      summary: "Summarise transcript statistics across annotations (POST)"
+      description: "Same as `GET /annotations/transcript-stats`, with the filters in a JSON body instead of the query string. Use it when the filter lists (for example hundreds of taxids, accessions or checksums) would make the URL too long."
       requestBody:
         required: true
         content:
@@ -594,8 +604,8 @@ paths:
       tags:
         - "annotations"
       operationId: "getTranscriptTypeDetails"
-      summary: "Get detailed statistics for a specific transcript type"
-      description: "Returns detailed statistics for a specific transcript type."
+      summary: "Detailed statistics for one transcript type"
+      description: "Same as `GET /annotations/transcript-stats`, for one transcript type. It adds how many matching annotations do not contain that type. Accepts the standard annotation filters (taxonomy, assembly, BioProject, source database, provider, pipeline, feature type/source/biotype, checksums, release dates and assembly metadata). Used by the transcript charts of the portal's analytics view."
       parameters:
         - name: type
           in: path
@@ -636,8 +646,8 @@ paths:
       tags:
         - "annotations"
       operationId: "postTranscriptTypeDetails"
-      summary: "Get transcript type details via POST"
-      description: "Same as GET /annotations/transcript-stats/{type}, but accepts filters in the request body."
+      summary: "Detailed statistics for one transcript type (POST)"
+      description: "Same as `GET /annotations/transcript-stats/{type}`, with the filters in a JSON body instead of the query string. Use it when the filter lists (for example hundreds of taxids, accessions or checksums) would make the URL too long."
       parameters:
         - name: type
           in: path
@@ -668,8 +678,8 @@ paths:
       tags:
         - "annotations"
       operationId: "getTranscriptTypeMetricValues"
-      summary: "Get raw values for a specific metric in a transcript type"
-      description: "Returns raw values for a specific metric in a specific transcript type (for plotting histograms)."
+      summary: "Per-annotation values of a transcript metric"
+      description: "Returns the raw value of `{metric}` for one transcript type in every matching annotation. Metrics include transcript count, mean length, and exon and CDS counts and lengths (for example total_count, average_mean_length, exon_total_count, cds_total_count). `include_annotations=true` adds the annotation ids. Accepts the standard annotation filters (taxonomy, assembly, BioProject, source database, provider, pipeline, feature type/source/biotype, checksums, release dates and assembly metadata). It feeds the histograms and comparison charts of the portal's analytics view."
       parameters:
         - name: type
           in: path
@@ -724,8 +734,8 @@ paths:
       tags:
         - "annotations"
       operationId: "postTranscriptTypeMetricValues"
-      summary: "Get transcript type metric values via POST"
-      description: "Same as GET /annotations/transcript-stats/{type}/{metric}, but accepts filters in the request body."
+      summary: "Per-annotation values of a transcript metric (POST)"
+      description: "Same as `GET /annotations/transcript-stats/{type}/{metric}`, with the filters in a JSON body instead of the query string. Use it when the filter lists (for example hundreds of taxids, accessions or checksums) would make the URL too long."
       parameters:
         - name: type
           in: path
@@ -771,8 +781,8 @@ paths:
       tags:
         - "annotations"
       operationId: "getBuscoStats"
-      summary: "Get BUSCO stats summary"
-      description: "Returns BUSCO stats summary with aggregated statistics for metrics only (complete, single_copy, duplicated, fragmented, missing). No categories."
+      summary: "Summarise BUSCO completeness across annotations"
+      description: "For the annotations that match the filters, returns summary statistics of the BUSCO scores computed on their predicted proteins: complete, single-copy, duplicated, fragmented and missing. BUSCO measures how complete the annotated gene set is. Accepts the standard annotation filters (taxonomy, assembly, BioProject, source database, provider, pipeline, feature type/source/biotype, checksums, release dates and assembly metadata). It powers the BUSCO panels of the portal's analytics view."
       parameters:
         - $ref: "#/components/parameters/filter"
         - $ref: "#/components/parameters/taxids"
@@ -807,8 +817,8 @@ paths:
       tags:
         - "annotations"
       operationId: "postBuscoStats"
-      summary: "Get BUSCO stats summary via POST"
-      description: "Same as GET /annotations/busco-stats, but accepts filters in the request body."
+      summary: "Summarise BUSCO completeness across annotations (POST)"
+      description: "Same as `GET /annotations/busco-stats`, with the filters in a JSON body instead of the query string. Use it when the filter lists (for example hundreds of taxids, accessions or checksums) would make the URL too long."
       requestBody:
         required: true
         content:
@@ -832,8 +842,8 @@ paths:
       tags:
         - "annotations"
       operationId: "getBuscoMetricValues"
-      summary: "Get raw values for a specific BUSCO metric"
-      description: "Returns raw values for a specific BUSCO metric (for plotting histograms)."
+      summary: "Per-annotation values of a BUSCO metric"
+      description: "Returns the raw BUSCO percentage (complete, single_copy, duplicated, fragmented or missing) of every matching annotation. `include_annotations=true` adds the annotation ids. Use it for histograms and to find low-quality annotations. Accepts the standard annotation filters (taxonomy, assembly, BioProject, source database, provider, pipeline, feature type/source/biotype, checksums, release dates and assembly metadata). Used by the BUSCO charts of the portal's analytics view."
       parameters:
         - name: metric
           in: path
@@ -881,8 +891,8 @@ paths:
       tags:
         - "annotations"
       operationId: "postBuscoMetricValues"
-      summary: "Get BUSCO metric values via POST"
-      description: "Same as GET /annotations/busco-stats/{metric}, but accepts filters in the request body."
+      summary: "Per-annotation values of a BUSCO metric (POST)"
+      description: "Same as `GET /annotations/busco-stats/{metric}`, with the filters in a JSON body instead of the query string. Use it when the filter lists (for example hundreds of taxids, accessions or checksums) would make the URL too long."
       parameters:
         - name: metric
           in: path
@@ -921,8 +931,8 @@ paths:
       tags:
         - "annotations"
       operationId: "uploadCustomGff"
-      summary: "Upload a custom GFF/GFF3 file"
-      description: "Upload a custom GFF/GFF3 file and enqueue a background job to compute feature summary and statistics. Subject to a per-client daily rate limit."
+      summary: "Upload your own GFF3 for comparison"
+      description: "Uploads a GFF3 file (.gff, .gff3, plain or gzipped) under a display name and starts a background job that computes the same features summary and gene and transcript statistics as for catalogued annotations. The response gives a job id to poll with `GET /annotations/upload-gff/jobs/{task_id}`. The portal uses it so users can compare their own annotation with public ones. Uploads are not added to the catalogue, and each client has a daily upload limit."
       requestBody:
         required: true
         content:
@@ -969,8 +979,8 @@ paths:
       tags:
         - "annotations"
       operationId: "getUploadGffJobStatus"
-      summary: "Get custom GFF upload job status"
-      description: "Returns the status of a custom GFF upload background job."
+      summary: "Check the status of an upload job"
+      description: "Returns the state of a job started by `POST /annotations/upload-gff`. On success it includes the computed statistics; poll it until the job finishes. The portal polls it after an upload."
       parameters:
         - name: task_id
           in: path
@@ -993,8 +1003,8 @@ paths:
       tags:
         - "annotations"
       operationId: "getUploadGffRateLimit"
-      summary: "Get custom GFF upload rate-limit status"
-      description: "Returns how many uploads were used in the last 24 hours and remaining quota for the calling client."
+      summary: "Check your remaining upload quota"
+      description: "Returns how many uploads the calling client used in the last 24 hours and how many remain. The portal reads it before an upload."
       responses:
         "200":
           description: "Rate-limit status"
@@ -1010,7 +1020,8 @@ paths:
       tags:
         - "annotations"
       operationId: "getAnnotationById"
-      summary: "Get annotation by checksum"
+      summary: "Get one annotation"
+      description: "Returns the full record of one annotation by its MD5 checksum: source, assembly, organism, release date, features summary, statistics and the paths of its indexed GFF3 file. It backs the annotation detail views and the Genes page of the portal."
       parameters:
         - name: md5_checksum
           in: path
@@ -1036,8 +1047,8 @@ paths:
       tags:
         - "annotations"
       operationId: "streamAnnotationGff"
-      summary: "Stream filtered GFF3 for an annotation"
-      description: "Streams GFF3 lines for the given annotation. At least one filter (region, feature_type, feature_source, or biotype) must be provided."
+      summary: "Stream a filtered slice of an annotation's GFF3"
+      description: "Streams the GFF3 lines of one annotation that match the filters, read from its bgzipped, tabix-indexed file without downloading the whole file. Filter by genomic region (`region`, with optional `start`/`end`) and/or by feature type, feature source or biotype. `region` accepts the sequence name used in the GFF3 or a known alias (for example a chromosome name or an INSDC accession). At least one filter is required; to get the full file, download it from its `bgzip_path` instead. It backs the gene tracks on the Genes page of the portal."
       parameters:
         - name: md5_checksum
           in: path
@@ -1097,8 +1108,8 @@ paths:
       tags:
         - "annotations"
       operationId: "getAnnotationContigs"
-      summary: "List contigs available for an annotation"
-      description: "Streams newline-separated contig identifiers from the annotation's Tabix index."
+      summary: "List the sequences an annotation covers"
+      description: "Streams, one per line, the sequence identifiers (seqids) used in the annotation's GFF3, read from its tabix index. Use it to see which values are valid in `/annotations/{md5_checksum}/gff?region=`. The portal uses it in the file overview dialog."
       parameters:
         - name: md5_checksum
           in: path
@@ -1124,7 +1135,8 @@ paths:
       tags:
         - "annotations"
       operationId: "getAnnotationContigAliases"
-      summary: "Get contig alias mappings"
+      summary: "List an annotation's sequences (paginated)"
+      description: "Paginated JSON version of `/annotations/{md5_checksum}/contigs`: one entry per sequence identifier of the annotation's GFF3. `aliases` currently holds only the seqid itself; to translate sequence names between naming systems, use `/assemblies/{assembly_accession}/sequences/resolve`."
       parameters:
         - name: md5_checksum
           in: path
@@ -1153,7 +1165,8 @@ paths:
       tags:
         - "assemblies"
       operationId: "getAssemblies"
-      summary: "Get assemblies"
+      summary: "Search genome assemblies"
+      description: "Returns a paginated list of the assemblies that have at least one annotation in Annotrieve, with their NCBI metadata (accession, name, organism, assembly level and status, RefSeq category, submitter, release date, size and GC content, and the paired GenBank/RefSeq accession). The free-text `filter` matches organism names, taxids, assembly names and accessions. It drives the portal's assembly lists, taxon pages and search."
       parameters:
         - $ref: "#/components/parameters/filter"
         - $ref: "#/components/parameters/limit"
@@ -1182,7 +1195,8 @@ paths:
       tags:
         - "assemblies"
       operationId: "postAssemblies"
-      summary: "Get assemblies via POST"
+      summary: "Search genome assemblies (POST)"
+      description: "Same as `GET /assemblies`, with the filters in a JSON body instead of the query string. Use it when the filter lists (for example hundreds of taxids, accessions or checksums) would make the URL too long."
       requestBody:
         required: true
         content:
@@ -1206,7 +1220,8 @@ paths:
       tags:
         - "assemblies"
       operationId: "getAssemblyFrequencies"
-      summary: "Get assembly field frequencies"
+      summary: "Count assemblies by field value"
+      description: "For the assemblies that match the filters, returns how many assemblies have each value of `{field}` (assembly level, status, type, RefSeq category, submitter, source database or organism). It builds the assembly filter facets of the portal."
       parameters:
         - name: field
           in: path
@@ -1237,7 +1252,15 @@ paths:
       tags:
         - "assemblies"
       operationId: "postAssemblyFrequencies"
-      summary: "Get assembly field frequencies via POST"
+      summary: "Count assemblies by field value (POST)"
+      description: "Same as `GET /assemblies/frequencies/{field}`, with the filters in a JSON body instead of the query string. Use it when the filter lists (for example hundreds of taxids, accessions or checksums) would make the URL too long."
+      parameters:
+        - name: field
+          in: path
+          required: true
+          description: "Field to aggregate (see the GET operation for allowed values)."
+          schema:
+            type: string
       requestBody:
         required: true
         content:
@@ -1261,7 +1284,8 @@ paths:
       tags:
         - "assemblies"
       operationId: "getAssemblyById"
-      summary: "Get assembly by accession"
+      summary: "Get one assembly"
+      description: "Returns the NCBI metadata of one assembly by its GenBank (GCA_) or RefSeq (GCF_) accession. It backs the assembly detail views and the genome browser of the portal."
       parameters:
         - name: assembly_accession
           in: path
@@ -1285,8 +1309,8 @@ paths:
       tags:
         - "assemblies"
       operationId: "getAssemblySequences"
-      summary: "List the sequences of an assembly, longest first"
-      description: "Reads the stored NCBI assembly report and returns its sequences (chromosomes, scaffolds, contigs...) ordered by length, longest first, with the same fields as chromosomes.json plus `ref_name` (the name used as first column of the aliases TSV). Works for any assembly level; used by the genome browser when an assembly has no chromosomes.json."
+      summary: "List an assembly's sequences"
+      description: "Returns, paginated and longest first, the sequences of an assembly (chromosomes, scaffolds, contigs), read from its NCBI assembly report, with the same fields as chromosomes.json plus `ref_name` (the name used as first column of the alias TSV). Filter by sequence role (for example `assembled-molecule`) or by a name substring (`q`). It works at any assembly level; the portal's genome browser uses it to list sequences when an assembly has no chromosome-level file."
       parameters:
         - name: assembly_accession
           in: path
@@ -1312,6 +1336,7 @@ paths:
           in: query
           description: "Comma-separated Sequence-Roles to keep (e.g. assembled-molecule); all roles when omitted"
           schema:
+            type: string
         - name: q
           in: query
           description: "Case-insensitive substring filter on the sequence's own names and accessions (max 100 characters); total counts only matching sequences"
@@ -1379,8 +1404,8 @@ paths:
       tags:
         - "assemblies"
       operationId: "getAssemblySequencesAliases"
-      summary: "Alias TSV for a page of the assembly's sequences"
-      description: "Same page as /assemblies/{assembly_accession}/sequences, as a TSV for the JBrowse RefNameAliasAdapter: refName first, then its aliases."
+      summary: "Sequence alias table for genome browsers"
+      description: "The same page of sequences as `/assemblies/{assembly_accession}/sequences`, returned as a TSV alias table: the reference name first, then every other name of that sequence. It follows the format of JBrowse's RefNameAliasAdapter, so a genome browser can match tracks that name the same chromosome differently. Used by the portal's genome browser."
       parameters:
         - name: assembly_accession
           in: path
@@ -1406,6 +1431,7 @@ paths:
           in: query
           description: "Comma-separated Sequence-Roles to keep (e.g. assembled-molecule); all roles when omitted"
           schema:
+            type: string
         - name: q
           in: query
           description: "Case-insensitive substring filter on the sequence's own names and accessions (max 100 characters); total counts only matching sequences"
@@ -1439,8 +1465,8 @@ paths:
       tags:
         - "assemblies"
       operationId: "getAssemblySequencesSeqids"
-      summary: "Seqid each annotation's GFF uses for a page of the assembly's sequences"
-      description: "For the displayed page of sequences (same offset, limit and role as /assemblies/{assembly_accession}/sequences, longest first), returns the seqid each given annotation's GFF uses for each sequence: exact match on any of the sequence's names or accessions, else a normalised match (case, accession version and 'chr' prefix ignored). Identifiers shared by two sequences never match. Only the displayed sequences are resolved, so the cost follows the page size, not the number of sequences or contigs. With format=tsv it returns the alias file for the genome browser (refName, its aliases, then the GFF seqids)."
+      summary: "Match annotation seqids to assembly sequences"
+      description: "For a page of the assembly's sequences (same offset, limit and role as `/assemblies/{assembly_accession}/sequences`), returns the seqid that each given annotation's GFF3 uses for each sequence: an exact match on any of the sequence's names or accessions, else a normalised match (case, accession version and 'chr' prefix ignored). Identifiers shared by two sequences never match. With `format=tsv` it returns an alias file that lets a genome browser show annotations from different sources on the same reference, even when they name sequences differently. Only the requested page is resolved, so the cost follows the page size."
       parameters:
         - name: assembly_accession
           in: path
@@ -1472,6 +1498,7 @@ paths:
           in: query
           description: "Comma-separated Sequence-Roles to keep"
           schema:
+            type: string
         - name: q
           in: query
           description: "Case-insensitive substring filter on the sequence's own names and accessions (max 100 characters); total counts only matching sequences"
@@ -1548,13 +1575,92 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /assemblies/{assembly_accession}/sequences/resolve:
+    get:
+      tags:
+        - "assemblies"
+      operationId: "resolveSequenceAliases"
+      summary: "Resolve sequence names to INSDC accessions"
+      description: "Translates up to 1000 sequence names (chromosome names, assigned molecules, UCSC names, GenBank or RefSeq accessions) into the INSDC accession used by the assembly: RefSeq for GCF_ assemblies, GenBank for GCA_ ones. It reads the stored NCBI assembly report (or the paired assembly's). An exact match wins; otherwise names are normalised (case, accession version and 'chr' prefix ignored). Each name is reported as resolved, unresolved or ambiguous. Use it to harmonise sequence names before joining data across sources."
+      parameters:
+        - name: assembly_accession
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: aliases
+          in: query
+          required: true
+          description: "Comma-separated aliases to resolve (max 1000)"
+          schema:
+            type: string
+          example: "chr1,NC_000001.11,CM000663.2"
+      responses:
+        "200":
+          description: "One result per alias, in request order"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SequenceResolveResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "The assembly report is not stored yet"
+        "422":
+          description: "No aliases given, or more than 1000"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags:
+        - "assemblies"
+      operationId: "postResolveSequenceAliases"
+      summary: "Resolve sequence names to INSDC accessions (POST)"
+      description: "Same as `GET /assemblies/{assembly_accession}/sequences/resolve`, with the filters in a JSON body instead of the query string. Use it when the filter lists (for example hundreds of taxids, accessions or checksums) would make the URL too long."
+      parameters:
+        - name: assembly_accession
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - aliases
+              properties:
+                aliases:
+                  description: "Aliases to resolve (max 1000): an array, or a comma-separated string"
+                  oneOf:
+                    - type: array
+                      items:
+                        type: string
+                    - type: string
+      responses:
+        "200":
+          description: "One result per alias, in request order"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SequenceResolveResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "The assembly report is not stored yet"
+        "422":
+          description: "No aliases given, or more than 1000"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /assemblies/{assembly_accession}/chr-aliases:
     get:
       tags:
         - "assemblies"
       operationId: "getChromosomeAliases"
-      summary: "Download chromosome alias table"
-      description: "Streams a TSV file listing chromosome aliases for the assembly (chr_name, sequence_name, GenBank accession, RefSeq accession, UCSC name, aliases)."
+      summary: "Download the chromosome alias table"
+      description: "Downloads a TSV listing, for each chromosome-level sequence of the assembly, its name, sequence name, GenBank and RefSeq accessions, UCSC name and other aliases. It is a prebuilt file, so it is the fastest way to get every alias of an assembly at once."
       parameters:
         - name: assembly_accession
           in: path
@@ -1579,9 +1685,9 @@ paths:
       tags:
         - "assemblies"
       operationId: "getChromosomeAliasesDeprecated"
-      summary: "Download chromosome alias table (deprecated)"
+      summary: "Download the chromosome alias table (deprecated)"
+      description: "Deprecated: use `/assemblies/{assembly_accession}/chr-aliases`. Returns the same TSV."
       deprecated: true
-      description: "Deprecated. Use /assemblies/{assembly_accession}/chr-aliases instead. Streams a TSV file listing chromosome aliases for the assembly (chr_name, sequence_name, GenBank accession, RefSeq accession, UCSC name, aliases)."
       parameters:
         - name: assembly_accession
           in: path
@@ -1606,8 +1712,8 @@ paths:
       tags:
         - "assemblies"
       operationId: "getAssembledMolecules"
-      summary: "Download chromosomes.json for an assembly"
-      description: "Streams chromosomes.json from LOCAL_ANNOTATIONS_DIR ({taxid}/{assembly_accession}/chromosomes.json), or from the paired assembly when the primary file is missing."
+      summary: "Download the chromosome list (chromosomes.json)"
+      description: "Downloads the assembled molecules (chromosomes and organelles) of an assembly as JSON, with their names, accessions, roles and lengths, taken from the NCBI assembly report. If the file is missing for this assembly, the paired assembly's file is used. The portal's chromosome viewer is built from this file."
       parameters:
         - name: assembly_accession
           in: path
@@ -1649,9 +1755,9 @@ paths:
       tags:
         - "assemblies"
       operationId: "getAssembledMoleculesDeprecatedUnderscore"
-      summary: "Download chromosomes.json for an assembly (deprecated)"
+      summary: "Download the chromosome list (deprecated)"
+      description: "Deprecated: use `/assemblies/{assembly_accession}/assembled-molecules`. Returns the same JSON."
       deprecated: true
-      description: "Deprecated. Use /assemblies/{assembly_accession}/assembled-molecules instead. Streams chromosomes.json from LOCAL_ANNOTATIONS_DIR."
       parameters:
         - name: assembly_accession
           in: path
@@ -1693,8 +1799,8 @@ paths:
       tags:
         - "assemblies"
       operationId: "getPairedAssembly"
-      summary: "Get the paired assembly"
-      description: "Returns the paired RefSeq/GenBank assembly when available."
+      summary: "Get the paired GenBank/RefSeq assembly"
+      description: "Returns the assembly paired with this one: the RefSeq copy of a GenBank assembly, or the other way round. The two share the same sequences under different accessions. Use it to find annotations of the same genome across both databases."
       parameters:
         - name: assembly_accession
           in: path
@@ -1718,7 +1824,8 @@ paths:
       tags:
         - "organisms"
       operationId: "getOrganisms"
-      summary: "Get organisms"
+      summary: "Search organisms"
+      description: "Returns a paginated list of the organisms that have at least one annotation, with their taxid, scientific and common names, lineage, and annotation and assembly counts. `filter` matches the taxid and the scientific and common names. It is used by the portal's search and \"top annotated\" lists."
       parameters:
         - $ref: "#/components/parameters/filter"
         - $ref: "#/components/parameters/limit"
@@ -1741,7 +1848,8 @@ paths:
       tags:
         - "organisms"
       operationId: "postOrganisms"
-      summary: "Get organisms via POST"
+      summary: "Search organisms (POST)"
+      description: "Same as `GET /organisms`, with the filters in a JSON body instead of the query string. Use it when the filter lists (for example hundreds of taxids, accessions or checksums) would make the URL too long."
       requestBody:
         required: true
         content:
@@ -1765,7 +1873,8 @@ paths:
       tags:
         - "organisms"
       operationId: "getOrganismById"
-      summary: "Get organism by taxid"
+      summary: "Get one organism"
+      description: "Returns one organism by its NCBI taxid, with its names, lineage, and annotation and assembly counts."
       parameters:
         - name: taxid
           in: path
@@ -1789,7 +1898,8 @@ paths:
       tags:
         - "taxons"
       operationId: "getTaxons"
-      summary: "Get taxonomy nodes"
+      summary: "Search taxonomy nodes"
+      description: "Returns, paginated, the NCBI taxonomy nodes on the lineages of annotated organisms, with their rank, scientific name, children, and annotation, assembly and organism counts. Filter by name or taxid (`filter`) and by `rank`. It feeds the portal's taxonomy filter, taxonomic tree and search."
       parameters:
         - $ref: "#/components/parameters/filter"
         - $ref: "#/components/parameters/limit"
@@ -1813,7 +1923,8 @@ paths:
       tags:
         - "taxons"
       operationId: "postTaxons"
-      summary: "Get taxonomy nodes via POST"
+      summary: "Search taxonomy nodes (POST)"
+      description: "Same as `GET /taxons`, with the filters in a JSON body instead of the query string. Use it when the filter lists (for example hundreds of taxids, accessions or checksums) would make the URL too long."
       requestBody:
         required: true
         content:
@@ -1837,8 +1948,8 @@ paths:
       tags:
         - "taxons"
       operationId: "getFlattenedTree"
-      summary: "Get flattened taxonomy tree"
-      description: "Returns a flattened taxonomy tree. When a prebuilt export exists, responds with a 307 redirect to the static file under /annotrieve/files/taxonomy/. Otherwise returns an on-the-fly aggregation as JSON ({fields, rows}) or a TSV stream depending on format."
+      summary: "Download the whole annotated taxonomy"
+      description: "Returns the whole annotated taxonomy as a flat table, one row per node with its parent and counts, as JSON (`fields` and `rows`) or TSV. Use it to rebuild the tree in a single request. The portal's taxonomy page draws its circle-pack and radial trees from it. When a prebuilt export exists, the response is a 307 redirect to that static file under /annotrieve/files/taxonomy/."
       parameters:
         - name: format
           in: query
@@ -1870,7 +1981,8 @@ paths:
       tags:
         - "taxons"
       operationId: "getTaxonById"
-      summary: "Get taxon node by taxid"
+      summary: "Get one taxonomy node"
+      description: "Returns one taxonomy node by taxid, with its rank, scientific name, children and counts. It backs the taxon detail views of the portal."
       parameters:
         - name: taxid
           in: path
@@ -1894,7 +2006,8 @@ paths:
       tags:
         - "taxons"
       operationId: "getTaxonRankFrequencies"
-      summary: "Get rank frequencies"
+      summary: "Count taxonomy nodes per rank"
+      description: "Returns how many annotated taxonomy nodes exist at each rank (for example how many phyla, classes and families are represented). It drives the rank selector of the portal's taxonomy filter."
       responses:
         "200":
           description: "Rank frequency counts"
@@ -1910,7 +2023,8 @@ paths:
       tags:
         - "taxons"
       operationId: "getTaxonChildren"
-      summary: "List children of a taxon"
+      summary: "List the children of a taxon"
+      description: "Returns the direct children of a taxonomy node (the stored tree only holds lineages of annotated organisms). Use it to browse the tree one level at a time, as the portal's taxonomic tree does."
       parameters:
         - name: taxid
           in: path
@@ -1934,7 +2048,8 @@ paths:
       tags:
         - "taxons"
       operationId: "getTaxonAncestors"
-      summary: "Get ancestor lineage"
+      summary: "Get the lineage of a taxon"
+      description: "Returns the lineage of a taxonomy node, from the root down to the node itself. The portal uses it for breadcrumbs and to expand the tree to a selected taxon."
       parameters:
         - name: taxid
           in: path
@@ -1958,7 +2073,8 @@ paths:
       tags:
         - "bioprojects"
       operationId: "getBioprojects"
-      summary: "Get BioProjects"
+      summary: "Search BioProjects"
+      description: "Returns, paginated, the NCBI BioProjects linked to annotated assemblies (for example large sequencing consortia), with their accession, title and assembly count. It feeds the BioProject filter of the portal; annotations can then be filtered with `bioproject_accessions`."
       parameters:
         - $ref: "#/components/parameters/filter"
         - $ref: "#/components/parameters/limit"
@@ -1980,7 +2096,8 @@ paths:
       tags:
         - "bioprojects"
       operationId: "postBioprojects"
-      summary: "Get BioProjects via POST"
+      summary: "Search BioProjects (POST)"
+      description: "Same as `GET /bioprojects`, with the filters in a JSON body instead of the query string. Use it when the filter lists (for example hundreds of taxids, accessions or checksums) would make the URL too long."
       requestBody:
         required: true
         content:
@@ -2004,7 +2121,8 @@ paths:
       tags:
         - "bioprojects"
       operationId: "getBioprojectById"
-      summary: "Get BioProject by accession"
+      summary: "Get one BioProject"
+      description: "Returns one BioProject by its accession, with its title and assembly count."
       parameters:
         - name: accession
           in: path
@@ -2028,8 +2146,8 @@ paths:
       tags:
         - "analytics"
       operationId: "getCountryFrequencies"
-      summary: "Get unique users by country"
-      description: "Returns frequency counts of unique users by country. Each user is identified by an anonymous fingerprint (HMAC of IP)."
+      summary: "Unique users per country"
+      description: "Returns the number of unique users per country. It feeds the usage world map of the portal. Users are counted by an anonymous keyed hash of their IP address; no IP or identifier is ever returned."
       responses:
         "200":
           description: "Country frequency counts"
@@ -2045,9 +2163,9 @@ paths:
       tags:
         - "analytics"
       operationId: "getTopVisitors"
-      summary: "Get top anonymous visitors by visit days"
+      summary: "Most frequent anonymous visitors (deprecated)"
+      description: "Deprecated: use `/analytics/top-countries`. Returns up to 5 anonymous visitors ranked by the number of distinct days they used Annotrieve, as country and visit-day count only. Users are counted by an anonymous keyed hash of their IP address; no IP or identifier is ever returned."
       deprecated: true
-      description: "Top anonymous visitors by distinct visit days. Prefer /analytics/top-countries for public usage UI. Never returns fingerprints or IPs."
       parameters:
         - name: limit
           in: query
@@ -2072,8 +2190,8 @@ paths:
       tags:
         - "analytics"
       operationId: "getUsageSummary"
-      summary: "Get public usage summary metrics"
-      description: "Public usage hero metrics from UserAnalytics (API-activity users). Never returns fingerprints or IPs."
+      summary: "Usage summary"
+      description: "Returns the headline usage figures of Annotrieve: the number of unique users and of countries. Shown on the portal's Usage page. Users are counted by an anonymous keyed hash of their IP address; no IP or identifier is ever returned."
       responses:
         "200":
           description: "Usage summary"
@@ -2089,8 +2207,8 @@ paths:
       tags:
         - "analytics"
       operationId: "getTopCountries"
-      summary: "Get top countries by unique users"
-      description: "Top countries by unique users (fingerprints), not visit-day counts."
+      summary: "Top countries by unique users"
+      description: "Returns the countries with the most unique users, up to `limit`. Users are counted by an anonymous keyed hash of their IP address; no IP or identifier is ever returned."
       parameters:
         - name: limit
           in: query
@@ -2115,8 +2233,8 @@ paths:
       tags:
         - "analytics"
       operationId: "getUsageCapabilities"
-      summary: "Get product-capability usage"
-      description: "Product-capability usage from UsageRollup (unique users who touched each bucket). Empty items if the daily rollup has not run yet."
+      summary: "Usage by feature"
+      description: "Returns how many unique users used each capability of Annotrieve (searching annotations, opening records, exploring taxonomy, comparing statistics, viewing in the genome browser, downloading GFF, uploading a custom GFF). It is computed by a daily rollup, so it is empty until the first rollup runs. Shown on the portal's Usage page. Users are counted by an anonymous keyed hash of their IP address; no IP or identifier is ever returned."
       responses:
         "200":
           description: "Capability usage"
@@ -2132,8 +2250,8 @@ paths:
       tags:
         - "analytics"
       operationId: "getTopEntities"
-      summary: "Get top opened entities"
-      description: "Top-10 opened assemblies, annotations, and taxons by unique users."
+      summary: "Most viewed records"
+      description: "Returns the 10 assemblies, annotations and taxa opened by the most unique users. Shown on the portal's Usage page. Users are counted by an anonymous keyed hash of their IP address; no IP or identifier is ever returned."
       responses:
         "200":
           description: "Top entities"
@@ -2974,6 +3092,37 @@ components:
           type: string
         number_of_organelles:
           type: integer
+
+    SequenceResolveResponse:
+      type: object
+      properties:
+        assembly_accession:
+          type: string
+        results:
+          type: array
+          items:
+            type: object
+            properties:
+              alias:
+                type: string
+                description: "The alias as requested (trimmed)"
+              status:
+                type: string
+                enum: [resolved, unresolved, ambiguous]
+              accession:
+                type: ["string", "null"]
+                description: "INSDC accession of the matched sequence (RefSeq for GCF_, GenBank for GCA_)"
+              db:
+                type: ["string", "null"]
+                description: "Database the accession belongs to"
+              sequence_name:
+                type: ["string", "null"]
+              length:
+                type: ["integer", "null"]
+              match:
+                type: ["string", "null"]
+                enum: [exact, normalized, null]
+                description: "How the alias matched; null when unresolved"
 
     ChromosomeReportEntry:
       type: object

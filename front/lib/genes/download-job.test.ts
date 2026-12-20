@@ -3,7 +3,7 @@ import { describe, it } from "node:test"
 
 import type { DownloadBody, DownloadStatus, SequencesDownload } from "@/lib/api/xrefs-types"
 import { XrefsApiError } from "@/lib/api/xrefs"
-import { createDownloadJobStore, describeJob, expiryNote, findSameJob, JOBS_STORAGE_KEY, type DownloadJob } from "./download-job"
+import { createDownloadJobStore, describeJob, expiryNote, findSameJob, isJustStarted, JUST_STARTED_MS, JOBS_STORAGE_KEY, type DownloadJob } from "./download-job"
 
 function status(over: Partial<DownloadStatus>): DownloadStatus {
   return {
@@ -484,5 +484,13 @@ describe("downloads on the user's own NCBI key", () => {
     progress?.(status({ state: "running" }))
     assert.equal(store.getState().jobs[0].keyNote, undefined)
     finish?.()
+  })
+})
+
+describe("isJustStarted", () => {
+  it("is true for the first seconds after Start, then false", () => {
+    assert.equal(isJustStarted(1000, 1000), true)
+    assert.equal(isJustStarted(1000, 1000 + JUST_STARTED_MS - 1), true)
+    assert.equal(isJustStarted(1000, 1000 + JUST_STARTED_MS), false)
   })
 })

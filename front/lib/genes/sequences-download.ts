@@ -22,11 +22,30 @@ export function usesFlank(action: SequenceAction): boolean {
 export const MAX_FASTA_SEQUENCES = 5000
 
 /** Which transcript of each gene a gene-level download takes. The server's default is the longest. */
-export const FASTA_TRANSCRIPT_CHOICES: { id: TranscriptPreset; label: string; help: string }[] = [
-  { id: "longest", label: "Longest", help: "The longest transcript of each gene." },
-  { id: "longest_cds", label: "Longest CDS", help: "The transcript with the longest coding sequence." },
-  { id: "all", label: "All", help: "Every transcript of each gene, one sequence each." },
+export const FASTA_TRANSCRIPT_CHOICES: { id: TranscriptPreset; label: string }[] = [
+  { id: "longest", label: "Longest" },
+  { id: "longest_cds", label: "Longest CDS" },
+  { id: "all", label: "All" },
 ]
+
+/**
+ * What a transcript choice gives for this sequence type. "Longest" is the longest coding sequence
+ * for CDS and protein, but the longest spliced transcript for transcript and genomic (checked on
+ * 2,233 genes: the CDS pick equals "Longest CDS" every time, the transcript pick differs for 386).
+ */
+export function transcriptHelp(id: TranscriptPreset, action: SequenceAction): string {
+  const coding = action === "cds" || action === "protein"
+  if (id === "longest_cds") return "The transcript with the longest coding sequence."
+  if (id === "longest") {
+    if (coding) return "The transcript with the longest coding sequence of each gene."
+    return action === "genomic"
+      ? "The longest spliced transcript of each gene. You get the span of that transcript, which can be shorter than the whole gene."
+      : "The longest spliced transcript of each gene."
+  }
+  return action === "genomic"
+    ? "Every transcript of each gene, one sequence each. Many share the same span, so the file can be large."
+    : "Every transcript of each gene, one sequence each."
+}
 
 export interface SequencesDownloadParams {
   action: SequenceAction
@@ -52,6 +71,13 @@ export function clampBufferBp(raw: number | string | null | undefined): number {
   const n = typeof raw === "number" ? raw : Number(raw)
   if (!Number.isFinite(n) || n < 0) return 0
   return Math.min(MAX_SEQUENCES_BUFFER_BP, Math.floor(n))
+}
+
+/** The flank to apply for what is typed: null while the field is empty (mid-edit) or already applied. */
+export function flankToCommit(draft: string, current: number | undefined): number | null {
+  if (draft === "") return null
+  const v = clampBufferBp(draft)
+  return v === (current ?? 0) ? null : v
 }
 
 /**
@@ -190,7 +216,7 @@ export function downloadErrorMessage(err: unknown): string {
         return "The download queue is full. Try again in a few minutes."
       case "too_many_genes":
       case "too_many_sequences":
-        return "This selection is more than one download can hold (1,000 sequences). Narrow it and try again."
+        return `This selection is more than one download can hold (${MAX_FASTA_SEQUENCES.toLocaleString()} sequences). Narrow it and try again.`
       case "no_genes_matched":
         return "No gene matches this selection."
     }

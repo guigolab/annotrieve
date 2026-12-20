@@ -114,6 +114,13 @@ export function describeJob(job: DownloadJob): JobView {
   }
 }
 
+/** How long after Start the same request is still "just started", not "already running". */
+export const JUST_STARTED_MS = 15_000
+
+export function isJustStarted(createdAt: number, now: number): boolean {
+  return now - createdAt < JUST_STARTED_MS
+}
+
 /** A download as the page keeps it: what was asked, the server's id, and where it stands. */
 export interface JobRecord {
   key: string

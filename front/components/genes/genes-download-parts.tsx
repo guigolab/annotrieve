@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, type KeyboardEvent } from "react"
+import { useEffect, useRef, useState, type KeyboardEvent } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Check, ChevronDown, Download, Info, KeyRound, Loader2 } from "lucide-react"
 
@@ -11,11 +11,13 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { getDownloadQuota } from "@/lib/api/xrefs"
 import type { SequenceAction } from "@/lib/api/xrefs-types"
-import { describeJob, useDownloadJob, type DownloadJob, type JobRecord } from "@/lib/genes/download-job"
+import { describeJob, isJustStarted, JUST_STARTED_MS, useDownloadJob, type DownloadJob, type JobRecord } from "@/lib/genes/download-job"
 import { looksLikeNcbiKey, NCBI_SETTINGS_URL, useNcbiKey } from "@/lib/genes/ncbi-key"
 import {
   clampBufferBp,
+  flankToCommit,
   FASTA_TRANSCRIPT_CHOICES,
+  transcriptHelp,
   MAX_SEQUENCES_BUFFER_BP,
   ncbiNotice,
   type SequencesDownloadParams,
@@ -65,6 +67,19 @@ export function SequenceOptions({
   withTranscript?: boolean
 }) {
   const [bufferDraft, setBufferDraft] = useState(String(value.bufferBp ?? 0))
+  // The flank is kept while typing (after a short pause) and on blur. Kept only on blur, Start's own
+  // mousedown blurred the field, re-ran the estimate and disabled the button before the click landed.
+  const latest = useRef({ value, onChange })
+  latest.current = { value, onChange }
+  useEffect(() => {
+    const v = flankToCommit(bufferDraft, latest.current.value.bufferBp)
+    if (v === null) return
+    const t = setTimeout(() => {
+      latest.current.onChange({ ...latest.current.value, bufferBp: v })
+      if (String(v) !== bufferDraft) setBufferDraft(String(v))
+    }, 400)
+    return () => clearTimeout(t)
+  }, [bufferDraft])
   const key = useActiveNcbiKey()
   const transcript = value.transcript ?? "longest"
   const exons = value.action !== "genomic" && Boolean(value.includeExonCoords)
@@ -163,7 +178,7 @@ export function SequenceOptions({
             </div>
           </div>
           <p className="text-xs leading-snug text-muted-foreground">
-            {FASTA_TRANSCRIPT_CHOICES.find((c) => c.id === transcript)?.help}
+            {transcriptHelp(transcript, value.action)}
           </p>
         </div>
       ) : null}
@@ -461,6 +476,19 @@ export function SequenceSources() {
   )
 }
 
+/** True for the first seconds after Start; flips by itself when they are over. */
+function useJustStarted(createdAt: number): boolean {
+  const [started, setStarted] = useState(() => isJustStarted(createdAt, Date.now()))
+  useEffect(() => {
+    const left = JUST_STARTED_MS - (Date.now() - createdAt)
+    setStarted(left > 0)
+    if (left <= 0) return
+    const t = setTimeout(() => setStarted(false), left)
+    return () => clearTimeout(t)
+  }, [createdAt])
+  return started
+}
+
 /**
  * The footer when the options are a download already in the list: that download's state in place
  * of Start, so the same request is never offered twice. A running one can be shown in the list; a
@@ -470,14 +498,18 @@ export function ExistingJobNotice({ record, onShow }: { record: JobRecord; onSho
   const rerun = useDownloadJob((s) => s.rerun)
   const { job } = record
   const view = describeJob(job)
+  // Right after Start the same request is "already running" only because of that click.
+  const justStarted = useJustStarted(record.createdAt)
   if (job.phase === "active") {
     return (
       <div role="status" className="space-y-2 rounded-md border border-border bg-background p-3">
         <p className="flex items-center gap-2 text-sm font-medium">
           <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-hidden />
-          Already running · {view.label}
+          {justStarted ? "Started" : "Already running"} · {view.label}
         </p>
-        <p className="text-xs leading-snug text-muted-foreground">You asked for exactly this. It keeps running if you leave the page.</p>
+        <p className="text-xs leading-snug text-muted-foreground">
+          {justStarted ? "It keeps running if you leave the page." : "You asked for exactly this. It keeps running if you leave the page."}
+        </p>
         <Button type="button" variant="outline" className="h-9 w-full" onClick={onShow}>
           Show it in Your downloads
         </Button>

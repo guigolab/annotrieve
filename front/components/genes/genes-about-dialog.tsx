@@ -157,8 +157,8 @@ export function GenesAboutButton() {
 
             <Section title="3. The annotation list">
               <P>
-                One row per species, by default its best annotation. The best is the one with most of your genes. On a tie, the newest
-                release wins, then the source (RefSeq, then Ensembl, then GenBank). In
+                One row per species, by default its best annotation. The best is the one with most of your genes. On a tie, the reference genome
+                wins, then the newest release, then the source (RefSeq, then Ensembl, then GenBank). In
                 Filters, choose <span className="text-foreground">All annotations</span> or the latest per species and source. A
                 chip such as <span className="font-mono">+3</span> opens that species&apos; other annotations. You can also filter by
                 source ({SOURCE_DEFS.map((s) => s.label).join(", ")}) and gene length, search by species or assembly, and sort by any column.

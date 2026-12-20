@@ -236,7 +236,7 @@ export interface DownloadBody {
   loci?: SequencesLocus[]
   query?: SequencesQuery
   transcript?: TranscriptPreset
-  /** Genes taken at most (the server caps a download at 1,000 sequences). */
+  /** Genes taken at most (the server caps a download at `max_sequences`, 5,000 now). */
   max_genes?: number
   /** `skip` (default for query) | `fail` (default for loci): skipped genes are listed in the report. */
   on_error?: "skip" | "fail"

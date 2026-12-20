@@ -2,8 +2,12 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
 import { pinIdFor, type TranscriptPin } from "./compare-store"
+import { XrefsApiError } from "@/lib/api/xrefs"
 import {
   buildTickedBody,
+  downloadErrorMessage,
+  flankToCommit,
+  transcriptHelp,
   buildSequencesBody,
   clampBufferBp,
   extraSequences,
@@ -208,5 +212,37 @@ describe("buildTickedBody", () => {
   })
   it("asks for nothing when no ticked gene is among the searched names", () => {
     assert.equal(buildTickedBody(loci, { ticked: new Set(), genes: new Set(["a:99"]) }, { action: "cds" }), null)
+  })
+})
+
+describe("transcriptHelp", () => {
+  it("says what Longest means for each sequence type", () => {
+    assert.match(transcriptHelp("longest", "cds"), /longest coding sequence/)
+    assert.match(transcriptHelp("longest", "protein"), /longest coding sequence/)
+    assert.match(transcriptHelp("longest", "transcript"), /longest spliced transcript/)
+    assert.match(transcriptHelp("longest", "genomic"), /shorter than the whole gene/)
+    assert.match(transcriptHelp("all", "genomic"), /same span/)
+    assert.doesNotMatch(transcriptHelp("all", "cds"), /same span/)
+  })
+})
+
+describe("downloadErrorMessage", () => {
+  it("names the real sequence limit, not an old one", () => {
+    const msg = downloadErrorMessage(new XrefsApiError("x", 413, { code: "too_many_sequences", message: "too many" }))
+    assert.match(msg, /5,000 sequences/)
+  })
+})
+
+describe("flankToCommit", () => {
+  it("applies a typed flank, clamped, once", () => {
+    assert.equal(flankToCommit("1500", 0), 1500)
+    assert.equal(flankToCommit("1500", 1500), null)
+    assert.equal(flankToCommit("20000", 0), MAX_SEQUENCES_BUFFER_BP)
+    assert.equal(flankToCommit("20000", MAX_SEQUENCES_BUFFER_BP), null)
+  })
+  it("waits while the field is empty, and treats no value as 0", () => {
+    assert.equal(flankToCommit("", 500), null)
+    assert.equal(flankToCommit("0", undefined), null)
+    assert.equal(flankToCommit("0", 500), 0)
   })
 })

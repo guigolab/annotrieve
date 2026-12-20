@@ -17,7 +17,7 @@ import { bodyKey } from "@/components/genes/genes-sequences-drawer"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { estimateDownload, searchLoci, xrefsErrorMessage } from "@/lib/api/xrefs"
-import type { DownloadBody } from "@/lib/api/xrefs-types"
+import type { DownloadBody, DownloadEstimate } from "@/lib/api/xrefs-types"
 import type { ResolvedTerm } from "@/lib/genes/adapter"
 import type { AnnotationsPipelineResult } from "@/lib/genes/annotations-pipeline"
 import { tickedAnnotations } from "@/lib/genes/compare-set"
@@ -149,11 +149,15 @@ export function GenesGetSequences({ terms, pipeline, blocked = null }: GenesGetS
   const geneCount = geneTerms.filter((t) => !excluded.has(t.termIndex)).length
 
   const tooManyLoci = (body?.loci?.length ?? 0) > MAX_FASTA_SEQUENCES
-  const estimate = useQuery({
-    queryKey: ["genes-dataset-size", bodyKey(body)],
+  // The flank changes neither the genes nor the count, so a new flank keeps the last answer on screen
+  // (Start stays enabled) until the server answers for the exact request.
+  const sameButFlank = bodyKey(body && { ...body, buffer_bp: 0 })
+  const estimate = useQuery<DownloadEstimate>({
+    queryKey: ["genes-dataset-size", bodyKey(body), sameButFlank],
     enabled: open && body != null && !tooManyLoci,
     staleTime: 5 * 60 * 1000,
     retry: false,
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === sameButFlank ? prev : undefined),
     queryFn: ({ signal }) => estimateDownload(body!, { signal }),
   })
   // The server counts the sequences from the GFFs for this sequence type and transcript choice;
@@ -414,7 +418,7 @@ export function GenesGetSequences({ terms, pipeline, blocked = null }: GenesGetS
                   <ExistingJobNotice record={sameJob} onShow={() => showJob(sameJob.key)} />
                 ) : (
                   <>
-                    {estimate.data?.cached ? (
+                    {estimate.data?.cached && !estimate.isPlaceholderData ? (
                       <p className="text-xs text-muted-foreground">Already prepared: it comes back at once.</p>
                     ) : estimate.isSuccess && !over && count > 0 ? (
                       <p className="text-xs text-muted-foreground">{duration}</p>

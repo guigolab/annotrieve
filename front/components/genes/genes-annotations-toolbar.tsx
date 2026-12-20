@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils"
 import { HIT_AREA_CHIP } from "@/lib/genes/hit-area"
 
 const SHOW_OPTIONS: { id: KeepPolicy; label: string; hint: string }[] = [
-  { id: "best", label: "Best per species", hint: "One per species: most of your genes, then newest, then RefSeq, Ensembl, GenBank" },
+  { id: "best", label: "Best per species", hint: "One per species: most of your genes, then reference genome, then newest, then RefSeq, Ensembl, GenBank" },
   { id: "all", label: "All annotations", hint: "Every annotation, several per species when there are several" },
   { id: "latest", label: "Latest per species and source", hint: "The newest annotation of each species in each source" },
 ]

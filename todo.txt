@@ -92,8 +92,48 @@ Not server work (for reference, left as they are in the page):
    - With "All annotations" the list TSV is flat in coverage order while the list is grouped by
      species.
 
-WHEN THE API SENDS is_reference_genome (index 9 of each /hits row; the page already reads it and "Best per species"
-already ranks by it): put "reference genome" back into the two texts that describe the order, before "newest":
-the hint in components/genes/genes-annotations-toolbar.tsx (SHOW_OPTIONS, "best") and the "3. The annotation
-list" paragraph in components/genes/genes-about-dialog.tsx. They were left out so the text matches what the
-page does today.
+DONE 2026-12-20: the API sends is_reference_genome (live, index 9, boolean); "reference genome" is back in the Best per species hint and the Help text.
+
+QA 2026-12-20 (live API, code 65191bd, index eb131288e3d969c1): full report with job ids in
+~/.config/Claude/side-session-notes/local_9420e982-5886-4c12-b08d-011c1ae9ab89/genes-qa-2026-12-20.md.
+All UI numbers matched the raw /hits and /coverage; 22 FASTA jobs (small, medium 2,238 loci, large
+2,978 loci) passed headers = status = report = TSV checks. Limits seen: max_genes 5000, max_sequences 5000.
+
+PAGE, fixed 2026-12-20 (staged, not committed):
+ - Flank: kept while typing (400 ms pause, not while the field is empty) and on blur; the first click on Start was lost before.
+   A new flank keeps the last count on screen, so Start stays enabled while the server recounts.
+ - Error text for too_many_sequences used "1,000"; now uses MAX_FASTA_SEQUENCES (5,000).
+ - "Transcript per gene" hint follows the sequence type (Longest = longest CDS for CDS/protein,
+   longest spliced transcript for transcript/genomic; genomic says the span can be shorter than the gene).
+ - Right after Start the notice says "Started", not "Already running ... You asked for exactly this".
+
+API, open (annotrieve-genes, for the session that owns it):
+ A1. Transcript preset "all" on a big set is only refused after about 10 min: the dry run says
+     "at least 2,238", over_limit false, Start stays open; the job ran 1,400/2,238 genes, then failed
+     too_many_sequences (413, job facb9087cc17c804ad95). Count the transcripts per gene from the index
+     (n_candidates is already in the report) so the dry run sets over_limit up front; or fail the job
+     as soon as the running count passes max_sequences (it did stop, but late).
+ A2. Transcript ids with "|" (GenBank WGS, e.g. rna-gnl|WGS:JAMXTM|MUG91_...): FASTA header writes "_",
+     the report keeps "|". 8 records in the Mammalia set, 40 in the TP53 set. Use one spelling in both.
+ A3. Transient ncbi_error (efetch HTTP 400 "Timeout", gene CM039774.1 in job ab768728174406ee0fa1) is
+     skipped with on_error=skip and not retried; the same gene worked in the protein job. Retry 2 or 3
+     times with a short wait before marking it skipped.
+ A4. ncbi_sequence_not_found for names like scaffold_31 or pathogen_EmW_scaffold_01 (GFF names NCBI does
+     not know): 1 to 5 genes per run. Word the reason as "sequence name not in NCBI", not as an NCBI fault.
+ A5. Report note: repeated ids are normal (Caerostris darwini has 11 tp53 pieces under one transcript id,
+     headers differ only by coordinates). Say in the report meta that locus_ref, not transcript_id, is the key.
+
+OPEN DECISIONS (owner):
+ D1. Genomic "Longest" gives the span of the longest spliced transcript, not the gene locus (TP53 human
+     9 kb vs gene 19 kb). Option 1 (recommended): the API adds a "whole gene" span for genomic (gene
+     start/end are already in /loci); the page hint is already honest. Option 2: keep it, hint only.
+ D2. Genomic "All" writes one record per transcript with mostly the same span (BRCA1: 367 records,
+     same coordinates; 3 genes = 11.6 MB gz at flank 10,000). Option 1 (recommended): one record per
+     distinct span. Option 2: keep it, the hint warns the file can be large (done in the page).
+ D3. "+N" chip with a species/assembly search counts all annotations of the species ("ARS-UI": header
+     "2 of 3 annotations", Ovis aries "+22"). By design (search runs before keep, so a species is found by
+     any assembly). Recommended: keep. Alternative: a Help sentence.
+ D4. Page-side early warning for transcript "All": warn when genes x transcripts is likely over 5,000
+     (needs A1 first; otherwise the page can only guess). Recommended: wait for A1.
+ D5. Commit c5eec6c has a one-parent "Merge" message: reword with git commit --amend (not pushed)?
+ D6. Pinned heatmap row "All clades": relabel to follow the scope, or keep "Eukaryota"?

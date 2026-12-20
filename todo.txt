@@ -1,0 +1,99 @@
+TODO: server side (annotrieve-genes API, /annotrieve-genes/api/v1)
+Found while QA-ing the Genes page downloads, 2026-12-18 (data_version d930e4c16d6ba81b).
+Status 2026-12-19: items 1, 2, 3 fixed and DEPLOYED (annotrieve-genes main: ab0fe27, b20c1d9,
+3c487b1). Item 5 fixed in the page (not committed). Item 4 left open on purpose.
+
+PAGE STATUS 2026-12-19: actions a, b, c and e are done in the page (staged, not committed); d is not
+used by the page. Checked on the live API: whole-scope coordinates download is a plain streamed link
+named annotrieve-loci.tsv (3,749 genes = 3,749 rows); a narrowed list is still posted (ids do not fit
+in a URL) and read into memory; the size line shows "N genes in M annotations" (1,839 / 3,749, equal to
+the file rows), with a fallback when the count is null; the page no longer prepends its own header.
+
+PAGE ACTIONS now that the API is live (for the session that owns the Genes page):
+ a. lib/api/xrefs.ts ~336 (listAnnotationGenesByLoci): `total: res.n_loci_upper_bound ?? offset + rows.length`
+    stops paging when the count is null (a 500-name prefix on one annotation, over 50 matching genes).
+    Use `res.n_loci_upper_bound ?? (res.next_cursor ? offset + limit + 1 : offset + rows.length)`
+    (genes-gene-xrefs.tsx pages with `loaded < last.total`). The type is already `number | null`.
+ b. Downloads: /loci tsv/ndjson and /hits tsv now send Content-Disposition (annotrieve-loci.tsv,
+    .ndjson, annotrieve-hits.tsv; header already exposed by CORS). Big whole-scope downloads can go back
+    to a plain streamed link; the Blob workaround can go.
+ c. TSV header: column row is now on line 4 (was 3): skip '#' lines, never use a fixed index. The
+    #query line ends with `sources=<labels|all> annotation_ids=<count|all>`; a `#note Name match, not
+    orthology: ...` line follows. The page can stop prepending its own restriction/caveat lines.
+ d. ndjson: first line is `{"header": {format, data_version, generated, query{...}, note}}`, last is
+    `{"end": {rows, complete}}`; skip lines with a `header` or `end` key.
+ e. n_loci_upper_bound is now counted inside the scope (null over 200,000 rows), so "Genes in N loci"
+    can come back, with a fallback for null.
+
+PAGE STATUS (items f to j, built against the contract; not deployed yet, so the live API was not called for
+the new parts): j: NCBI banner (down / degraded) in the Get FASTA sheet and the selection export, from the
+`ncbi` object of GET /downloads/quota (polled every 60 s while the sheet is open), and `ncbi_unavailable`
+(503) shown as the same text with Retry-After; f/g: nothing in the page reads `terms[].names`; h: the prefix
+sheet pages `GET /names` with "Show more" (next_offset) and the inline preview counts from `total`; the
+`offset` parameter is left out of the first page, because a server without paging answers 422 to it; i:
+paging already follows next_cursor when n_loci_upper_bound is null. Tested with mocked answers.
+
+NEW in the API 2026-12-19, pushed to main (2e58e57, 173a89f) but NOT DEPLOYED (the owner deploys):
+ f. Prefix terms (`hox*`): up to 5,000 names per prefix and 5,000 per request (was 500), name scan 20,000.
+    hox* = 624 names, zfp* 1,049, rps* 3,545; slc* (6,438) is still refused with `prefix_too_broad`.
+    The page's error handling for `prefix_too_broad` stays, with the new numbers in `max`/`n_names`.
+ g. Responses echo only the first 200 names of a prefix: `terms[].names` has at most 200, `n_names` is
+    the real count and `truncated` is true when cut (/hits, /loci, /distributions, /downloads dry runs).
+    Do not read `terms[].names` as the full expansion; page `GET /names` for it.
+ h. GET /names?prefix=hox gets `limit` (default 500, max 1,000) and `offset`; the answer has `total`
+    (all names), `limit`, `offset`, `next_offset` (null on the last page) and `results` (the page, most
+    annotations first). Default page = 500 rows, so callers that read everything under 500 names see
+    no change; above that, follow `next_offset`.
+ i. n_loci_upper_bound counts up to 500,000 stored rows (was 200,000) before it gives null.
+
+ j. NCBI status (commit f8ae319, pushed, NOT DEPLOYED): `GET /ncbi/status` -> {status: ok|degraded|down|unknown,
+    reason, checked_at, since, retry_after_s, affects: ["downloads"]}. Same object is in `GET /downloads/quota`
+    as `ncbi`, so the download UI needs no extra call. Show a banner when status is `down` ("NCBI is not
+    answering; FASTA downloads are paused, searches still work"), a softer note when `degraded`; poll
+    every 60 s while the download UI is open (answer is at most 30 s old; `unknown` = show nothing).
+    While `down`, POST /downloads of a NEW download answers 503 with detail.code `ncbi_unavailable`,
+    detail.ncbi = the status and a Retry-After header: show the banner text, not a generic error.
+    An equal request (stored/queued download), searches, dry runs and the quota still work.
+
+1. Download file name for GET /loci (and any streamed download)   [FIXED in API and deployed]
+   - /loci tsv and ndjson now send `Content-Disposition: attachment; filename="annotrieve-loci.tsv"`
+     (or .ndjson); GET /hits format=tsv sends annotrieve-hits.tsv. The download report already had one.
+   - After deploy, page: drop the Blob workaround for big, whole-scope downloads and go back to a
+     streamed plain link (a streamed link cannot carry the page's own header lines, see item 3).
+
+2. /loci dry_run: n_loci_upper_bound is wrong   [FIXED in API and deployed]
+   - Now counts the gene rows of the names inside the scope (include/exclude taxids, annotation_ids,
+     sources, alias=off). `null` when that would read more than 200,000 rows (SCAN_BUDGET_ROWS in
+     services/presence_loci.py). JSON pages carry the same number. Not timed on the live index yet:
+     time the worst case (5,000 names, scoped) after deploy and tune the budget.
+   - Page: the type is now `number | null`; the page may show "Genes in N loci" again once deployed.
+
+3. /loci file header is thinner than the page's own files   [FIXED in API and deployed]
+   - The tsv header now has `sources=` and `annotation_ids=<count>|all` on the #query line and a
+     `#note Name match, not orthology ...` line. After deploy the page can stop prepending its own lines.
+
+4. GFF slices have no `##gff-version 3` line   [OPEN, decided 2026-12-19: not touched]
+   - The slice comes from the MAIN Annotrieve API (annotrieve/server, services/annotations_service.py
+     stream_annotation_tabix), not from the genes API. Decision: leave it for now. When done: add the
+     version line there (harmless), do not filter neighbour genes server-side (a region query returns
+     every overlapping feature); the page can pick the gene by its ID.
+
+5. "All clades" alias-only counts do not add up with the clade rows   [FIXED in the page]
+   - Cause: the totals (lib/genes/gene-set-totals.ts) count every annotation, but the clade rows are
+     built only from annotations with at least one symbol hit. The one annotation with no symbol hit at
+     all (Xenopus laevis 912644d9: matched [], alias_only [tp53, myc]) is in the totals, in no row.
+     Checked on the live /hits data: tp53 alias-only 2, one of them with n_matched 0; myc 9, one the same.
+   - The All clades tooltip now says how many alias-only annotations no clade row counts, and how many
+     annotations sit in lineages with no row at the current grouping (e.g. no kingdom rank), so the
+     rows below add up to less. Rows themselves are unchanged.
+
+Not server work (for reference, left as they are in the page):
+   - "57.43 MB" in the annotation overview dialog is really MiB (1024-based); shared component.
+   - With "All annotations" the list TSV is flat in coverage order while the list is grouped by
+     species.
+
+WHEN THE API SENDS is_reference_genome (index 9 of each /hits row; the page already reads it and "Best per species"
+already ranks by it): put "reference genome" back into the two texts that describe the order, before "newest":
+the hint in components/genes/genes-annotations-toolbar.tsx (SHOW_OPTIONS, "best") and the "3. The annotation
+list" paragraph in components/genes/genes-about-dialog.tsx. They were left out so the text matches what the
+page does today.

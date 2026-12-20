@@ -68,39 +68,3 @@ export function parseKeepPolicy(
     : null
 }
 
-export function parseGroupMode(
-  raw: string | null | undefined,
-): GroupMode | null {
-  if (!raw) return null
-  const v = raw.trim().toLowerCase()
-  if (v === "auto" || v === "none") return v
-  if ((GENES_VIEW_RANKS as readonly string[]).includes(v)) {
-    return v as GroupMode
-  }
-  return null
-}
-
-/**
- * Parse sort key. `none` → null (explicit no-sort).
- * Unknown / empty → null (caller treats missing URL param as default separately).
- */
-export function parseAnnotationsSort(
-  raw: string | null | undefined,
-): AnnotationsSort | null | undefined {
-  if (raw == null || raw === "") return undefined
-  const v = raw.trim().toLowerCase()
-  if (v === "none") return null
-  return (SORT_KEYS as readonly string[]).includes(v)
-    ? (v as AnnotationsSort)
-    : undefined
-}
-
-export function parseAnnotationsSortDir(
-  raw: string | null | undefined,
-): AnnotationsSortDir | null {
-  if (!raw) return null
-  const v = raw.trim().toLowerCase()
-  return (SORT_DIRS as readonly string[]).includes(v)
-    ? (v as AnnotationsSortDir)
-    : null
-}

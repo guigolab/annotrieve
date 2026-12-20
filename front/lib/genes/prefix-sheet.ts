@@ -6,7 +6,7 @@ export interface PrefixSheetState {
   seed: string
   /**
    * Names checked in this sheet session (pending adds).
-   * Not seeded with the already-committed gene set — Apply merges these in.
+   * Not seeded with the already-committed gene set. Apply merges these in.
    */
   names: string[]
   removed: Set<string>

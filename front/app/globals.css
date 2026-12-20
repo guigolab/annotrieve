@@ -247,3 +247,36 @@
 .dark .visitor-choropleth-tooltip {
   box-shadow: 0 4px 12px rgb(0 0 0 / 0.4);
 }
+
+/*
+ * Genes page only. It marks itself with .genes-root; the rules start at the root element
+ * because sheets and popovers are portaled outside the page. Other pages keep the shared tokens.
+ * - Light: a darker primary, so white text on it and primary text on its tint pass 4.5:1 (the
+ *   shared one gives 3.9 and 3.5). The focus ring is the opaque primary (3:1 or more).
+ * - Dark: the same primary, with an opaque ring, and dark native scrollbars and form controls.
+ * - Reduced motion: sheet and popover transitions and the pulsing placeholders stop.
+ */
+:root:has(.genes-root) {
+  --primary: oklch(0.5 0.12 215);
+  --ring: var(--primary);
+  color-scheme: light;
+}
+.dark:has(.genes-root) {
+  --primary: oklch(0.65 0.15 215);
+  --ring: var(--primary);
+  color-scheme: dark;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:has(.genes-root) [data-state] {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+  :root:has(.genes-root) .animate-pulse {
+    animation: none !important;
+  }
+}
+
+/* The Genes beta notice is open in the HTML; a script in the layout marks <html> before paint when it was dismissed. */
+html[data-genes-beta-dismissed] .genes-beta-banner {
+  display: none;
+}

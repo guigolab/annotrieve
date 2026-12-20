@@ -1,97 +1,12 @@
 import assert from "node:assert/strict"
 import { afterEach, describe, it } from "node:test"
 
-import type { AnnotationGeneRow, LocusRow } from "@/lib/api/xrefs-types"
-import {
-  mockJsonResponse,
-  uninstallFetchMock,
-  withFetchHandler,
-} from "@/lib/test/mock-fetch"
-import {
-  pinInputFromGene,
-  resolveCompareModels,
-  resolveGenesForNames,
-} from "@/lib/genes/compare-models"
-
-function gene(
-  partial: Partial<AnnotationGeneRow> & Pick<AnnotationGeneRow, "local_id">,
-): AnnotationGeneRow {
-  return {
-    feature_type: "gene",
-    seqid: "chr1",
-    start: 1,
-    end: 100,
-    strand: "+",
-    biotype: null,
-    primary_name: "TP53",
-    ...partial,
-  }
-}
+import type { LocusRow } from "@/lib/api/xrefs-types"
+import { uninstallFetchMock } from "@/lib/test/mock-fetch"
+import { resolveCompareModels } from "@/lib/genes/compare-models"
 
 afterEach(() => {
   uninstallFetchMock()
-})
-
-describe("pinInputFromGene", () => {
-  it("includes alias matches, primary name, and fallback in queryNames", () => {
-    const input = pinInputFromGene(
-      "ann-1",
-      "Homo sapiens",
-      1,
-      gene({
-        local_id: 7,
-        primary_name: "TP53",
-        matches: [
-          { input: "P53", name: "TP53", ns: "symbol" },
-          { input: "tp53", name: "TP53", ns: "symbol" },
-        ],
-      }),
-      "P53",
-    )
-    assert.ok(input)
-    assert.deepEqual(input!.queryNames, ["p53", "tp53"])
-  })
-})
-
-describe("resolveGenesForNames", () => {
-  it("groups by matches.input, marks ambiguous and missing", async () => {
-    withFetchHandler(() =>
-      mockJsonResponse({
-        total: 3,
-        limit: 20,
-        offset: 0,
-        results: [
-          gene({
-            local_id: 1,
-            primary_name: "TP53",
-            matches: [{ input: "p53", name: "TP53", ns: "symbol" }],
-          }),
-          gene({
-            local_id: 2,
-            primary_name: "TP53",
-            seqid: "chr17",
-            matches: [{ input: "p53", name: "TP53", ns: "symbol" }],
-          }),
-          gene({
-            local_id: 3,
-            primary_name: "BRCA1",
-            matches: [{ input: "brca1", name: "BRCA1", ns: "symbol" }],
-          }),
-        ],
-      }),
-    )
-
-    const resolved = await resolveGenesForNames("ann-1", [
-      " P53 ",
-      "BRCA1",
-      "MISSING",
-    ])
-    assert.equal(resolved.byName.has("p53"), true)
-    assert.equal(resolved.byName.get("p53")!.local_id, 1)
-    assert.equal(resolved.byName.has("brca1"), true)
-    assert.deepEqual(resolved.ambiguousNames, ["p53"])
-    assert.deepEqual(resolved.missingNames, ["missing"])
-  })
 })
 
 describe("resolveCompareModels", () => {

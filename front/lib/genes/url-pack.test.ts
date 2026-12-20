@@ -1,14 +1,11 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
-import { createHash } from "node:crypto"
 
 import {
   decodeCells,
   decodeIdList,
-  decodeModels,
   encodeCells,
   encodeIdList,
-  encodeModels,
   PACK_MARK,
 } from "@/lib/genes/url-pack"
 
@@ -61,29 +58,5 @@ describe("cells", () => {
       { taxid: "40674", gene: "TP53" },
       { taxid: "all", gene: "MDM2" },
     ])
-  })
-})
-
-describe("models", () => {
-  const md5 = (i: number) => createHash("md5").update(String(i)).digest("hex")
-  const plain = (m: { annotationId: string; localId: number; transcriptId: string | null }) =>
-    `${m.annotationId}:${m.localId}${m.transcriptId ? `~${m.transcriptId}` : ""}`
-
-  it("round-trips hex and non-hex annotation ids with and without a transcript", () => {
-    const models = Array.from({ length: 40 }, (_, i) => ({
-      annotationId: i === 4 ? "custom-id" : md5(i),
-      localId: i * 331,
-      transcriptId: i % 2 ? `ENST${String(i).padStart(11, "0")}` : null,
-    }))
-    const packed = encodeModels(models, plain)
-    assert.ok(packed.startsWith(PACK_MARK))
-    assert.ok(packed.length < models.map(plain).join(",").length)
-    assert.deepEqual(decodeModels(packed), models)
-  })
-
-  it("leaves a handful plain, and plain input is for the plain parser", () => {
-    const few = [{ annotationId: md5(1), localId: 3, transcriptId: null }]
-    assert.equal(encodeModels(few, plain), plain(few[0]!))
-    assert.equal(decodeModels(plain(few[0]!)), null)
   })
 })

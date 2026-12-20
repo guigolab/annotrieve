@@ -69,6 +69,8 @@ export interface HeatmapLayout {
   showCounts: boolean
   /** Whether the row header has room for the rank line. */
   showRank: boolean
+  /** Whether the clade's size is written in its row (a filter panel keeps it in the tooltip). */
+  showSize: boolean
   /** Width of the tile columns together (0 for a single gene: the bar says it all). */
   heatW: number
   /** Space before the bar column (0: there is none for several genes). */
@@ -77,6 +79,8 @@ export interface HeatmapLayout {
   barW: number
   /** Longest a track can be (single gene only). */
   trackMax: number
+  /** One gene in a bar column too narrow for the label beside the track: the label goes under it. */
+  barStacked: boolean
 }
 
 interface Tier {
@@ -90,11 +94,19 @@ interface Tier {
 const TAXON_W = 260
 /** Clade column on a phone-width matrix. */
 const TAXON_W_NARROW = 140
+/** Clade column and tiles of a filter panel with more than three genes: ten genes fit in 400 px. */
+const PANEL_TAXON_W = 190
+const PANEL_MIN_W = 18
+const PANEL_GAP = 2
+/** A filter panel's clade rows are one line: the name, with the size in its tooltip. */
+const PANEL_ROW_H = 32
 /** Below this viewport width the matrix uses the narrow clade column. */
 const NARROW_VIEW_W = 640
 /** Room for the "1,068 / 2,139" label after a track. */
 const HEATMAP_BAR_LABEL_W = 104
 const BAR_PAD = 12
+/** A bar column narrower than this (a filter panel) stacks the label under the track. */
+const BAR_STACK_BELOW = 320
 const BAR_MIN = 168
 const BAR_MAX = 1400
 /** Counts are drawn inside a tile only from this width… */
@@ -122,13 +134,25 @@ export function heatmapLayout(input: {
   longestName?: number
   /** Characters in the widest count, for deciding whether counts fit in tiles. */
   maxCountChars?: number
+  /** A narrow filter panel: the clade column takes what up to three tiles leave over. */
+  panel?: boolean
 }): HeatmapLayout {
   const { geneCount, viewW = 0, longestName = 8, maxCountChars = 4 } = input
   const density = heatmapDensity(geneCount)
-  const tier = TIERS[density]
   const count = Math.max(1, geneCount)
   const single = density === "single"
-  const taxonW = viewW > 0 && viewW < NARROW_VIEW_W ? TAXON_W_NARROW : TAXON_W
+  const packed = Boolean(input.panel) && viewW > 0 && count > 3
+  // Rows stay tall enough for the size to sit under the name: beside it, the name has no room.
+  const panel = Boolean(input.panel) && !single
+  const tier = packed ? { ...TIERS[density], gap: PANEL_GAP, minW: PANEL_MIN_W, rowH: panel ? PANEL_ROW_H : 36 } : panel ? { ...TIERS[density], rowH: PANEL_ROW_H } : TIERS[density]
+  const taxonW = input.panel && viewW > 0
+    ? Math.max(
+        TAXON_W_NARROW,
+        packed
+          ? Math.min(PANEL_TAXON_W, viewW - 3 * (tier.minW + tier.gap))
+          : Math.min(TAXON_W, viewW - (single ? BAR_MIN : count * (tier.minW + tier.gap))),
+      )
+    : viewW > 0 && viewW < NARROW_VIEW_W ? TAXON_W_NARROW : TAXON_W
 
   let cellW = single ? 0 : tier.minW
   if (!single && viewW > 0) {
@@ -147,6 +171,7 @@ export function heatmapLayout(input: {
       )
     : 0
 
+  const barStacked = single && barW < BAR_STACK_BELOW
   const rotateHeaders = density === "dense" || cellW < 56
   const headerH = single
     ? 40
@@ -176,11 +201,13 @@ export function heatmapLayout(input: {
     headerH,
     rotateHeaders,
     showCounts,
-    showRank: tier.rowH >= 34,
+    showRank: tier.rowH >= 34 && !panel,
+    showSize: !panel,
     heatW,
     barGap,
     barW,
-    trackMax: single ? Math.max(40, barW - HEATMAP_BAR_LABEL_W - BAR_PAD) : 0,
+    trackMax: single ? Math.max(40, barW - (barStacked ? 0 : HEATMAP_BAR_LABEL_W) - BAR_PAD) : 0,
+    barStacked,
   }
 }
 

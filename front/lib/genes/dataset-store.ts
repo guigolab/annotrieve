@@ -4,9 +4,6 @@ import type { DownloadBody } from "@/lib/api/xrefs-types"
 import type { DatasetScope } from "@/lib/genes/dataset"
 import { setAnnotation, toggleGene as toggleGeneIn, type CompareSet } from "@/lib/genes/compare-set"
 
-/** "pins" is the fourth source: the gene models the Compare tab draws. */
-export type DrawerScope = DatasetScope | "pins"
-
 interface DatasetState {
   /** Annotation ids the user ticked in the Annotations tab (taken whole by Compare). */
   selected: Set<string>
@@ -18,14 +15,13 @@ interface DatasetState {
   /** Replace the whole set (a link's choice). */
   setSet: (set: CompareSet) => void
   setMany: (ids: readonly string[], on: boolean) => void
-  replace: (ids: readonly string[]) => void
   clear: () => void
   /** The "Get sequences" drawer. */
   drawerOpen: boolean
-  scope: DrawerScope
-  openDrawer: (scope?: DrawerScope) => void
+  scope: DatasetScope
+  openDrawer: (scope?: DatasetScope) => void
   closeDrawer: () => void
-  setScope: (scope: DrawerScope) => void
+  setScope: (scope: DatasetScope) => void
   /** The request of the last download started from the drawer, to run it again. */
   lastBody: DownloadBody | null
   setLastBody: (body: DownloadBody | null) => void
@@ -52,7 +48,6 @@ export const useDataset = create<DatasetState>((set) => ({
       for (const id of ids) cur = setAnnotation(cur, id, on)
       return { selected: new Set(cur.ticked), genes: new Set(cur.genes) }
     }),
-  replace: (ids) => set({ selected: new Set(ids), genes: new Set() }),
   clear: () => set({ selected: new Set(), genes: new Set() }),
   drawerOpen: false,
   scope: "listed",

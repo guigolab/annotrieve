@@ -7,7 +7,7 @@ import { Download } from "lucide-react"
 import {
   FastaJobPanel,
   SequenceOptions,
-  NcbiKeyField,
+  NcbiNotice,
   useFastaQuotaNote,
 } from "@/components/genes/genes-download-parts"
 import { DownloadItem, GenesDownloadButton } from "@/components/genes/genes-view-actions"
@@ -39,7 +39,7 @@ export function GenesSelectionDownload() {
 
   return (
     <GenesDownloadButton
-      label="Download FASTA"
+      label="Export sequences"
       context={`${pins.length} pinned gene model${pins.length === 1 ? "" : "s"}, as drawn here.`}
       disabled={!pins.length}
       open={open}
@@ -52,7 +52,6 @@ export function GenesSelectionDownload() {
         what="One sequence per selected model, from the transcript drawn for it."
       >
         <SequenceOptions value={seq} onChange={setSeq} idPrefix="sel-seq" />
-        <NcbiKeyField idPrefix="sel" />
         <p className="text-xs text-muted-foreground">
           {estimate.isFetching
             ? "Counting sequences…"
@@ -62,6 +61,7 @@ export function GenesSelectionDownload() {
                 ? `${n.toLocaleString()} sequence${n === 1 ? "" : "s"}${estimate.data?.cached ? " · already prepared" : ""}`
                 : null}
         </p>
+        <NcbiNotice open={open} />
         <div className="flex flex-wrap gap-1.5">
           <Button
             type="button"

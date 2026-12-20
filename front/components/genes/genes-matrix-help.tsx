@@ -89,35 +89,3 @@ export function PresenceHelp({
     </>
   )
 }
-
-/** "How to read" for the Length tab: one violin, its marks, the scale, clicks. */
-export function LengthHelp({ unit, scope }: { unit: CountUnit; scope: CladeCounts | null }) {
-  return (
-    <>
-      <HelpSection title="Each violin">
-        <p className="text-muted-foreground">
-          How long the gene is across the clade&apos;s annotations that have it as a gene symbol, on a log scale.
-          The outline is the shape of all lengths, the dark bar the middle half, the light tick the median, the thin
-          line the 5th to 95th percentile.
-        </p>
-        <p className="text-muted-foreground">
-          Under 5 annotations, only the median and the range are drawn. Hover a violin for every number, including how many
-          annotations carry several copies.
-        </p>
-      </HelpSection>
-      <HelpSection title="Scale">
-        <p className="text-muted-foreground">
-          Each gene has its own axis, under its name. The Scale control sets how wide those axes are; its hint says
-          what can be compared.
-        </p>
-      </HelpSection>
-      <SizesSection unit={unit} scope={scope} />
-      <HelpSection title="Clicks">
-        <p className="text-muted-foreground">
-          A violin opens a card at the bottom with one dot per annotation; drag across the dots to pick a length
-          range, then list those in Annotations.
-        </p>
-      </HelpSection>
-    </>
-  )
-}

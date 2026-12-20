@@ -1,5 +1,5 @@
 /**
- * What the Presence and Length image/table exports share: the row model, text helpers, the
+ * What the image/table exports share: the row model, text helpers, the
  * light palette (files are always light) and the download plumbing.
  */
 import { cladeSizeText, type CladeCounts } from "@/lib/genes/clade-counts"

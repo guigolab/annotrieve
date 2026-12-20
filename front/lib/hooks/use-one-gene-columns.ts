@@ -34,5 +34,5 @@ export function useOneGenePoints(opts: {
       return parsePoints(responses)
     },
   })
-  return { points: query.data ?? null, loading: query.isLoading, error: query.error }
+  return { points: query.data ?? null, loading: query.isLoading, error: query.error, refetch: query.refetch }
 }

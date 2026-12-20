@@ -8,6 +8,7 @@ import type { GenesHitsAdapter, ResolvedTerm } from "@/lib/genes/adapter"
 import type { AnnotationsPipelineResult } from "@/lib/genes/annotations-pipeline"
 import { downloadAnnotationsTsv } from "@/lib/genes/annotations-export"
 import { planLociExport } from "@/lib/genes/loci-export"
+import { orderTermsAsTyped } from "@/lib/genes/typed-order"
 import { tsvCommentHeader } from "@/lib/genes/tsv-header"
 import { GENES_TSV_DOWNLOAD_CAP } from "@/lib/genes/ui"
 
@@ -16,6 +17,8 @@ interface GenesAnnotationsDownloadProps {
   /** The annotations list for the current filters. */
   pipeline: AnnotationsPipelineResult | null
   activeTerms: ResolvedTerm[]
+  /** The gene names as typed, to put the genes in that order. */
+  queryNames: string[]
   includeTaxids: number[]
   excludeTaxids: number[]
   /** Annotations matching the active genes in scope, before the list filters. */
@@ -27,13 +30,15 @@ export function GenesAnnotationsDownload({
   adapter,
   pipeline,
   activeTerms,
+  queryNames,
   includeTaxids,
   excludeTaxids,
   scopeTotal,
 }: GenesAnnotationsDownloadProps) {
   const [open, setOpen] = useState(false)
   const listIds = useMemo(() => (pipeline?.annotations ?? []).map((a) => a.row.annotationId), [pipeline])
-  const names = useMemo(() => activeTerms.map((t) => t.id), [activeTerms])
+  const genes = useMemo(() => orderTermsAsTyped(activeTerms, queryNames, adapter?.terms), [activeTerms, queryNames, adapter])
+  const names = useMemo(() => genes.map((t) => t.id), [genes])
   const lociPlan = useMemo(
     () => planLociExport({ names, includeTaxids, excludeTaxids, visibleIds: listIds, scopeTotal }),
     [names, includeTaxids, excludeTaxids, listIds, scopeTotal],
@@ -44,14 +49,16 @@ export function GenesAnnotationsDownload({
   return (
     <GenesDownloadButton
       label="Export"
+      iconOnly
       context={pipeline ? `The ${n.toLocaleString()} annotation${n === 1 ? "" : "s"} listed now.` : undefined}
-      disabled={!adapter}
+      // No list, or an empty one, must not fall through to the coordinates of the whole scope.
+      disabled={!adapter || !pipeline || n === 0}
       open={open}
       onOpenChange={setOpen}
     >
       <DownloadItem
         title="Annotation list"
-        what={`One row per annotation: species, assembly, source, release, genes found.${capped ? ` First ${GENES_TSV_DOWNLOAD_CAP.toLocaleString()} rows.` : ""}`}
+        what={`One row per annotation: species, assembly, source, release, genes found and genes found only as an alias.${capped ? ` First ${GENES_TSV_DOWNLOAD_CAP.toLocaleString()} rows.` : ""}`}
       >
         <FormatButtons
           formats={[{ id: "tsv", label: "TSV" }]}
@@ -61,12 +68,19 @@ export function GenesAnnotationsDownload({
               downloadAnnotationsTsv(
                 pipeline,
                 adapter,
+                genes,
                 tsvCommentHeader({
                   what: "annotation list",
                   names,
                   includeTaxids,
                   excludeTaxids,
                   dataVersion: adapter.hits.data_version,
+                  extra: [
+                    `rows: ${Math.min(n, GENES_TSV_DOWNLOAD_CAP).toLocaleString()} of ${scopeTotal.toLocaleString()} annotations in scope${
+                      n < scopeTotal ? ", as the list shows them (its filters, search and best-per-species choice applied)" : ""
+                    }`,
+                    "n_matched counts genes found as a symbol and genes found only as an alias (alias_only_names)",
+                  ],
                 }),
               )
             }

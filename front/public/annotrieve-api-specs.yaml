@@ -1348,7 +1348,6 @@ paths:
           description: "Comma-separated sequence names or accessions (max 20, exact match, case-insensitive). Those not already in the page are appended after it (longest first); `total` is unchanged. Lets the genome browser show a picked sequence next to the longest ones."
           schema:
             type: string
-            type: string
       responses:
         "200":
           description: "Page of sequences"
@@ -1443,7 +1442,6 @@ paths:
           description: "Comma-separated sequence names or accessions (max 20, exact match, case-insensitive). Those not already in the page are appended after it (longest first); `total` is unchanged. Lets the genome browser show a picked sequence next to the longest ones."
           schema:
             type: string
-            type: string
       responses:
         "200":
           description: "TSV"
@@ -1509,7 +1507,6 @@ paths:
           in: query
           description: "Comma-separated sequence names or accessions (max 20, exact match, case-insensitive). Those not already in the page are appended after it (longest first); `total` is unchanged. Lets the genome browser show a picked sequence next to the longest ones."
           schema:
-            type: string
             type: string
         - name: format
           in: query

@@ -7,6 +7,7 @@ import { ChevronRight } from "lucide-react"
 import { fillLength, formatShare, trackLength } from "@/lib/genes/heatmap-layout"
 import { type CountUnit, unitNoun } from "@/lib/genes/view"
 import { cn } from "@/lib/utils"
+import { HIT_AREA_CHIP } from "@/lib/genes/hit-area"
 import { INDENT_PX } from "@/components/genes/genes-heatmap-constants"
 
 interface TooltipState {
@@ -103,10 +104,13 @@ interface ColumnHeaderProps {
   headerH: number
   rotateHeaders: boolean
   scrolledY: boolean
+  /** The gene the list is filtered by. */
+  selected?: boolean
 }
 
 export const ColumnHeader = memo(function ColumnHeader({
   col,
+  selected,
   cellW,
   headerH,
   rotateHeaders,
@@ -133,7 +137,7 @@ export const ColumnHeader = memo(function ColumnHeader({
         height: headerH,
       }}
     >
-      <div className="flex h-full w-full flex-col items-center justify-end pb-2 text-foreground">
+      <div className={cn("flex h-full w-full flex-col items-center justify-end pb-2", selected ? "text-primary" : "text-foreground")}>
         <span
           className={cn(
             "min-h-0 max-w-full overflow-hidden text-ellipsis font-mono text-[11px] font-semibold uppercase leading-none",
@@ -159,6 +163,9 @@ export interface CladeSize {
 }
 
 interface TaxonCellProps {
+  /** The name is a button too: it does what the size number does. */
+  nameOpens?: boolean
+  selected?: boolean
   nodeId: string
   label: string
   rank: string | null
@@ -170,6 +177,8 @@ interface TaxonCellProps {
   rowH: number
   /** Room for a second line (rank · size); otherwise the size sits at the row's end. */
   twoLines: boolean
+  /** Leave the clade's size out of the row (it stays in the tooltip). */
+  hideSize?: boolean
   size?: CladeSize | null
   /** The pinned "All clades" row: no chevron, a quiet band. */
   summary?: boolean
@@ -187,8 +196,11 @@ export const TaxonCell = memo(function TaxonCell({
   taxonW,
   rowH,
   twoLines,
+  hideSize = false,
   size,
   summary,
+  nameOpens,
+  selected,
   onToggleExpand,
 }: TaxonCellProps) {
   const tipPrimary = summary
@@ -197,7 +209,7 @@ export const TaxonCell = memo(function TaxonCell({
       ? `${label} · ${rank} · taxid ${nodeId}`
       : `${label} · taxid ${nodeId}`
 
-  const sizeEl = size ? (
+  const sizeEl = size && !hideSize ? (
     size.onOpen ? (
       <button
         type="button"
@@ -205,7 +217,7 @@ export const TaxonCell = memo(function TaxonCell({
         data-tip-primary={size.primary}
         data-tip-secondary={size.secondary}
         aria-label={`${size.primary}: ${size.text}. List them`}
-        className="rounded-sm tabular-nums underline decoration-dotted decoration-muted-foreground/60 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className={cn(HIT_AREA_CHIP, "rounded-sm tabular-nums underline decoration-dotted decoration-muted-foreground/60 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring")}
       >
         {size.text}
       </button>
@@ -223,8 +235,10 @@ export const TaxonCell = memo(function TaxonCell({
       role="rowheader"
       data-heatmap-taxon={nodeId}
       data-tip-primary={tipPrimary}
+      data-tip-secondary={hideSize && size ? `${size.primary}: ${size.text}` : undefined}
       className={cn(
         summary ? "bg-muted/60" : "bg-background group-hover/row:bg-muted/50",
+        selected && "bg-muted text-primary ring-1 ring-inset ring-primary",
         "text-left font-normal",
         scrolledX && "shadow-[4px_0_8px_-4px_rgba(0,0,0,0.08)]",
       )}
@@ -237,7 +251,7 @@ export const TaxonCell = memo(function TaxonCell({
         {hasKids && onToggleExpand ? (
           <button
             type="button"
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="relative z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground before:absolute before:-inset-1 before:content-[''] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-expanded={open}
             aria-label={open ? `Collapse ${label}` : `Expand ${label}`}
             onClick={() => onToggleExpand(nodeId)}
@@ -253,9 +267,21 @@ export const TaxonCell = memo(function TaxonCell({
           <span className="w-6 shrink-0" aria-hidden />
         )}
         <div className="min-w-0 flex-1 text-left">
-          <span className="block truncate text-sm font-medium leading-tight">
-            {label}
-          </span>
+          {nameOpens && size?.onOpen ? (
+            <button
+              type="button"
+              onClick={size.onOpen}
+              aria-pressed={summary ? undefined : selected}
+              // Its ::before covers the whole row cell (a 32px target); the size button below sits above it.
+              className="block w-full truncate rounded-sm text-left text-sm font-medium leading-tight before:absolute before:inset-0 before:content-[''] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {label}
+            </button>
+          ) : (
+            <span className="block truncate text-sm font-medium leading-tight">
+              {label}
+            </span>
+          )}
           {twoLines && (rankText || sizeEl) ? (
             <span className="block truncate text-xs leading-tight text-muted-foreground">
               {rankText}
@@ -285,6 +311,8 @@ interface CladeBarCellProps {
   barW: number
   rowH: number
   unit: CountUnit
+  /** A narrow column: the label sits under the track, not beside it. */
+  stacked?: boolean
   /** "Metazoa · BRCA1", for the tooltip and the button name. */
   label?: string
   /** Lists the annotations behind the bar. */
@@ -305,6 +333,7 @@ export const CladeBarCell = memo(function CladeBarCell({
   barW,
   rowH,
   unit,
+  stacked = false,
   label,
   onOpen,
 }: CladeBarCellProps) {
@@ -333,11 +362,13 @@ export const CladeBarCell = memo(function CladeBarCell({
           style={{ width: fill }}
         />
       </span>
-      <span className="whitespace-nowrap text-xs tabular-nums">
-        <span className="font-medium text-foreground">{n.toLocaleString()}</span>
-        <span className="text-muted-foreground"> / {total.toLocaleString()}</span>
+      <span className={cn("text-xs tabular-nums", stacked ? "flex flex-wrap gap-x-1.5 leading-tight" : "whitespace-nowrap")}>
+        <span className="whitespace-nowrap">
+          <span className="font-medium text-foreground">{n.toLocaleString()}</span>
+          <span className="text-muted-foreground"> / {total.toLocaleString()}</span>
+        </span>
         {alias > 0 ? (
-          <span className="text-muted-foreground"> · +{alias.toLocaleString()} alias</span>
+          <span className="whitespace-nowrap text-muted-foreground">{stacked ? "" : "· "}+{alias.toLocaleString()} alias</span>
         ) : null}
       </span>
     </>
@@ -351,7 +382,10 @@ export const CladeBarCell = memo(function CladeBarCell({
         data-tip-secondary={secondary || undefined}
         onClick={onOpen}
         aria-label={`${primary}. List them`}
-        className="flex w-full items-center gap-2.5 rounded-sm pl-1 pr-3 text-left hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className={cn(
+          "flex w-full rounded-sm pl-1 pr-3 text-left hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          stacked ? "flex-col items-start justify-center gap-1" : "items-center gap-2.5",
+        )}
         style={{ width: barW, height: rowH }}
       >
         {body}
@@ -363,7 +397,7 @@ export const CladeBarCell = memo(function CladeBarCell({
       data-heatmap-bar={nodeId}
       data-tip-primary={primary}
       data-tip-secondary={secondary || undefined}
-      className="flex items-center gap-2.5 pl-1 pr-3"
+      className={cn("flex pl-1 pr-3", stacked ? "flex-col items-start justify-center gap-1" : "items-center gap-2.5")}
       style={{ width: barW, height: rowH }}
     >
       {body}

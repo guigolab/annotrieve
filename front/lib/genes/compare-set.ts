@@ -19,13 +19,6 @@ export function hasGene(set: CompareSet, annotationId: string, localId: number):
   return set.ticked.has(annotationId) || set.genes.has(locusRef(annotationId, localId))
 }
 
-/** How many of an annotation's genes are in: all (ticked), some, or none. */
-export function stateOf(set: CompareSet, annotationId: string): "all" | "some" | "none" {
-  if (set.ticked.has(annotationId)) return "all"
-  for (const ref of set.genes) if (annotationOfRef(ref) === annotationId) return "some"
-  return "none"
-}
-
 function dropGenesOf(genes: ReadonlySet<string>, annotationId: string): Set<string> {
   const next = new Set<string>()
   for (const ref of genes) if (annotationOfRef(ref) !== annotationId) next.add(ref)
@@ -73,6 +66,11 @@ export function fromTokens(tokens: readonly string[]): CompareSet {
     else ticked.add(t)
   }
   return { ticked, genes: new Set(refs.filter((r) => !ticked.has(annotationOfRef(r)))) }
+}
+
+/** Annotations with anything ticked in them: the whole row, or single genes. */
+export function tickedAnnotations(set: CompareSet): Set<string> {
+  return new Set([...set.ticked, ...[...set.genes].map(annotationOfRef)])
 }
 
 export const isEmpty = (set: CompareSet) => set.ticked.size === 0 && set.genes.size === 0

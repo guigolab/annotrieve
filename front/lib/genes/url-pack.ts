@@ -232,49 +232,81 @@ export function decodeCells(raw: string | null | undefined, names: readonly stri
 
 // ---- shared gene models --------------------------------------------------------------------
 
-export interface PackableModel {
-  annotationId: string
-  localId: number
-  transcriptId: string | null
-}
-
 const HEX32 = /^[0-9a-f]{32}$/
 
-/** Plain `annotationId:localId[~transcriptId]` for a handful, packed past that. */
-export function encodeModels(models: readonly PackableModel[], plain: (m: PackableModel) => string): string {
-  const plainText = models.map(plain).join(",")
-  if (models.length <= PACK_MIN_ITEMS) return plainText
-  const w = new Writer()
-  for (const m of models) {
-    if (HEX32.test(m.annotationId)) {
-      w.byte(0)
-      for (let i = 0; i < 32; i += 2) w.byte(parseInt(m.annotationId.slice(i, i + 2), 16))
-    } else {
-      w.byte(1)
-      w.text(m.annotationId)
-    }
-    w.varint(m.localId)
-    w.text(m.transcriptId ?? "")
-  }
-  const packed = PACK_MARK + w.done()
-  return packed.length < plainText.length ? packed : plainText
+// ---- the ticked annotations and genes --------------------------------------------------------
+
+/**
+ * What is ticked, as the link carries it. `all` means every annotation the list shows, except
+ * `ids` (listed rows left unticked), plus `adds` (ticked rows the list does not show). Otherwise
+ * `ids` are the ticked rows. `genes` are single genes, as `annotationId:localId`.
+ */
+export interface PackableSelection {
+  all: boolean
+  ids: string[]
+  adds: string[]
+  genes: string[]
 }
 
-export function decodeModels(raw: string): PackableModel[] | null {
-  if (!raw.startsWith(PACK_MARK)) return null
-  const r = reader(raw)
-  if (!r) return []
-  const out: PackableModel[] = []
-  while (!r.end && out.length < MAX_ITEMS) {
-    const kind = r.byte()
-    const annotationId =
-      kind === 0
-        ? Array.from(r.raw(16), (b) => b.toString(16).padStart(2, "0")).join("")
-        : r.text()
-    const localId = r.varint()
-    const tx = r.text()
-    if (!r.ok) return []
-    if (annotationId) out.push({ annotationId, localId, transcriptId: tx || null })
+/** The whole list, nothing left out: the shortest value there is. */
+const ALL_LISTED = "*"
+const ID_TOKEN = /^[\w-]{8,64}$/
+const GENE_REF = /^[\w-]{8,64}:\d+$/
+
+const hexToBytes = (hex: string) => Uint8Array.from({ length: 16 }, (_, i) => parseInt(hex.slice(i * 2, i * 2 + 2), 16))
+const bytesToHex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("")
+const refId = (ref: string) => ref.slice(0, ref.lastIndexOf(":"))
+
+/** Plain `id,id,id:3` for a few rows; past that the shorter of plain and packed (16 bytes an id). */
+export function encodeSelection(sel: PackableSelection): string {
+  if (!sel.all && !sel.ids.length && !sel.genes.length) return ""
+  if (sel.all && !sel.ids.length && !sel.adds.length && !sel.genes.length) return ALL_LISTED
+  const plain = sel.all ? null : [...sel.ids, ...sel.genes].join(",")
+  if (plain != null && sel.ids.length + sel.genes.length <= PACK_MIN_ITEMS) return plain
+  const everyId = [...sel.ids, ...sel.adds, ...sel.genes.map(refId)]
+  if (!everyId.every((id) => HEX32.test(id))) return plain ?? ""
+  const w = new Writer()
+  w.byte(sel.all ? 1 : 0)
+  for (const list of [sel.ids, sel.adds]) {
+    w.varint(list.length)
+    for (const id of list) w.raw(hexToBytes(id))
   }
-  return out
+  w.varint(sel.genes.length)
+  for (const ref of sel.genes) {
+    w.raw(hexToBytes(refId(ref)))
+    w.varint(Number(ref.slice(ref.lastIndexOf(":") + 1)))
+  }
+  const packed = PACK_MARK + w.done()
+  return plain != null && plain.length <= packed.length ? plain : packed
+}
+
+/** Plain, packed or `*`; whatever is not an annotation id or `id:localId` is left out. */
+export function decodeSelection(raw: string | null | undefined): PackableSelection | null {
+  const text = raw?.trim()
+  if (!text) return null
+  if (text === ALL_LISTED) return { all: true, ids: [], adds: [], genes: [] }
+  if (text.startsWith(PACK_MARK)) {
+    const r = reader(text)
+    if (!r) return null
+    const all = r.byte() === 1
+    const lists: string[][] = []
+    for (let k = 0; k < 2; k++) {
+      const n = Math.min(r.varint(), MAX_ITEMS)
+      const ids: string[] = []
+      for (let i = 0; i < n && r.ok; i++) ids.push(bytesToHex(r.raw(16)))
+      lists.push(ids)
+    }
+    const genes: string[] = []
+    const n = Math.min(r.varint(), MAX_ITEMS)
+    for (let i = 0; i < n && r.ok; i++) genes.push(`${bytesToHex(r.raw(16))}:${r.varint()}`)
+    return r.ok ? { all, ids: lists[0]!, adds: lists[1]!, genes } : null
+  }
+  const ids = new Set<string>()
+  const genes = new Set<string>()
+  for (const part of text.split(",").slice(0, MAX_ITEMS)) {
+    const t = part.trim()
+    if (GENE_REF.test(t)) genes.add(t)
+    else if (ID_TOKEN.test(t)) ids.add(t)
+  }
+  return ids.size || genes.size ? { all: false, ids: [...ids], adds: [], genes: [...genes] } : null
 }

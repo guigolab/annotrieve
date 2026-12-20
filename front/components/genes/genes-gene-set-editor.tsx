@@ -25,10 +25,7 @@ import {
   formatGeneSetChipLabel,
 } from "@/lib/genes/gene-set"
 import { MAX_NAMES_GET } from "@/lib/genes/prefix"
-import {
-  tokenizeGeneQuery,
-  uniqueTerms,
-} from "@/lib/genes/tokenize"
+import { tokenizeGeneQuery } from "@/lib/genes/tokenize"
 import { useMediaQuery } from "@/lib/hooks/use-media-query"
 import { cn } from "@/lib/utils"
 
@@ -44,6 +41,10 @@ interface GenesGeneSetEditorProps {
   onPreparePrefixDraft: (draft: string) => void
   onRemoveName: (name: string) => void
   onRemoveZeroHits: (names: string[]) => void
+  /** Names that are in no annotation at all; other zero-hit names are only missing from the scope. */
+  notFoundNames: string[]
+  /** "in Fungi"; null without a taxon scope. */
+  scopeWhere: string | null
   onClearAll: () => void
   /** Summary chip rendered as the trigger when using Popover. */
   trigger?: ReactNode
@@ -58,6 +59,8 @@ function EditorBody({
   onPreparePrefixDraft,
   onRemoveName,
   onRemoveZeroHits,
+  notFoundNames,
+  scopeWhere,
   onClearAll,
   onRequestClose,
 }: Omit<GenesGeneSetEditorProps, "open" | "onOpenChange" | "trigger"> & {
@@ -75,22 +78,30 @@ function EditorBody({
     () => buildGeneSetEditorRows(queryNames, hitTerms, activeTerms),
     [queryNames, hitTerms, activeTerms],
   )
-  const zeroHitNames = useMemo(
-    () => rows.filter((r) => r.zeroHits).map((r) => r.name),
-    [rows],
-  )
+  // With a taxon scope, only the names that are nowhere are offered for removal.
+  const zeroHitNames = useMemo(() => {
+    const nowhere = new Set(notFoundNames.map((n) => n.toLowerCase()))
+    return rows
+      .filter((r) => r.zeroHits && (!scopeWhere || nowhere.has(r.name.toLowerCase())))
+      .map((r) => r.name)
+  }, [rows, notFoundNames, scopeWhere])
 
   const applyText = () => {
     const tokens = tokenizeGeneQuery(draft)
     // A wildcard (seleno*) never enters the set: it opens the prefix sheet to pick names.
     const wildcards = tokens.filter((t) => t.includes("*"))
     if (wildcards.length) {
+      const exact = tokens.filter((t) => !t.includes("*"))
+      if (exact.length) {
+        setDirty(false)
+        onApplyText(exact)
+      }
       onPreparePrefixDraft(wildcards.join(", "))
       onOpenPrefix()
       return
     }
     setDirty(false)
-    onApplyText(uniqueTerms(tokens, MAX_NAMES_GET))
+    onApplyText(tokens)
   }
 
   return (
@@ -169,12 +180,14 @@ function EditorBody({
               </span>
               <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                 {row.zeroHits
-                  ? "no hits"
+                  ? scopeWhere && !zeroHitNames.includes(row.name)
+                    ? `none ${scopeWhere}`
+                    : "no hits"
                   : `${row.count.toLocaleString()} annotations`}
               </span>
               <button
                 type="button"
-                className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+                className="relative rounded p-0.5 text-muted-foreground before:absolute before:-inset-[7px] before:content-[''] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label={`Remove ${row.name}`}
                 onClick={() => onRemoveName(row.name)}
               >
@@ -222,10 +235,12 @@ export function GenesGeneSetEditor({
   onPreparePrefixDraft,
   onRemoveName,
   onRemoveZeroHits,
+  notFoundNames,
+  scopeWhere,
   onClearAll,
   trigger,
 }: GenesGeneSetEditorProps) {
-  const isDesktop = useMediaQuery("(min-width: 768px)")
+  const isDesktop = useMediaQuery("(min-width: 48rem)")
   const chipLabel = formatGeneSetChipLabel(queryNames)
   const defaultTrigger = (
     <Button
@@ -253,6 +268,8 @@ export function GenesGeneSetEditor({
       onPreparePrefixDraft={onPreparePrefixDraft}
       onRemoveName={onRemoveName}
       onRemoveZeroHits={onRemoveZeroHits}
+      notFoundNames={notFoundNames}
+      scopeWhere={scopeWhere}
       onClearAll={onClearAll}
       onRequestClose={() => onOpenChange(false)}
     />
@@ -262,7 +279,7 @@ export function GenesGeneSetEditor({
     return (
       <Popover open={open} onOpenChange={onOpenChange}>
         <PopoverTrigger asChild>{trigger ?? defaultTrigger}</PopoverTrigger>
-        <PopoverContent align="start" className="w-[22rem] p-3 sm:w-[26rem]">
+        <PopoverContent align="start" aria-label="Edit gene set as text" className="w-[22rem] p-3 sm:w-[26rem]">
           {body}
         </PopoverContent>
       </Popover>

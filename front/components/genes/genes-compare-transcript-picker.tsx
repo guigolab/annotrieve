@@ -103,6 +103,7 @@ export function GenesCompareTranscriptPicker({
         side="bottom"
         sideOffset={6}
         collisionPadding={12}
+        aria-label="Transcript"
         onOpenAutoFocus={(e) => e.preventDefault()}
         className="flex w-[min(26rem,calc(100vw-2rem))] flex-col gap-0 overflow-hidden p-0 max-h-[min(60vh,28rem)]"
       >

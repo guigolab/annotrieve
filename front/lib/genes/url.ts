@@ -1,15 +1,14 @@
-import type { CoverageRange } from "@/lib/genes/coverage"
-import {
-  clampCoverageRange,
-  defaultCoverageRange,
-  isDefaultCoverageRange,
-} from "@/lib/genes/coverage"
 import { ALL_SOURCE_CODES } from "@/lib/genes/filters"
-import { parseComparePicks } from "@/lib/genes/compare"
 import { MAX_NAMES_GET } from "@/lib/genes/prefix"
 import {
   DEFAULT_KEEP,
+  DEFAULT_SORT,
+  DEFAULT_SORT_DIR,
+  SORT_DIRS,
+  SORT_KEYS,
   parseKeepPolicy,
+  type AnnotationsSort,
+  type AnnotationsSortDir,
   type KeepPolicy,
 } from "@/lib/genes/annotations-controls"
 import {
@@ -17,12 +16,7 @@ import {
   parseNameMatch,
   type GenesListFilters,
 } from "@/lib/genes/list-filters"
-import { decodeCells, decodeIdList, encodeCells, encodeIdList } from "@/lib/genes/url-pack"
-import {
-  formatReleaseYears,
-  parseReleaseYears,
-  type ReleaseYears,
-} from "@/lib/genes/release"
+import { decodeCells, decodeIdList, decodeSelection, encodeCells, encodeIdList, type PackableSelection } from "@/lib/genes/url-pack"
 import { GENES_VIEW_RANKS } from "@/lib/genes/tree"
 import {
   DEFAULT_COUNT_UNIT,
@@ -44,10 +38,6 @@ export interface GenesUrlState {
   /** Cell pairs `taxid:gene` (may be truncated in URL). */
   c: string | null
   sources: number[] | null
-  lo: number | null
-  hi: number | null
-  /** Selected release years of the Annotations list; null when absent. */
-  ry: ReleaseYears | null
   /** Include-scope taxids (query scoping). */
   includeTaxids: number[]
   /** Exclude-scope taxids (query scoping). */
@@ -60,9 +50,10 @@ export interface GenesUrlState {
   unit: CountUnit | null
   keep: KeepPolicy | null
   q: string | null
-  /** Compare tab: the gene drawn. */
-  /** Compare tab: the chosen annotations (ids); empty = nothing drawn (Compare offers a shortcut). */
-  cp: string[]
+  /** The list's sort; null when the link does not say (the default sort). */
+  sort: { sort: AnnotationsSort | null; sortDir: AnnotationsSortDir } | null
+  /** The ticked annotations and genes (`s=`, or the older `cp=` of Compare links); null when none. */
+  selection: PackableSelection | null
   /** The annotation whose sheet is open (its id); null when closed or not a valid id. */
   a: string | null
   /** What the link asked for and the page will not do, to tell the visitor. */
@@ -85,6 +76,19 @@ export function describeIgnored(i: LinkIgnored): string | null {
   if (i.wildcards) parts.push(`${i.wildcards} prefix name${i.wildcards === 1 ? "" : "s"} (pick prefixes in the search instead)`)
   if (i.sources) parts.push(`${i.sources} unknown source${i.sources === 1 ? "" : "s"}`)
   return parts.length ? `Parts of this link were ignored: ${parts.join(", ")}.` : null
+}
+
+/** `species.asc`, `coverage.desc`, or `none` for a list left unsorted. */
+export function encodeSort(sort: AnnotationsSort | null, sortDir: AnnotationsSortDir): string {
+  return sort ? `${sort}.${sortDir}` : "none"
+}
+
+function parseSort(raw: string | null): GenesUrlState["sort"] {
+  if (raw === "none") return { sort: null, sortDir: DEFAULT_SORT_DIR }
+  const [key, dir] = (raw ?? "").split(".")
+  const sort = SORT_KEYS.find((k) => k === key)
+  const sortDir = SORT_DIRS.find((d) => d === dir)
+  return sort && sortDir ? { sort, sortDir } : null
 }
 
 export function listFiltersFromUrlState(
@@ -132,12 +136,6 @@ export function parseGenesSearchParams(
     if (!sources.length) sources = null
   }
 
-  const ry = parseReleaseYears(searchParams.get("ry"))
-  const loRaw = searchParams.get("lo")
-  const hiRaw = searchParams.get("hi")
-  const lo = loRaw != null && /^\d+$/.test(loRaw) ? Number(loRaw) : null
-  const hi = hiRaw != null && /^\d+$/.test(hiRaw) ? Number(hiRaw) : null
-
   const includeTaxids = decodeIdList(searchParams.get("itax"))
   const excludeTaxids = decodeIdList(searchParams.get("etax"))
 
@@ -151,7 +149,8 @@ export function parseGenesSearchParams(
   const unit = parseCountUnit(searchParams.get("unit"))
   const keep = parseKeepPolicy(searchParams.get("keep"))
   const q = searchParams.get("q")?.trim() || null
-  const cp = parseComparePicks(searchParams.get("cp"))
+  const sort = parseSort(searchParams.get("o"))
+  const selection = decodeSelection(searchParams.get("s")) ?? decodeSelection(searchParams.get("cp"))
   const aRaw = searchParams.get("a")?.trim() || null
   const a = aRaw && /^[\w-]{8,64}$/.test(aRaw) ? aRaw : null
 
@@ -163,9 +162,6 @@ export function parseGenesSearchParams(
     gm,
     c,
     sources,
-    lo,
-    hi,
-    ry,
     includeTaxids,
     excludeTaxids,
     viewRank,
@@ -173,21 +169,11 @@ export function parseGenesSearchParams(
     unit,
     keep,
     q,
-    cp,
+    sort,
+    selection,
     a,
     ignored: { wildcards, extraNames, sources: badSources },
   }
-}
-
-export function resolveCoverageFromUrl(
-  state: Pick<GenesUrlState, "lo" | "hi">,
-  termCount: number,
-): CoverageRange {
-  const n = Math.max(0, termCount)
-  if (state.lo != null && state.hi != null) {
-    return clampCoverageRange({ min: state.lo, max: state.hi }, n)
-  }
-  return defaultCoverageRange(n)
 }
 
 export function buildGenesQueryString(state: {
@@ -195,8 +181,6 @@ export function buildGenesQueryString(state: {
   exclude: string[]
   listFilters?: GenesListFilters
   sources: Set<number>
-  coverage: CoverageRange | null
-  termCount: number
   includeTaxids?: number[]
   excludeTaxids?: number[]
   viewRank?: string | null
@@ -204,9 +188,10 @@ export function buildGenesQueryString(state: {
   unit?: CountUnit | null
   keep?: KeepPolicy | null
   search?: string | null
-  release?: ReleaseYears | null
-  /** Compare tab: the gene drawn and the annotations chosen; written only on that tab. */
-  comparePicks?: string[]
+  sort?: AnnotationsSort | null
+  sortDir?: AnnotationsSortDir
+  /** The `s=` value for the ticked annotations and genes (see selection-link.ts). */
+  selection?: string
   /** Id of the annotation whose sheet is open. */
   sheet?: string | null
 }): string {
@@ -238,13 +223,6 @@ export function buildGenesQueryString(state: {
     )
   }
 
-  const n = Math.max(0, state.termCount)
-  const range = state.coverage ? clampCoverageRange(state.coverage, n) : null
-  if (range && !isDefaultCoverageRange(range, n)) {
-    usp.set("lo", String(range.min))
-    usp.set("hi", String(range.max))
-  }
-
   if (state.includeTaxids?.length) {
     usp.set("itax", encodeIdList(state.includeTaxids))
   }
@@ -270,12 +248,12 @@ export function buildGenesQueryString(state: {
   if (state.search?.trim()) {
     usp.set("q", state.search.trim())
   }
-  if (state.release) usp.set("ry", formatReleaseYears(state.release))
   if (state.sheet) usp.set("a", state.sheet)
-  if (state.view === "compare") {
-    if (state.comparePicks?.length) usp.set("cp", state.comparePicks.join(","))
+  if (state.sort !== undefined && (state.sort !== DEFAULT_SORT || state.sortDir !== DEFAULT_SORT_DIR)) {
+    usp.set("o", encodeSort(state.sort, state.sortDir ?? DEFAULT_SORT_DIR))
   }
-  // Commas and colons are legal in a query and read the same back: leave them unescaped, three
-  // characters shorter each (`%2C`, `%3A`), which adds up in a list of 50 names.
-  return usp.toString().replace(/%2C/g, ",").replace(/%3A/g, ":")
+  if (state.selection) usp.set("s", state.selection)
+  // Commas, colons and tildes are legal in a query and read the same back: leave them unescaped,
+  // two or three characters shorter each (`%2C`, `%3A`, `%7E`), which adds up in a list of 50 names.
+  return usp.toString().replace(/%2C/g, ",").replace(/%3A/g, ":").replace(/%7E/g, "~")
 }

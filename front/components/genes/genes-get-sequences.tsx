@@ -7,34 +7,36 @@ import { Dna, Download, Loader2 } from "lucide-react"
 import { GenesJobsList } from "@/components/genes/genes-jobs-list"
 import {
   ExistingJobNotice,
-  NcbiKeyField,
   SequenceOptions,
   SequenceSources,
   useDurationNote,
+  NcbiNotice,
   useFastaQuotaNote,
 } from "@/components/genes/genes-download-parts"
 import { bodyKey } from "@/components/genes/genes-sequences-drawer"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
-import { estimateDownload, xrefsErrorMessage } from "@/lib/api/xrefs"
+import { estimateDownload, searchLoci, xrefsErrorMessage } from "@/lib/api/xrefs"
 import type { DownloadBody } from "@/lib/api/xrefs-types"
 import type { ResolvedTerm } from "@/lib/genes/adapter"
 import type { AnnotationsPipelineResult } from "@/lib/genes/annotations-pipeline"
-import { useCompareStore } from "@/lib/genes/compare-store"
+import { tickedAnnotations } from "@/lib/genes/compare-set"
 import {
-  bestChangesList,
   countSequences,
+  countTicked,
   datasetNames,
   poolOf,
+  withTicked,
   scopeItems,
   type DatasetScope,
 } from "@/lib/genes/dataset"
-import { useDataset, type DrawerScope } from "@/lib/genes/dataset-store"
+import { useDataset } from "@/lib/genes/dataset-store"
 import { describeJob, findSameJob, useDownloadJob } from "@/lib/genes/download-job"
 import type { ScoredAnnotation } from "@/lib/genes/keep"
 import {
   buildQueryBody,
-  buildSequencesBody,
+  buildTickedBody,
+  extraSequences,
   formatSequenceCount,
   MAX_FASTA_SEQUENCES,
   sequenceCount,
@@ -54,23 +56,25 @@ interface GenesGetSequencesProps {
   terms: ResolvedTerm[]
   /** The annotations list for the current query and filters. */
   pipeline: AnnotationsPipelineResult | null
+  /** Why the list cannot be downloaded right now (a filter that is set but not applied yet). */
+  blocked?: string | null
 }
 
 /**
  * "Get sequences": the page's one primary action, and the drawer behind it. A download is genes
- * (the search) × annotations (the list, the ticked rows, or the best of each species). The drawer
+ * (the search) × annotations (the list, or the ticked rows). The drawer
  * says what that comes to, lets the user change it, and then runs the job in the same place.
  */
-export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
+export function GenesGetSequences({ terms, pipeline, blocked = null }: GenesGetSequencesProps) {
   const open = useDataset((s) => s.drawerOpen)
   const scope = useDataset((s) => s.scope)
-  const selected = useDataset((s) => s.selected)
+  const tickedRows = useDataset((s) => s.selected)
+  const tickedGenes = useDataset((s) => s.genes)
+  const selected = useMemo(() => tickedAnnotations({ ticked: tickedRows, genes: tickedGenes }), [tickedRows, tickedGenes])
   const openDrawer = useDataset((s) => s.openDrawer)
   const closeDrawer = useDataset((s) => s.closeDrawer)
   const setScope = useDataset((s) => s.setScope)
   const setLastBody = useDataset((s) => s.setLastBody)
-  const pins = useCompareStore((s) => s.pins)
-  const resolved = useCompareStore((s) => s.resolved)
   const startDownload = useDownloadJob((s) => s.start)
   const resumeJobs = useDownloadJob((s) => s.resume)
 
@@ -80,47 +84,74 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
   }, [resumeJobs])
 
   const [seq, setSeq] = useState<SequencesDownloadParams>({ action: "cds", transcript: "longest" })
-  const [excluded, setExcluded] = useState<Set<number>>(() => new Set())
+  // Left-out genes are kept by name: a term index is a position, and means another gene in the next search.
+  const [excludedIds, setExcludedIds] = useState<Set<string>>(() => new Set())
+  useEffect(() => {
+    if (!terms.length) return
+    setExcludedIds((cur) => {
+      const kept = [...cur].filter((id) => terms.some((t) => t.id === id))
+      return kept.length === cur.size ? cur : new Set(kept)
+    })
+  }, [terms])
+  // Nothing outside the sheet shows a left-out gene, so it counts for one visit of the sheet only.
+  useEffect(() => {
+    if (!open) setExcludedIds((cur) => (cur.size ? new Set() : cur))
+  }, [open])
+  const excluded = useMemo(
+    () => new Set(terms.filter((t) => excludedIds.has(t.id)).map((t) => t.termIndex)),
+    [terms, excludedIds],
+  )
 
   const listed = pipeline?.annotations ?? NO_ITEMS
-  const pool = useMemo(() => poolOf(listed, pipeline?.othersBySpecies ?? NO_OTHERS), [listed, pipeline?.othersBySpecies])
+  const pool = useMemo(
+    () => withTicked(poolOf(listed, pipeline?.othersBySpecies ?? NO_OTHERS), selected, pipeline?.find),
+    [listed, pipeline?.othersBySpecies, pipeline?.find, selected],
+  )
   const geneTerms = terms.length ? terms : NO_TERMS
 
   const scopes = useMemo(() => {
     const make = (s: DatasetScope) => {
       const items = scopeItems(s, listed, pool, selected)
-      return { items, annotations: items.length, sequences: countSequences(items, excluded) }
+      const sequences =
+        s === "selected" ? countTicked(items, { ticked: tickedRows, genes: tickedGenes }, excluded) : countSequences(items, excluded)
+      return { items, annotations: items.length, sequences }
     }
-    return { listed: make("listed"), selected: make("selected"), best: make("best") }
-  }, [listed, pool, selected, excluded])
+    return { listed: make("listed"), selected: make("selected") }
+  }, [listed, pool, selected, tickedRows, tickedGenes, excluded])
 
-  const canBest = useMemo(() => bestChangesList(listed), [listed])
-  // A scope that has nothing to offer (no ticked rows, nothing to narrow) falls back to the list.
-  const active: DrawerScope =
-    scope === "selected" && !scopes.selected.annotations
-      ? "listed"
-      : scope === "best" && !canBest
-        ? "listed"
-        : scope === "pins" && !pins.length
-          ? "listed"
-          : scope
+  // No ticked rows: the choice falls back to the list.
+  const active: DatasetScope = scope === "selected" && scopes.selected.annotations ? "selected" : "listed"
+
+  // A row with some of its genes unticked cannot be asked for by name: the server is asked which
+  // genes the names are in those annotations, and the download lists the ticked ones.
+  const partial = active === "selected" && scopes.selected.items.some((i) => !tickedRows.has(i.row.annotationId))
+  const names = useMemo(() => datasetNames(geneTerms, excluded), [geneTerms, excluded])
+  const selectedIds = useMemo(() => scopes.selected.items.map((i) => i.row.annotationId), [scopes.selected.items])
+  const loci = useQuery({
+    queryKey: ["genes-ticked-loci", names, selectedIds],
+    enabled: open && partial && names.length > 0,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+    queryFn: ({ signal }) => fetchLoci(names, selectedIds, signal),
+  })
 
   const body: DownloadBody | null = useMemo(() => {
-    if (active === "pins") return buildSequencesBody(pins, resolved, seq)
+    if (partial) return loci.data ? buildTickedBody(loci.data, { ticked: tickedRows, genes: tickedGenes }, seq) : null
     return buildQueryBody(
-      datasetNames(geneTerms, excluded),
+      names,
       scopes[active].items.map((i) => i.row.annotationId),
       seq,
     )
-  }, [active, pins, resolved, seq, geneTerms, excluded, scopes])
+  }, [active, partial, loci.data, tickedRows, tickedGenes, seq, names, scopes])
 
-  const localCount = active === "pins" ? pins.length : scopes[active].sequences
-  const annotationCount = active === "pins" ? new Set(pins.map((p) => p.annotationId)).size : scopes[active].annotations
-  const geneCount = active === "pins" ? pins.length : geneTerms.filter((t) => !excluded.has(t.termIndex)).length
+  const localCount = scopes[active].sequences
+  const annotationCount = scopes[active].annotations
+  const geneCount = geneTerms.filter((t) => !excluded.has(t.termIndex)).length
 
+  const tooManyLoci = (body?.loci?.length ?? 0) > MAX_FASTA_SEQUENCES
   const estimate = useQuery({
     queryKey: ["genes-dataset-size", bodyKey(body)],
-    enabled: open && body != null,
+    enabled: open && body != null && !tooManyLoci,
     staleTime: 5 * 60 * 1000,
     retry: false,
     queryFn: ({ signal }) => estimateDownload(body!, { signal }),
@@ -130,10 +161,14 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
   const counted = estimate.data ? sequenceCount(estimate.data, seq.transcript) : null
   const count = counted?.n ?? localCount
   const lowerBound = counted == null || counted.kind !== "exact"
-  const over = estimate.data ? estimate.data.over_limit || !estimate.data.complete : localCount > MAX_FASTA_SEQUENCES
+  const over = tooManyLoci || (estimate.data ? estimate.data.over_limit || !estimate.data.complete : localCount > MAX_FASTA_SEQUENCES)
   const skipped = counted ? skippedNote(counted) : null
-  // The server's own count, once it is exact, replaces the list's estimate for the chosen scope.
-  const exactHere = counted?.kind === "exact" && !over
+  // The count can be higher than the genes listed: say why, or it looks like a mistake.
+  const extra = counted ? extraSequences(counted, localCount, seq.transcript) : 0
+  const foundNote = extra > 0 ? `${counted?.kind === "exact" ? "" : "Up to "}${plural(extra, "more sequence")} than genes: some genes match more than once (copies, or another gene with the same alias).` : null
+  const counting = (estimate.isFetching && counted == null) || (partial && loci.isFetching)
+  const countError = (partial ? loci.error : null) ?? estimate.error
+  const recount = () => void (partial && loci.error ? loci.refetch() : estimate.refetch())
   // The quota is charged on the larger of genes and sequences; only an exact count says which.
   const quotaNote = useFastaQuotaNote(open, over || counted?.kind !== "exact" ? null : Math.max(count, estimate.data?.n_genes ?? 0))
 
@@ -142,24 +177,22 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
   const fixes = useMemo(() => {
     if (!over) return []
     const out: { scope: DatasetScope; label: string }[] = []
-    if (active !== "best" && canBest && scopes.best.sequences > 0 && scopes.best.sequences <= MAX_FASTA_SEQUENCES) {
-      out.push({ scope: "best", label: `Best per species · ${scopes.best.sequences.toLocaleString()}` })
-    }
     if (active !== "selected" && scopes.selected.annotations > 0 && scopes.selected.sequences <= MAX_FASTA_SEQUENCES) {
-      out.push({ scope: "selected", label: `Selected rows · ${scopes.selected.sequences.toLocaleString()}` })
+      out.push({ scope: "selected", label: `Selected annotations · ${scopes.selected.sequences.toLocaleString()}` })
     }
     return out
-  }, [over, active, canBest, scopes])
+  }, [over, active, scopes])
 
   // "Your downloads" sits on top of the sheet, Start below it: bring the new job (or why it was
   // refused) into view.
   const sheetBody = useRef<HTMLDivElement>(null)
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
   const onStart = useCallback(() => {
     if (!body) return
     sheetBody.current?.scrollTo({ top: 0, behavior: "smooth" })
     setLastBody(body)
-    const what = active === "pins" ? "compared gene models" : `${plural(geneCount, "gene")} · ${plural(annotationCount, "annotation")}`
-    void startDownload(body, `${what} · ${seq.action}`)
+    void startDownload(body, `${plural(geneCount, "gene")} · ${plural(annotationCount, "annotation")} · ${seq.action}`)
   }, [body, setLastBody, startDownload, active, geneCount, annotationCount, seq.action])
 
   // The options are a download already in the list: the footer shows that one instead of Start.
@@ -169,19 +202,19 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
     document.getElementById(`job-${key}`)?.focus({ preventScroll: true })
   }, [])
 
-  const toggleGene = useCallback((termIndex: number) => {
-    setExcluded((cur) => {
+  const toggleGene = useCallback((id: string) => {
+    setExcludedIds((cur) => {
       const next = new Set(cur)
-      if (next.has(termIndex)) next.delete(termIndex)
-      else next.add(termIndex)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
       return next
     })
   }, [])
 
-  const ready = Boolean(pipeline) && geneTerms.length > 0
+  const ready = Boolean(pipeline) && !blocked && geneTerms.length > 0
   // Downloads are reachable whatever state the list is in: while it loads, or if it failed.
   const hasJobs = useDownloadJob((s) => s.jobs.length > 0)
-  const options: { id: DrawerScope; title: string; detail: string; sequences: number | null; disabled?: boolean }[] = [
+  const options: { id: DatasetScope; title: string; detail: string; sequences: number | null; disabled?: boolean }[] = [
     {
       id: "listed",
       title: "All listed",
@@ -190,42 +223,41 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
     },
     {
       id: "selected",
-      title: "Selected rows",
+      title: "Selected annotations",
       detail: scopes.selected.annotations
         ? plural(scopes.selected.annotations, "annotation")
-        : "Tick rows in the Annotations tab",
+        : "Tick rows in the list",
       sequences: scopes.selected.annotations ? scopes.selected.sequences : null,
       disabled: !scopes.selected.annotations,
     },
-    ...(canBest
-      ? [
-          {
-            id: "best" as const,
-            title: "Best annotation per species",
-            detail: `${scopes.best.annotations.toLocaleString()} species, most genes then newest release`,
-            sequences: scopes.best.sequences,
-          },
-        ]
-      : []),
-    ...(pins.length
-      ? [
-          {
-            id: "pins" as const,
-            title: "Compared gene models",
-            detail: "The models drawn on the Compare tab",
-            sequences: pins.length,
-          },
-        ]
-      : []),
   ]
 
   return (
     <>
-      <GetSequencesButton disabled={!ready && !hasJobs} onClick={() => openDrawer("listed")} />
+      <GetSequencesButton
+        buttonRef={buttonRef}
+        disabled={!ready && !hasJobs}
+        onClick={() => openDrawer(scopes.selected.annotations ? "selected" : "listed")}
+      />
       <Sheet open={open} onOpenChange={(o) => (o ? openDrawer() : closeDrawer())}>
-        <SheetContent side="right" className="w-full gap-0 p-0 sm:max-w-[480px]">
+        <SheetContent
+          side="right"
+          className="w-full gap-0 p-0 sm:max-w-[480px]"
+          // Not the first gene chip (it would leave a gene out when pressed): the title, then Tab walks the sheet.
+          onOpenAutoFocus={(e) => {
+            e.preventDefault()
+            titleRef.current?.focus()
+          }}
+          // The sheet has no trigger element: focus goes back to the button by hand.
+          onCloseAutoFocus={(e) => {
+            e.preventDefault()
+            buttonRef.current?.focus()
+          }}
+        >
           <SheetHeader className="space-y-1 border-b border-border px-5 py-4 pr-12">
-            <SheetTitle>Get sequences</SheetTitle>
+            <SheetTitle ref={titleRef} tabIndex={-1} className="outline-none">
+              Get FASTA
+            </SheetTitle>
             <SheetDescription className="text-xs">FASTA from the genes and annotations you choose.</SheetDescription>
           </SheetHeader>
 
@@ -233,41 +265,35 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
             <GenesJobsList />
             {!ready ? (
               <p className="text-xs leading-snug text-muted-foreground" role="status">
-                {pipeline ? "Search for genes to start a new download." : "Loading the annotation list… you can start a new download once it is here."}
+                {blocked ?? (pipeline ? "Search for genes to start a new download." : "Loading the annotation list… you can start a new download once it is here.")}
               </p>
             ) : (
               <>
                 <section className="space-y-2" aria-label="Genes">
                   <p className="flex items-baseline justify-between text-xs font-medium">
                     <span>Genes</span>
-                    <span className="font-normal text-muted-foreground">
-                      {active === "pins" ? "From the Compare tab" : "Click one to leave it out"}
-                    </span>
+                    <span className="font-normal text-muted-foreground">Click one to leave it out</span>
                   </p>
-                  {active === "pins" ? null : (
-                    <>
-                      <div className="flex flex-wrap gap-1.5">
-                        {geneTerms.map((t) => {
-                          const off = excluded.has(t.termIndex)
-                          return (
-                            <button
-                              key={t.id}
-                              type="button"
-                              aria-pressed={!off}
-                              title={off ? `Add ${t.name} back` : `Leave out ${t.name}`}
-                              onClick={() => toggleGene(t.termIndex)}
-                              className={cn(
-                                "inline-flex h-7 items-center rounded-md px-2.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                                off ? "border border-dashed border-border text-muted-foreground line-through" : "bg-primary/10 text-foreground hover:bg-primary/15",
-                              )}
-                            >
-                              {t.name}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </>
-                  )}
+                  <div className="flex flex-wrap gap-1.5">
+                    {geneTerms.map((t) => {
+                      const off = excluded.has(t.termIndex)
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          aria-pressed={!off}
+                          title={off ? `Add ${t.name} back` : `Leave out ${t.name}`}
+                          onClick={() => toggleGene(t.id)}
+                          className={cn(
+                            "inline-flex h-8 items-center rounded-md px-2.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            off ? "border border-dashed border-border text-muted-foreground line-through" : "bg-primary/10 text-foreground hover:bg-primary/15",
+                          )}
+                        >
+                          {t.name}
+                        </button>
+                      )
+                    })}
+                  </div>
                 </section>
 
                 <section className="space-y-2" aria-label="Annotations">
@@ -300,8 +326,10 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                             <span className="block text-xs leading-snug text-muted-foreground">{o.detail}</span>
                           </span>
                           {o.sequences != null ? (
-                            exactHere && on ? (
-                              <span className="shrink-0 pt-0.5 text-sm tabular-nums">{counted!.n.toLocaleString()}</span>
+                            on && counted && !over ? (
+                              <span className="shrink-0 pt-0.5 text-sm tabular-nums">{formatSequenceCount(counted, { noun: false })}</span>
+                            ) : on && over ? (
+                              <span className="shrink-0 pt-0.5 text-sm tabular-nums text-amber-700 dark:text-amber-400">over {MAX_FASTA_SEQUENCES.toLocaleString()}</span>
                             ) : (
                               <span
                                 className="shrink-0 pt-0.5 text-sm tabular-nums text-muted-foreground"
@@ -317,15 +345,14 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                   </div>
                 </section>
 
-                <section className="space-y-2" aria-label="Sequence">
-                  <p className="text-xs font-medium">Sequence</p>
-                  <SequenceOptions value={seq} onChange={setSeq} idPrefix="ds-seq" withTranscript={active !== "pins"} />
+                <section className="space-y-2" aria-label="What to get">
+                  <p className="text-xs font-medium">What to get</p>
+                  <SequenceOptions value={seq} onChange={setSeq} idPrefix="ds-seq" withTranscript />
                 </section>
-
-                <NcbiKeyField idPrefix="ds" />
 
                 {over ? (
                   <section
+                    id="ds-over-limit"
                     role="alert"
                     className="space-y-2 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm"
                   >
@@ -358,11 +385,12 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                 <p className="flex items-baseline justify-between gap-3 text-sm" role="status" aria-live="polite">
                   <span className="text-muted-foreground">
                     {plural(geneCount, "gene")} · {plural(annotationCount, "annotation")}
+                    {active === "selected" ? " selected" : " listed"}
                   </span>
                   <span className="font-medium tabular-nums">
-                    {estimate.isFetching && counted == null
+                    {counting
                       ? "Counting…"
-                      : estimate.error
+                      : countError
                         ? "Count failed"
                         : over
                           ? `Over ${MAX_FASTA_SEQUENCES.toLocaleString()} sequences`
@@ -371,10 +399,13 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                           : `${lowerBound && !over ? "at least " : ""}${count.toLocaleString()} sequence${count === 1 && !lowerBound ? "" : "s"}`}
                   </span>
                 </p>
-                {estimate.error ? (
+                <div className="h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
+                  <div className={cn("h-full rounded-full", over ? "bg-amber-500" : "bg-primary")} style={{ width: `${over ? 100 : Math.min(100, (count / MAX_FASTA_SEQUENCES) * 100)}%` }} />
+                </div>
+                {countError ? (
                   <p className="text-xs leading-snug text-destructive">
-                    {xrefsErrorMessage(estimate.error)}{" "}
-                    <button type="button" className="underline underline-offset-2" onClick={() => void estimate.refetch()}>
+                    {xrefsErrorMessage(countError)}{" "}
+                    <button type="button" className="underline underline-offset-2" onClick={recount}>
                       Count again
                     </button>
                   </p>
@@ -388,12 +419,15 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
                     ) : estimate.isSuccess && !over && count > 0 ? (
                       <p className="text-xs text-muted-foreground">{duration}</p>
                     ) : null}
+                    {foundNote && !over ? <p className="text-xs text-muted-foreground">{foundNote}</p> : null}
                     {skipped && !over ? <p className="text-xs text-muted-foreground">{skipped}.</p> : null}
+                    <NcbiNotice open={open} />
                     {quotaNote ? <p className="text-xs text-amber-600 dark:text-amber-400">{quotaNote}</p> : null}
                     <Button
                       type="button"
                       className="h-9 w-full gap-1.5"
                       disabled={!body || !estimate.isSuccess || over}
+                      aria-describedby={over ? "ds-over-limit" : undefined}
                       onClick={onStart}
                     >
                       <Download className="h-4 w-4" aria-hidden />
@@ -410,11 +444,29 @@ export function GenesGetSequences({ terms, pipeline }: GenesGetSequencesProps) {
   )
 }
 
+/** Every gene the names match in these annotations, or one more than a download can hold. */
+async function fetchLoci(names: string[], annotationIds: string[], signal: AbortSignal) {
+  const out: { annotation_id: string; local_id: number }[] = []
+  let cursor: string | null = null
+  do {
+    const page: Awaited<ReturnType<typeof searchLoci>> = await searchLoci(
+      { names, annotation_ids: annotationIds, alias: "include", limit: 200, cursor },
+      { signal },
+    )
+    for (const r of page.rows ?? []) out.push({ annotation_id: r.annotation_id, local_id: r.local_id })
+    cursor = page.next_cursor ?? null
+    // shortcut: a selection matching over 20,000 genes is refused, page it lazily if someone needs that.
+    if (out.length > 20_000) throw new Error("Too many rows are ticked to pick single genes from. Tick fewer rows.")
+  } while (cursor)
+  return out
+}
+
 /**
  * The page's primary button. A badge on its corner counts the downloads queued or running (or,
  * when none is, the finished ones waiting for a click); the list is in the drawer.
  */
-function GetSequencesButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
+function GetSequencesButton({ buttonRef, disabled, onClick }: { buttonRef: React.Ref<HTMLButtonElement>; disabled: boolean; onClick: () => void }) {
+  const name = "Get FASTA"
   const pending = useDownloadJob((s) => s.pending)
   const ready = useDownloadJob((s) => s.ready)
   const job = useDownloadJob((s) => s.job)
@@ -429,12 +481,13 @@ function GetSequencesButton({ disabled, onClick }: { disabled: boolean; onClick:
   return (
     <span className="relative inline-flex shrink-0">
       <Button
+        ref={buttonRef}
         type="button"
         size="sm"
         className="relative h-8 shrink-0 gap-1.5 overflow-hidden px-3"
         disabled={disabled}
         onClick={onClick}
-        aria-label={note ? `Get sequences, ${note}` : "Get sequences"}
+        aria-label={[name, note].filter(Boolean).join(", ")}
         title={busy ? view.detail || note : note || undefined}
       >
         {busy && job.phase === "active" && view.percent != null ? (
@@ -442,7 +495,7 @@ function GetSequencesButton({ disabled, onClick }: { disabled: boolean; onClick:
         ) : null}
         <span className="relative inline-flex items-center gap-1.5">
           {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Dna className="h-3.5 w-3.5" aria-hidden />}
-          <span>Get sequences</span>
+          <span>{name}</span>
         </span>
       </Button>
       {badge > 0 ? (

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 
 import type { GeneTotal } from "@/lib/genes/gene-set-totals"
 import { cladeSizeText, describeCladeSize, describeTile, type CladeCounts } from "@/lib/genes/clade-counts"
+import { SCOPE_CELL_TAXID } from "@/lib/genes/filters"
 import { cellBackground, cellTextIsDark, type NodeNameCounts } from "@/lib/genes/heatmap"
 import { formatShare, heatmapLayout } from "@/lib/genes/heatmap-layout"
 import type { FlatHitTreeRow } from "@/lib/genes/tree"
@@ -26,6 +27,8 @@ export interface HeatmapPinned {
   base: number
   /** The scope's sizes (catalogue and gene index). */
   counts: CladeCounts
+  /** Annotations (or species) of the scope that sit under none of the top rows (lineages without that rank). */
+  outsideRows?: number
   /** Lists every annotation of the scope. */
   onOpen?: () => void
 }
@@ -53,6 +56,10 @@ interface GenesHeatmapTableProps {
   pinned?: HeatmapPinned | null
   /** Room to leave under the last row (the points card floats over the bottom). */
   bottomInset?: number
+  /** Set (even to null) when the matrix is a filter: clade names are buttons, this one is marked. */
+  selectedId?: string | null
+  /** The clade × gene the matrix is filtered by. */
+  selectedCell?: { taxid: string; gene: string } | null
   className?: string
 }
 
@@ -73,6 +80,8 @@ export function GenesHeatmapTable({
   onOpenName,
   pinned = null,
   bottomInset = 0,
+  selectedId,
+  selectedCell = null,
   className,
 }: GenesHeatmapTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -104,13 +113,14 @@ export function GenesHeatmapTable({
         longestName,
         // Tiles show a percentage ("100%"): at most four characters.
         maxCountChars: 4,
+        panel: selectedId !== undefined,
       }),
-    [columns.length, viewW, longestName],
+    [columns.length, viewW, longestName, selectedId],
   )
   const { taxonW, rowH, stride, cellW, headerH, rotateHeaders } = layout
   const single = layout.density === "single"
   const geneAreaW = layout.heatW
-  const { barW, trackMax } = layout
+  const { barW, trackMax, barStacked } = layout
   const tableWidth = taxonW + geneAreaW + barW
 
   const colWin = useVirtualColumns(scrollRef, columns.length, stride, taxonW, 4)
@@ -253,7 +263,7 @@ export function GenesHeatmapTable({
             style={{ width: tableWidth, minWidth: tableWidth }}
           >
             <div className="sr-only">
-              {activeColumnCount} gene names across {rows.length} clades
+              {activeColumnCount.toLocaleString()} gene name{activeColumnCount === 1 ? "" : "s"} across {rows.length.toLocaleString()} clade{rows.length === 1 ? "" : "s"}
               {remaining > 0
                 ? ` (showing ${rows.length}; ${remaining} more available)`
                 : ""}
@@ -301,6 +311,7 @@ export function GenesHeatmapTable({
                             headerH={headerH}
                             rotateHeaders={rotateHeaders}
                             scrolledY={scrolledY}
+                            selected={selectedCell?.gene.toLowerCase() === col.name.toLowerCase()}
                           />
                         </div>
                       )
@@ -333,6 +344,8 @@ export function GenesHeatmapTable({
                 unit={unit}
                 scrolledX={scrolledX}
                 onOpenName={onOpenName}
+                nameOpens={selectedId !== undefined}
+                selectedGene={selectedCell?.taxid === SCOPE_CELL_TAXID ? selectedCell.gene : null}
               />
             ) : null}
 
@@ -363,6 +376,9 @@ export function GenesHeatmapTable({
                         taxonW={taxonW}
                         rowH={rowH}
                         twoLines={layout.showRank}
+                        hideSize={!layout.showSize}
+                        nameOpens={selectedId !== undefined}
+                        selected={selectedId === node.id}
                         size={cladeSize(node.label, sizes, unit, onOpenClade ? () => onOpenClade(node.id) : undefined)}
                         onToggleExpand={onToggleExpand}
                       />
@@ -390,6 +406,7 @@ export function GenesHeatmapTable({
                     shade="clade"
                     unit={unit}
                     tipRef={tipRef}
+                    selectedCell={selectedCell}
                     onOpenCell={onOpenHit}
                     onFocusCell={onFocusCell}
                   />
@@ -415,6 +432,7 @@ export function GenesHeatmapTable({
                           barW={barW}
                           rowH={rowH}
                           unit={unit}
+                          stacked={barStacked}
                           label={`${item.node.label} · ${gene}`}
                           onOpen={onOpenCell && (n > 0 || alias > 0) ? () => onOpenCell(item.node.id, gene) : undefined}
                         />
@@ -468,19 +486,21 @@ interface SummaryRowProps {
   unit: CountUnit
   scrolledX: boolean
   onOpenName?: (gene: string) => void
+  nameOpens?: boolean
+  selectedGene?: string | null
 }
 
 /**
  * "All clades", pinned under the header and drawn like the clade rows below it: a tile per gene
  * (or the bar, for one gene) whose colour is the share of the whole scope that has the name.
  */
-function SummaryRow({ pinned, columns, layout, tableWidth, visibleIndexes, offsetX, unit, scrolledX, onOpenName }: SummaryRowProps) {
-  const { taxonW, rowH, stride, cellW, tileH, gap, radius, showCounts, barW, trackMax } = layout
+function SummaryRow({ pinned, columns, layout, tableWidth, visibleIndexes, offsetX, unit, scrolledX, onOpenName, nameOpens, selectedGene }: SummaryRowProps) {
+  const { taxonW, rowH, stride, cellW, tileH, gap, radius, showCounts, barW, trackMax, barStacked } = layout
   const single = layout.density === "single"
   const base = Math.max(1, pinned.base)
 
   const describe = (name: string, t: GeneTotal) =>
-    describeTile({ clade: "All clades", gene: name, found: t.found, alias: t.aliasOnly, base: pinned.base, counts: pinned.counts, unit })
+    describeTile({ clade: "All clades", gene: name, found: t.found, alias: t.aliasOnly, aliasUnlisted: t.aliasOnlyUnlisted, outsideRows: pinned.outsideRows, base: pinned.base, counts: pinned.counts, unit })
 
   const tile = (ci: number) => {
     const col = columns[ci]
@@ -517,7 +537,12 @@ function SummaryRow({ pinned, columns, layout, tableWidth, visibleIndexes, offse
             data-tip-primary={tip.primary}
             data-tip-secondary={tip.secondary}
             aria-label={`${tip.primary}. ${tip.secondary}`}
-            className="block hover:ring-2 hover:ring-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-pressed={selectedGene == null ? undefined : selectedGene.toLowerCase() === col.name.toLowerCase()}
+            className={cn(
+              // The ::before adds the pixel or two a 30px tile lacks for a 32px target.
+              "relative block before:absolute before:inset-x-0 before:-inset-y-px before:content-[''] hover:ring-2 hover:ring-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              selectedGene?.toLowerCase() === col.name.toLowerCase() && "ring-2 ring-inset ring-foreground [&>span]:opacity-90",
+            )}
             style={style}
           >
             {body}
@@ -551,7 +576,9 @@ function SummaryRow({ pinned, columns, layout, tableWidth, visibleIndexes, offse
           taxonW={taxonW}
           rowH={rowH}
           twoLines={layout.showRank}
+          hideSize={!layout.showSize}
           size={cladeSize("All clades", pinned.counts, unit, pinned.onOpen)}
+          nameOpens={nameOpens}
           summary
         />
       </div>
@@ -568,6 +595,7 @@ function SummaryRow({ pinned, columns, layout, tableWidth, visibleIndexes, offse
               barW={barW}
               rowH={rowH}
               unit={unit}
+              stacked={barStacked}
               label={`All clades · ${gene0}`}
               onOpen={onOpenName && (t0.found > 0 || t0.aliasOnly > 0) ? () => onOpenName(gene0) : undefined}
             />

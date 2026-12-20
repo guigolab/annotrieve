@@ -16,7 +16,7 @@ import {
   DownloadItem,
   FormatButtons,
   GenesDownloadButton,
-  GenesHelpButton,
+  GenesDisplayButton,
 } from "@/components/genes/genes-view-actions"
 import { GenesViewToolbar } from "@/components/genes/genes-view-toolbar"
 import type { GenesHitsAdapter, ResolvedTerm } from "@/lib/genes/adapter"
@@ -43,17 +43,23 @@ interface GenesOverviewSectionProps {
   onUnitChange: (unit: CountUnit) => void
   viewRank: string | null
   groupBy: GroupByProps
+  /** The page draws Group by itself (the heatmap panel's header). */
+  hideGroupBy?: boolean
   /** The columns in display order (the typed order); same terms as `adapter.activeTerms`. */
   orderedTerms: ResolvedTerm[]
   /** Pinned "All clades" row, in `orderedTerms` order. */
   pinned?: HeatmapPinned | null
   includeTaxids: number[]
   excludeTaxids: number[]
+  taxonIndex: ReadonlyMap<string, { parentId: string | null }>
   onOpenCell?: (nodeId: string, gene: string) => void
   onOpenClade?: (nodeId: string) => void
   onOpenName?: (gene: string) => void
   /** Room to leave under the last row (the points card floats over the bottom). */
   bottomInset?: number
+  /** Set (even to null) for the filter sidebar: no toolbar, clade names are buttons. */
+  selectedId?: string | null
+  selectedCell?: { taxid: string; gene: string } | null
   className?: string
 }
 
@@ -81,14 +87,18 @@ export function GenesOverviewSection({
   onUnitChange,
   viewRank,
   groupBy,
+  hideGroupBy = false,
   orderedTerms,
   pinned = null,
   includeTaxids,
   excludeTaxids,
+  taxonIndex,
   onOpenCell,
   onOpenClade,
   onOpenName,
   bottomInset = 0,
+  selectedId,
+  selectedCell,
   className,
 }: GenesOverviewSectionProps) {
   const [exporting, setExporting] = useState(false)
@@ -121,7 +131,24 @@ export function GenesOverviewSection({
   }, [adapter, filter.excludeTerms, visibleIds, viewRank, unit, order])
 
   // Sizes from the Annotrieve catalogue and the gene index; tiles are a share of the named ones.
-  const cladeCounts = useCladeCounts(adapter, visibleIds, unit)
+  const cladeCounts = useCladeCounts(adapter, visibleIds, excludeTaxids, taxonIndex, unit)
+  // "All clades" counts the whole scope; the top rows can miss lineages that have no row at their rank.
+  // The roots are counted with the rows on screen; only those on a later page need a call of their own.
+  const offPageRootIds = useMemo(() => {
+    const onPage = new Set(visibleIds)
+    return roots.map((r) => r.id).filter((id) => !onPage.has(id))
+  }, [roots, visibleIds])
+  const offPageCounts = useCladeCounts(adapter, offPageRootIds, excludeTaxids, taxonIndex, unit)
+  const pinnedWithOutside = useMemo(() => {
+    if (!pinned || !cladeCounts?.length || (offPageRootIds.length > 0 && !offPageCounts?.length)) return pinned
+    const countOf = new Map(visibleIds.map((id, i) => [id, cladeCounts[i]] as const))
+    offPageRootIds.forEach((id, i) => countOf.set(id, offPageCounts![i]))
+    const inRows = roots.reduce((sum, r) => {
+      const c = countOf.get(r.id)
+      return sum + (c ? (c.named ?? c.catalogue) : 0)
+    }, 0)
+    return { ...pinned, outsideRows: Math.max(0, pinned.base - inRows) }
+  }, [pinned, roots, visibleIds, cladeCounts, offPageRootIds, offPageCounts])
   const rowTotals = useMemo(
     () =>
       reconcileTotals(
@@ -180,7 +207,7 @@ export function GenesOverviewSection({
       try {
         const svg = renderHeatmapSvg({
           ...exportData,
-          title: `Presence · ${columns.length} gene${columns.length === 1 ? "" : "s"} × ${exportData.rows.length} clades`,
+          title: `Presence · ${columns.length} gene${columns.length === 1 ? "" : "s"} × ${exportData.rows.filter((r) => !r.summary).length} clades`,
           subtitle: `Grouped by ${rankLabel} · counted in ${u} · name match, not orthology`,
         })
         if (format === "svg") downloadSvg(svg, exportFilename("presence", "svg"))
@@ -206,7 +233,7 @@ export function GenesOverviewSection({
   const nRows = exportData.rows.length
   const download = (
     <GenesDownloadButton
-      label="Download heatmap"
+      label="Export heatmap"
       disabled={empty || loading || !adapter}
       context={`${columns.length} gene${columns.length === 1 ? "" : "s"} × ${nRows.toLocaleString()} clade rows (All clades and the rows on screen), grouped by ${rankLabel}, counted in ${u}.`}
     >
@@ -242,24 +269,27 @@ export function GenesOverviewSection({
 
   return (
     <div className={cn("relative flex min-h-0 flex-1 flex-col overflow-hidden", className)}>
-      <GenesViewToolbar
+      {selectedId !== undefined ? (hideGroupBy ? null : <div className="px-3 pb-1"><GenesGroupBy {...groupBy} /></div>) : <GenesViewToolbar
         trailing={
           <>
-            <GenesHelpButton>
-              <PresenceHelp
-                unit={unit}
-                singleGene={columns.length === 1}
-                scope={scope}
-                coverage={scope?.named != null}
-              />
-            </GenesHelpButton>
+            <GenesDisplayButton
+              help={
+                <PresenceHelp
+                  unit={unit}
+                  singleGene={columns.length === 1}
+                  scope={scope}
+                  coverage={scope?.named != null}
+                />
+              }
+            >
+              <GenesCountControl unit={unit} onChange={onUnitChange} />
+            </GenesDisplayButton>
             {download}
           </>
         }
       >
         <GenesGroupBy {...groupBy} />
-        <GenesCountControl unit={unit} onChange={onUnitChange} />
-      </GenesViewToolbar>
+      </GenesViewToolbar>}
 
       {loading ? (
         <GenesTableSkeleton />
@@ -285,8 +315,10 @@ export function GenesOverviewSection({
           onOpenCell={onOpenCell}
           onOpenClade={onOpenClade}
           onOpenName={onOpenName}
-          pinned={pinned}
+          pinned={pinnedWithOutside}
           bottomInset={bottomInset}
+          selectedId={selectedId}
+          selectedCell={selectedCell}
           className="min-h-0 flex-1 border-0"
         />
       ) : null}

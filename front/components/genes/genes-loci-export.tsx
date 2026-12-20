@@ -3,16 +3,11 @@
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Download, Loader2 } from "lucide-react"
-import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
-import {
-  downloadLoci,
-  lociExportUrl,
-  searchLoci,
-  xrefsErrorMessage,
-} from "@/lib/api/xrefs"
+import { downloadLoci, lociExportUrl, searchLoci, xrefsErrorMessage } from "@/lib/api/xrefs"
 import type { LociExportPlan } from "@/lib/genes/loci-export"
+import { useGenesNotice } from "@/lib/genes/notice"
 import { triggerBlobDownload } from "@/lib/genes/sequences-download"
 
 
@@ -44,23 +39,27 @@ export function GenesLociExport({ plan, onDone }: GenesLociExportProps) {
 
   async function onDownload() {
     if (plan.method === "get") {
-      // Streamed by the browser: no size limit in memory.
+      // Streamed by the browser, named and described by the server: no size limit in memory.
       const a = document.createElement("a")
       a.href = lociExportUrl(params, "tsv")
       a.rel = "noopener"
+      // A file saves and leaves the page alone; an error answer opens in its own tab instead of replacing it.
+      a.target = "_blank"
       document.body.appendChild(a)
       a.click()
       a.remove()
       onDone?.()
       return
     }
+    useGenesNotice.getState().dismiss()
     setBusy(true)
     try {
+      // Ids do not fit in a URL, so this one is posted and read into memory.
       const { blob, filename } = await downloadLoci(params, "tsv")
       triggerBlobDownload(blob, filename)
       onDone?.()
-    } catch (err) {
-      toast.error(xrefsErrorMessage(err) ?? "Locus export failed")
+    } catch {
+      useGenesNotice.getState().notify("Could not export the gene list. Try again.")
     } finally {
       setBusy(false)
     }
@@ -77,13 +76,19 @@ export function GenesLociExport({ plan, onDone }: GenesLociExportProps) {
           <span className="text-destructive">{sizeError}</span>
         ) : size.data ? (
           <>
-            Up to <span className="font-medium tabular-nums text-foreground">{size.data.n_loci_upper_bound.toLocaleString()}</span> genes in{" "}
+            {size.data.n_loci_upper_bound != null ? (
+              <>
+                <span className="font-medium tabular-nums text-foreground">{size.data.n_loci_upper_bound.toLocaleString()}</span> genes in{" "}
+              </>
+            ) : (
+              "Genes in "
+            )}
             <span className="tabular-nums">{size.data.n_annotations.toLocaleString()}</span> annotations
             {plan.filtersDropped ? " (every annotation in scope: too many to send the list's filters)" : ""}.
           </>
         ) : null}
       </p>
-      <label className="flex cursor-pointer items-center gap-2 text-xs">
+      <label className="flex min-h-8 cursor-pointer items-center gap-2 text-xs">
         <input type="checkbox" checked={includeAlias} onChange={(e) => setIncludeAlias(e.target.checked)} />
         Include genes found only as an alias
       </label>

@@ -1,10 +1,9 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, type KeyboardEvent } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Check, ChevronDown, Download, Info, KeyRound, Loader2 } from "lucide-react"
 
-import { GenesSegmentedControl } from "@/components/genes/genes-segmented-control"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -18,6 +17,7 @@ import {
   clampBufferBp,
   FASTA_TRANSCRIPT_CHOICES,
   MAX_SEQUENCES_BUFFER_BP,
+  ncbiNotice,
   type SequencesDownloadParams,
   usesFlank,
 } from "@/lib/genes/sequences-download"
@@ -30,14 +30,28 @@ const SEQUENCE_OPTIONS: { id: SequenceAction; label: string }[] = [
   { id: "genomic", label: "Genomic" },
 ]
 
-const SEQUENCE_HELP: Record<SequenceAction, string> = {
-  cds: "Spliced coding sequence.",
-  transcript: "Spliced transcript, optional flank.",
-  protein: "Translated from the CDS.",
-  genomic: "Whole span, introns included, optional flank.",
+const SEQUENCE_TILE_HINT: Record<SequenceAction, string> = {
+  cds: "Spliced coding sequence",
+  transcript: "Spliced, optional flank",
+  protein: "Translated from the CDS",
+  genomic: "Whole span, with introns",
 }
 
-/** Sequence type, flank and exon coordinates: the options every FASTA item shares. */
+/** One tab stop for a radio group; arrows move and pick, as radios do. */
+function rovingRadios<T extends string>(e: KeyboardEvent<HTMLElement>, ids: readonly T[], current: T, pick: (id: T) => void, attr: string) {
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
+  if (!step) return
+  e.preventDefault()
+  const next = ids[(ids.indexOf(current) + step + ids.length) % ids.length]!
+  pick(next)
+  e.currentTarget.querySelector<HTMLElement>(`[${attr}="${next}"]`)?.focus()
+}
+
+/**
+ * Sequence options: the sequence type as four tiles, the transcript per gene as a three-way toggle, the flank
+ * where it applies, and a folded "More options" with exon coordinates and the NCBI key.
+ */
+/** Sequence type, transcript, flank and exon coordinates: the options every FASTA item shares. */
 export function SequenceOptions({
   value,
   onChange,
@@ -51,34 +65,42 @@ export function SequenceOptions({
   withTranscript?: boolean
 }) {
   const [bufferDraft, setBufferDraft] = useState(String(value.bufferBp ?? 0))
+  const key = useActiveNcbiKey()
+  const transcript = value.transcript ?? "longest"
+  const exons = value.action !== "genomic" && Boolean(value.includeExonCoords)
+  const on = [exons ? "exon coordinates" : null, key ? "NCBI key" : null].filter(Boolean)
   return (
-    <div className="space-y-3">
-      <div className="space-y-1.5">
-        <GenesSegmentedControl
-          label="Sequence type"
-          value={value.action}
-          onChange={(action) => onChange({ ...value, action })}
-          stretch
-          size="sm"
-          options={SEQUENCE_OPTIONS}
-        />
-        <p className="text-xs leading-snug text-muted-foreground">{SEQUENCE_HELP[value.action]}</p>
+    <div className="space-y-4">
+      <div
+        role="radiogroup"
+        aria-label="Sequence type"
+        className="grid grid-cols-2 gap-2"
+        onKeyDown={(e) =>
+          rovingRadios(e, SEQUENCE_OPTIONS.map((o) => o.id), value.action, (action) => onChange({ ...value, action }), "data-seq")
+        }
+      >
+        {SEQUENCE_OPTIONS.map((o) => {
+          const picked = value.action === o.id
+          return (
+            <button
+              key={o.id}
+              type="button"
+              role="radio"
+              aria-checked={picked}
+              tabIndex={picked ? 0 : -1}
+              data-seq={o.id}
+              onClick={() => onChange({ ...value, action: o.id })}
+              className={cn(
+                "rounded-lg border px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                picked ? "border-primary bg-primary/10" : "border-border hover:bg-muted/50",
+              )}
+            >
+              <span className="block text-sm font-medium leading-tight">{o.label}</span>
+              <span className="block text-xs leading-snug text-muted-foreground">{SEQUENCE_TILE_HINT[o.id]}</span>
+            </button>
+          )
+        })}
       </div>
-      {withTranscript ? (
-        <div className="space-y-1.5">
-          <GenesSegmentedControl
-            label="Transcript per gene"
-            value={value.transcript ?? "longest"}
-            onChange={(transcript) => onChange({ ...value, transcript })}
-            stretch
-            size="sm"
-            options={FASTA_TRANSCRIPT_CHOICES.map((c) => ({ id: c.id, label: c.label }))}
-          />
-          <p className="text-xs leading-snug text-muted-foreground">
-            {FASTA_TRANSCRIPT_CHOICES.find((c) => c.id === (value.transcript ?? "longest"))?.help}
-          </p>
-        </div>
-      ) : null}
       {usesFlank(value.action) ? (
         <div className="flex items-center gap-2">
           <Label htmlFor={`${idPrefix}-buffer`} className="shrink-0 text-xs">
@@ -104,18 +126,73 @@ export function SequenceOptions({
           </span>
         </div>
       ) : null}
-      {value.action === "genomic" ? null : (
-      <div className="flex items-center gap-2">
-        <Checkbox
-          id={`${idPrefix}-exons`}
-          checked={Boolean(value.includeExonCoords)}
-          onCheckedChange={(v) => onChange({ ...value, includeExonCoords: v === true })}
-        />
-        <Label htmlFor={`${idPrefix}-exons`} className="cursor-pointer text-xs font-normal">
-          Include exon coordinates in the headers
-        </Label>
-      </div>
-      )}
+      {withTranscript ? (
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+            <span id={`${idPrefix}-transcript`} className="text-sm">
+              Transcript per gene
+            </span>
+            <div
+              role="radiogroup"
+              aria-labelledby={`${idPrefix}-transcript`}
+              className="inline-flex rounded-md border border-border bg-muted/40 p-0.5"
+              onKeyDown={(e) =>
+                rovingRadios(e, FASTA_TRANSCRIPT_CHOICES.map((c) => c.id), transcript, (t) => onChange({ ...value, transcript: t }), "data-transcript")
+              }
+            >
+              {FASTA_TRANSCRIPT_CHOICES.map((c) => {
+                const picked = transcript === c.id
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={picked}
+                    tabIndex={picked ? 0 : -1}
+                    data-transcript={c.id}
+                    onClick={() => onChange({ ...value, transcript: c.id })}
+                    className={cn(
+                      "h-8 rounded px-3 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      picked ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {c.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+          <p className="text-xs leading-snug text-muted-foreground">
+            {FASTA_TRANSCRIPT_CHOICES.find((c) => c.id === transcript)?.help}
+          </p>
+        </div>
+      ) : null}
+      <Collapsible className="rounded-md border border-border">
+        <CollapsibleTrigger className="group flex w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <span>More options</span>
+          <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+            <span className={cn("truncate", on.length > 0 && "text-primary")}>
+              {on.length ? on.join(" · ") : "exon coordinates · NCBI key"}
+            </span>
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 transition-transform group-data-[state=open]:rotate-180" aria-hidden />
+          </span>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="space-y-4 border-t border-border/60 px-3 py-3">
+          {value.action === "genomic" ? null : (
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id={`${idPrefix}-exons`}
+                checked={Boolean(value.includeExonCoords)}
+                onCheckedChange={(v) => onChange({ ...value, includeExonCoords: v === true })}
+              />
+              <Label htmlFor={`${idPrefix}-exons`} className="cursor-pointer text-xs font-normal">
+                Include exon coordinates in the headers
+              </Label>
+            </div>
+          )}
+          <NcbiKeyBlock idPrefix={idPrefix} />
+        </CollapsibleContent>
+      </Collapsible>
     </div>
   )
 }
@@ -195,9 +272,29 @@ function useQuota(open: boolean) {
     queryKey: ["genes-download-quota", phase],
     enabled: open,
     staleTime: 30 * 1000,
+    // The NCBI status rides along (the server's answer is at most 30 s old); only while the sheet is open.
+    refetchInterval: 60 * 1000,
     retry: false,
     queryFn: ({ signal }) => getDownloadQuota({ signal }),
   })
+}
+
+/**
+ * "NCBI is not answering": new FASTA downloads are paused, searches still work. A softer line when
+ * NCBI is only slow. Nothing when it is fine or not known. Polls with the quota while `open`.
+ */
+export function NcbiNotice({ open }: { open: boolean }) {
+  const notice = ncbiNotice(useQuota(open).data?.ncbi)
+  if (!notice) return null
+  return notice.level === "down" ? (
+    <p role="status" className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-2 text-xs text-destructive">
+      {notice.text}
+    </p>
+  ) : (
+    <p role="status" className="text-xs text-amber-600 dark:text-amber-400">
+      {notice.text}
+    </p>
+  )
 }
 
 /** The key downloads will use: the tab's own, when the server takes keys. */
@@ -248,18 +345,16 @@ export function durationNote(sequences: number, requestsPerSecond: number | null
 }
 
 /**
- * The user's own NCBI API key (optional), folded away: most people never need it. With one, a
- * download waits in its own queue and does not count toward the daily limit. The folded heading
- * says when a key is in use. On a server that takes no keys the field is there but switched off,
- * and says so.
+ * The user's own NCBI API key (optional). With one, a download waits in its own queue and does
+ * not count toward the daily limit. On a server that takes no keys the field is there but
+ * switched off, and says so.
  */
-export function NcbiKeyField({ idPrefix }: { idPrefix: string }) {
+function NcbiKeyBlock({ idPrefix }: { idPrefix: string }) {
   const key = useActiveNcbiKey()
   const use = useNcbiKey((s) => s.use)
   const forget = useNcbiKey((s) => s.forget)
   const quota = useQuota(true)
   const [draft, setDraft] = useState("")
-  const [open, setOpen] = useState(false)
   const own = quota.data?.own_key
   const unavailable = own
     ? null
@@ -271,80 +366,71 @@ export function NcbiKeyField({ idPrefix }: { idPrefix: string }) {
   const id = `${idPrefix}-ncbi-key`
   const wrong = draft.trim().length > 0 && !looksLikeNcbiKey(draft)
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="rounded-md border border-border" aria-label="Your NCBI API key">
-      <CollapsibleTrigger className="group flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <div className="space-y-2" role="group" aria-label="Your NCBI API key">
+      <p className="flex items-center gap-1.5 text-xs font-medium">
         <KeyRound className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="font-medium">NCBI API key</span>
-        {key ? (
-          <span className="text-primary">
-            in use · ending <span className="font-mono">{key.slice(-4)}</span>
+        NCBI API key
+        <span className="font-normal text-muted-foreground">optional</span>
+      </p>
+      {key ? (
+        <div className="flex items-center justify-between gap-2 rounded-md border border-primary/40 bg-primary/5 px-3 py-1.5">
+          <span id={id} className="text-xs">
+            Using your key ending in <span className="font-mono">{key.slice(-4)}</span>
           </span>
-        ) : (
-          <span className="text-muted-foreground">optional</span>
-        )}
-        <ChevronDown className="ml-auto h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" aria-hidden />
-      </CollapsibleTrigger>
-      <CollapsibleContent className="space-y-2 border-t border-border/60 px-3 py-3">
-        {key ? (
-          <div className="flex items-center justify-between gap-2 rounded-md border border-primary/40 bg-primary/5 px-3 py-1.5">
-            <span id={id} className="text-xs">
-              Using your key ending in <span className="font-mono">{key.slice(-4)}</span>
-            </span>
-            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={forget}>
-              Remove
-            </Button>
-          </div>
-        ) : (
-          <form
-            className="flex gap-2"
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (own && use(draft)) setDraft("")
-            }}
-          >
-            <Label htmlFor={id} className="sr-only">
-              NCBI API key
-            </Label>
-            <Input
-              id={id}
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder="Paste your key"
-              className="h-8 min-w-0 flex-1 font-mono text-xs"
-              disabled={!own}
-              aria-invalid={wrong}
-              aria-describedby={`${id}-help`}
-            />
-            <Button type="submit" variant="outline" size="sm" className="h-8" disabled={!own || !looksLikeNcbiKey(draft)}>
-              Use key
-            </Button>
-          </form>
-        )}
-        {unavailable ? (
-          <p className="text-xs leading-snug text-amber-600 dark:text-amber-400" role="status">
-            {unavailable}
-            {key ? " Remove your key to download." : ""}
-          </p>
-        ) : null}
-        {wrong ? <p className="text-xs text-destructive">That does not look like an NCBI API key.</p> : null}
-        <div id={`${id}-help`} className="space-y-1 text-xs leading-snug text-muted-foreground">
-          <p>
-            Skips the daily limit and has its own queue{own ? ` (up to ${own.max_active})` : ""}.{" "}
-            <a href={NCBI_SETTINGS_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-foreground">
-              Get a key from NCBI
-            </a>
-            .
-          </p>
-          <p>
-            <span className="font-medium text-foreground">We never store it.</span> The server holds it in memory only while
-            your download waits and runs; this tab keeps it until you close it.
-          </p>
+          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={forget}>
+            Remove
+          </Button>
         </div>
-      </CollapsibleContent>
-    </Collapsible>
+      ) : (
+        <form
+          className="flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (own && use(draft)) setDraft("")
+          }}
+        >
+          <Label htmlFor={id} className="sr-only">
+            NCBI API key
+          </Label>
+          <Input
+            id={id}
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="Paste your key"
+            className="h-8 min-w-0 flex-1 font-mono text-xs"
+            disabled={!own}
+            aria-invalid={wrong}
+            aria-describedby={`${id}-help`}
+          />
+          <Button type="submit" variant="outline" size="sm" className="h-8" disabled={!own || !looksLikeNcbiKey(draft)}>
+            Use key
+          </Button>
+        </form>
+      )}
+      {unavailable ? (
+        <p className="text-xs leading-snug text-amber-600 dark:text-amber-400" role="status">
+          {unavailable}
+          {key ? " Remove your key to download." : ""}
+        </p>
+      ) : null}
+      {wrong ? <p className="text-xs text-destructive">That does not look like an NCBI API key.</p> : null}
+      <div id={`${id}-help`} className="space-y-1 text-xs leading-snug text-muted-foreground">
+        <p>
+          Skips the daily limit and has its own queue{own ? ` (up to ${own.max_active})` : ""}.{" "}
+          <a href={NCBI_SETTINGS_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-foreground">
+            Get a key from NCBI
+          </a>
+          .
+        </p>
+        <p>
+          <span className="font-medium text-foreground">We never store it.</span> The server holds it in memory only while
+          your download waits and runs; this tab keeps it until you close it.
+        </p>
+      </div>
+    </div>
   )
 }
 
@@ -352,7 +438,7 @@ export function NcbiKeyField({ idPrefix }: { idPrefix: string }) {
 export function SequenceSources() {
   return (
     <Collapsible aria-label="Where the sequences come from">
-      <CollapsibleTrigger className="group inline-flex items-center gap-1.5 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <CollapsibleTrigger className="group inline-flex min-h-8 items-center gap-1.5 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
         Where the sequences come from
         <ChevronDown className="h-3.5 w-3.5 shrink-0 transition-transform group-data-[state=open]:rotate-180" aria-hidden />

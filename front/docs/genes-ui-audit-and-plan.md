@@ -79,7 +79,7 @@ Severity: **B** = bug or wrong behaviour, **U** = UX friction, **A** = accessibi
 | A8 | U | The result count (`N of M annotations · K species`) is hidden below `sm`. |
 | A9 | U | Filters popover is 28rem wide with no responsive cap, so it overflows on phones. Active filters appear in a separate chip row, but "Reset" lives in three places (popover header, chip row, empty state). |
 | A10 | U | The search box is labelled "Search organisms…", but the `/` shortcut isn't advertised anywhere. The 150 ms debounce effect re-runs `onSearchChange` whenever the parent callback identity changes, which risks loops if the callback isn't stable. **(verify)** |
-| A11 | C | `GenesAnnotationsView` takes `filter: _filter` and ignores it, plus `activeNames` and `activeTerms` overlap. Table duplicates sort-header markup three times. |
+| A11 | C | `GenesAnnotationsView` takes `filter: _filter` and ignores it, plus `activeNames` and `activeTerms` overlap (`activeNames` has since been removed). Table duplicates sort-header markup three times. |
 | A12 | U | Empty state ("No annotations match") offers a Reset button only when `showReset`. If no filter is active and the result is empty, there is no action. |
 
 ### 2.5 Compare view

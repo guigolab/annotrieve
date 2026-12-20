@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
-import { bestChangesList, bestIds, countSequences, datasetNames, itemTerms, poolOf, scopeItems } from "./dataset"
+import { locusRef } from "./compare-set"
+import { countSequences, countTicked, datasetNames, itemTerms, poolOf, scopeItems, withTicked } from "./dataset"
 import type { ScoredAnnotation } from "./keep"
 
 function ann(id: string, speciesId: number, matched: number[], alias: number[] = [], release = "2024-01-01"): ScoredAnnotation {
@@ -38,15 +39,22 @@ describe("dataset", () => {
     const listed = [A, B, C]
     const pool = poolOf(listed, new Map())
     assert.deepEqual(ids(scopeItems("listed", listed, pool, new Set())), ["a", "b", "c"])
-    assert.deepEqual(ids(scopeItems("best", listed, pool, new Set())).sort(), ["a", "c"])
     assert.deepEqual(ids(scopeItems("selected", listed, pool, new Set(["b", "c"]))), ["b", "c"])
     const hidden = poolOf([A], new Map([[1, [B]]]))
     assert.deepEqual(ids(scopeItems("selected", [A], hidden, new Set(["b"]))), ["b"])
   })
 
-  it("best per species picks the one with most genes and says whether it changes the list", () => {
-    assert.deepEqual(bestIds([A, B, C]).sort(), ["a", "c"])
-    assert.equal(bestChangesList([A, B, C]), true)
-    assert.equal(bestChangesList([A, C]), false)
+  it("counts a whole ticked annotation's genes and one per single gene of a partly ticked one", () => {
+    const set = { ticked: new Set(["a"]), genes: new Set([locusRef("c", 7), locusRef("c", 8)]) }
+    assert.equal(countTicked([A, B, C], set), 3 + 0 + 2)
+    assert.equal(countTicked([A, B, C], set, new Set([0])), 2 + 0 + 2)
+  })
+
+  it("adds back the ticked annotations the pool no longer holds", () => {
+    const find = (want: ReadonlySet<string>) => [A, B, C].filter((it) => want.has(it.row.annotationId))
+    assert.deepEqual(ids(withTicked([A], new Set(["a", "c"]), find)), ["a", "c"])
+    const pool = [A]
+    assert.equal(withTicked(pool, new Set(["a"]), find), pool)
+    assert.equal(withTicked(pool, new Set(), find), pool)
   })
 })

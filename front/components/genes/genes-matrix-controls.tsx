@@ -2,11 +2,11 @@
 
 import { GenesRankSelect, type GenesRankOption } from "@/components/genes/genes-rank-select"
 import { GenesSegmentedControl } from "@/components/genes/genes-segmented-control"
-import { AXIS_MODE_HINT, type AxisMode } from "@/lib/genes/lengths"
+import { DisplaySetting } from "@/components/genes/genes-view-actions"
 import type { CountUnit } from "@/lib/genes/view"
 import { usePhone } from "@/lib/hooks/use-media-query"
 
-/** Everything the Group by control needs; Presence and Length share it (and its value). */
+/** Everything the Group by control needs. */
 export interface GroupByProps {
   viewRank: string | null
   rankOptions: GenesRankOption[]
@@ -16,13 +16,15 @@ export interface GroupByProps {
   onViewRankChange: (rank: string | null) => void
   /** The rank Auto resolved to, shown beside "Auto". */
   autoRank?: string | null
+  /** Just the select: no "Group by" word (a panel header). */
+  bare?: boolean
 }
 
 export function GenesGroupBy(p: GroupByProps) {
   const phone = usePhone()
   return (
     <div className="flex items-center gap-1.5">
-      <span className="text-sm text-muted-foreground">Group by</span>
+      {p.bare ? null : <span className="text-sm text-muted-foreground">Group by</span>}
       <GenesRankSelect
         viewRank={p.viewRank}
         options={p.rankOptions}
@@ -30,7 +32,7 @@ export function GenesGroupBy(p: GroupByProps) {
         disabled={p.disabled}
         disabledReason={p.disabledReason}
         onViewRankChange={p.onViewRankChange}
-        triggerClassName="h-8 w-auto gap-1.5 border-transparent bg-transparent px-2 text-sm font-medium hover:bg-muted/60"
+        triggerClassName={p.bare ? "h-8 w-auto gap-1 border-transparent bg-transparent px-2 text-xs text-muted-foreground hover:bg-muted/60 hover:text-foreground" : "h-8 w-auto gap-1.5 border-transparent bg-transparent px-2 text-sm font-medium hover:bg-muted/60"}
       />
       {!p.viewRank && !p.hideAutoRank && p.autoRank && !phone ? (
         <span className="text-xs text-muted-foreground">Auto: {p.autoRank}</span>
@@ -44,32 +46,11 @@ const UNIT_OPTIONS: { id: CountUnit; label: string }[] = [
   { id: "species", label: "Species" },
 ]
 
-/** Presence: count annotations (each GFF once) or species (once, whatever their GFFs). */
+/** Presence, inside Display: count annotations (each GFF once) or species (once, whatever their GFFs). */
 export function GenesCountControl({ unit, onChange }: { unit: CountUnit; onChange: (unit: CountUnit) => void }) {
   return (
-    <div className="flex items-center gap-1.5">
-      <span className="text-sm text-muted-foreground">Count</span>
-      <GenesSegmentedControl label="Count" size="sm" value={unit} options={UNIT_OPTIONS} onChange={onChange} />
-    </div>
+    <DisplaySetting title="Count" hint="Annotations counts each GFF once; Species counts each species once, whatever its GFFs.">
+      <GenesSegmentedControl label="Count" size="sm" stretch value={unit} options={UNIT_OPTIONS} onChange={onChange} />
+    </DisplaySetting>
   )
-}
-
-const AXIS_OPTIONS: { id: AxisMode; label: string }[] = [
-  { id: "span", label: "Same span" },
-  { id: "own", label: "Each gene" },
-  { id: "common", label: "Shared" },
-]
-
-/** Length: how wide each gene's axis is. Its hint sits right under the toolbar. */
-export function GenesScaleControl({ mode, onChange }: { mode: AxisMode; onChange: (mode: AxisMode) => void }) {
-  return (
-    <div className="flex items-center gap-1.5">
-      <span className="text-sm text-muted-foreground">Scale</span>
-      <GenesSegmentedControl label="Scale" size="sm" value={mode} options={AXIS_OPTIONS} onChange={onChange} />
-    </div>
-  )
-}
-
-export function GenesScaleHint({ mode }: { mode: AxisMode }) {
-  return <p className="-mt-1 pb-1.5 text-xs text-muted-foreground">{AXIS_MODE_HINT[mode]}</p>
 }

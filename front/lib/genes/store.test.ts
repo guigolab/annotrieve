@@ -2,24 +2,14 @@ import assert from "node:assert/strict"
 import { describe, it, beforeEach } from "node:test"
 
 import { EMPTY_LIST_FILTERS } from "./list-filters"
-import { activeNames, useGenesStore } from "./store"
+import { useGenesStore } from "./store"
 import { DEFAULT_COUNT_UNIT } from "./view"
-
-describe("activeNames", () => {
-  it("drops excluded", () => {
-    assert.deepEqual(
-      activeNames(["TP53", "BRCA1", "EGFR"], new Set(["brca1"])),
-      ["TP53", "EGFR"],
-    )
-  })
-})
 
 describe("useGenesStore selection", () => {
   beforeEach(() => {
     useGenesStore.setState({
       listFilters: { ...EMPTY_LIST_FILTERS },
       unit: DEFAULT_COUNT_UNIT,
-      coverage: null,
       excluded: new Set(),
       sources: new Set([1, 2, 3]),
       expanded: new Set(),
@@ -79,6 +69,13 @@ describe("useGenesStore selection", () => {
       "Homo sapiens",
     )
   })
+
+  it("relabelTaxa leaves the taxa alone when the labels are already right", () => {
+    const include = [{ taxid: 9606, label: "Homo sapiens" }]
+    useGenesStore.getState().setTaxa(include, [])
+    useGenesStore.getState().relabelTaxa(() => "Homo sapiens")
+    assert.equal(useGenesStore.getState().includeTaxa, include)
+  })
 })
 
 describe("view", () => {
@@ -123,7 +120,6 @@ describe("resetViewFilters", () => {
         includeNames: ["TP53"],
       },
       sources: new Set([1]),
-      coverage: { min: 2, max: 2 },
       viewRank: "order",
       excluded: new Set(["egfr"]),
       expanded: new Set(["7742"]),
@@ -138,7 +134,6 @@ describe("resetViewFilters", () => {
     const st = useGenesStore.getState()
     assert.deepEqual(st.listFilters, EMPTY_LIST_FILTERS)
     assert.deepEqual([...st.sources].sort(), [1, 2, 3])
-    assert.equal(st.coverage, null)
     assert.equal(st.viewRank, "order")
     assert.equal(st.keep, "best")
     assert.equal(st.search, "")

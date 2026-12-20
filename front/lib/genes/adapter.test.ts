@@ -91,57 +91,16 @@ function taxonIndex(): Map<string, FlatTreeNode> {
 }
 
 describe("createClientHitsAdapter", () => {
-  it("counts terms and drops excluded from N", () => {
-    const adapter = createClientHitsAdapter(hits(), taxonIndex())
-    assert.equal(adapter.termCount(new Set()), 3)
-    assert.equal(adapter.termCount(new Set(["egfr"])), 2)
-  })
-
-  it("filters annotations by coverage and exclusion", () => {
+  it("an excluded name leaves the count k but not the list", () => {
     const adapter = createClientHitsAdapter(hits(), taxonIndex())
     const page = adapter.annotations(
-      makeFilter({
-        sources: new Set([1, 2, 3]),
-        minMatched: 2,
-        maxMatched: 3,
-        excludeTerms: new Set(),
-        termCount: 3,
-      }),
+      makeFilter({ sources: new Set([1, 2, 3]), excludeTerms: new Set(["egfr"]) }),
       { limit: 50, offset: 0 },
     )
-    // ann-a (2), ann-c (2); ann-b has k=1
-    assert.equal(page.total, 2)
-    assert.deepEqual(
-      page.results.map((r) => r.annotationId).sort(),
-      ["ann-a", "ann-c"],
-    )
-  })
-
-  it("coverage histogram respects exclusion", () => {
-    const adapter = createClientHitsAdapter(hits(), taxonIndex())
-    const withAll = adapter.coverage(
-      makeFilter({
-        sources: new Set([1, 2, 3]),
-        excludeTerms: new Set(),
-        termCount: 3,
-        minMatched: 1,
-        maxMatched: 3,
-      }),
-    )
-    assert.equal(withAll.termCount, 3)
-
-    const withoutEgfr = adapter.coverage(
-      makeFilter({
-        sources: new Set([1, 2, 3]),
-        excludeTerms: new Set(["egfr"]),
-        termCount: 2,
-        minMatched: 1,
-        maxMatched: 2,
-      }),
-    )
-    assert.equal(withoutEgfr.termCount, 2)
-    // ann-c matched TP53+EGFR → after excluding EGFR, k=1
-    assert.ok(withoutEgfr.matchedCounts.includes(1))
+    const k = new Map(page.results.map((r, i) => [r.annotationId, page.matched[i]]))
+    // ann-c matched TP53 + EGFR: after excluding EGFR, k=1
+    assert.equal(k.get("ann-c"), 1)
+    assert.equal(page.total, 3)
   })
 
   it("sourceCounts includes disabled sources", () => {
@@ -150,9 +109,6 @@ describe("createClientHitsAdapter", () => {
       makeFilter({
         sources: new Set([1]),
         excludeTerms: new Set(),
-        termCount: 3,
-        minMatched: 1,
-        maxMatched: 3,
       }),
     )
     assert.equal(counts.get(1), 2)
@@ -165,9 +121,6 @@ describe("createClientHitsAdapter", () => {
       makeFilter({
         sources: new Set([1, 2, 3]),
         excludeTerms: new Set(),
-        termCount: 3,
-        minMatched: 1,
-        maxMatched: 3,
         taxid: "9606",
       }),
     )
@@ -179,9 +132,6 @@ describe("createClientHitsAdapter", () => {
       makeFilter({
         sources: new Set([1, 2, 3]),
         excludeTerms: new Set(),
-        termCount: 3,
-        minMatched: 1,
-        maxMatched: 3,
         name: "brca1",
       }),
     )
@@ -189,54 +139,15 @@ describe("createClientHitsAdapter", () => {
     assert.equal(brca1.get(3) ?? 0, 0)
   })
 
-  it("counts unique organism taxids under the filter", () => {
-    const adapter = createClientHitsAdapter(hits(), taxonIndex())
-    const all = adapter.organismCount(
-      makeFilter({
-        sources: new Set([1, 2, 3]),
-        excludeTerms: new Set(),
-        termCount: 3,
-        minMatched: 1,
-        maxMatched: 3,
-      }),
-    )
-    assert.equal(all, 2) // 9606 and 10090
-
-    const humanOnly = adapter.organismCount(
-      makeFilter({
-        sources: new Set([1, 2, 3]),
-        excludeTerms: new Set(),
-        termCount: 3,
-        minMatched: 1,
-        maxMatched: 3,
-        taxid: "9606",
-      }),
-    )
-    assert.equal(humanOnly, 1)
-  })
-
-  it("sources and coverage filter the list but not the overview tree", () => {
+  it("sources filter the list but not the overview tree", () => {
     const adapter = createClientHitsAdapter(hits(), taxonIndex())
     const overview = makeFilter({
       sources: new Set([1, 2, 3]),
       excludeTerms: new Set(),
-      termCount: 3,
-      minMatched: 1,
-      maxMatched: 3,
     })
     const ensemblOnly = makeFilter({
       sources: new Set([1]),
       excludeTerms: new Set(),
-      termCount: 3,
-      minMatched: 1,
-      maxMatched: 3,
-    })
-    const strictCoverage = makeFilter({
-      sources: new Set([1, 2, 3]),
-      excludeTerms: new Set(),
-      termCount: 3,
-      minMatched: 2,
-      maxMatched: 3,
     })
 
     assert.equal(adapter.annotations(overview, { limit: 50, offset: 0 }).total, 3)
@@ -244,12 +155,6 @@ describe("createClientHitsAdapter", () => {
       adapter.annotations(ensemblOnly, { limit: 50, offset: 0 }).total,
       2,
     )
-    assert.equal(
-      adapter.annotations(strictCoverage, { limit: 50, offset: 0 }).total,
-      2,
-    )
-    assert.equal(adapter.organismCount(ensemblOnly), 2)
-    assert.equal(adapter.organismCount(strictCoverage), 2)
 
     const rootCounts = (filter: ReturnType<typeof makeFilter>) =>
       adapter
@@ -259,23 +164,11 @@ describe("createClientHitsAdapter", () => {
         .join("|")
 
     assert.equal(rootCounts(ensemblOnly), rootCounts(overview))
-    assert.equal(rootCounts(strictCoverage), rootCounts(overview))
-
-    const rootId = adapter.tree(overview).roots[0]?.id
-    assert.ok(rootId)
-    assert.deepEqual(
-      adapter.nodeCounts(ensemblOnly, rootId!),
-      adapter.nodeCounts(overview, rootId!),
-    )
-    assert.deepEqual(
-      adapter.nodeCounts(strictCoverage, rootId!),
-      adapter.nodeCounts(overview, rootId!),
-    )
   })
 
   it("a scope cell lists the gene's annotations in every clade and leaves the tree alone", () => {
     const adapter = createClientHitsAdapter(hits(), taxonIndex())
-    const base = { sources: new Set([1, 2, 3]), excludeTerms: new Set<string>(), termCount: 3, minMatched: 1, maxMatched: 3 }
+    const base = { sources: new Set([1, 2, 3]), excludeTerms: new Set<string>() }
     const scope = makeFilter({ ...base, includeCells: [{ taxid: SCOPE_CELL_TAXID, gene: "egfr" }] })
     assert.deepEqual(
       adapter.annotations(scope, { limit: 50, offset: 0 }).results.map((r) => r.annotationId),
@@ -292,7 +185,6 @@ describe("createClientHitsAdapter", () => {
     const overview = makeFilter({
       sources: new Set([1, 2, 3]),
       excludeTerms: new Set(),
-      termCount: 3,
     })
     const auto = adapter.tree(overview)
     const byOrder = adapter.tree(overview, "order")
@@ -320,15 +212,21 @@ describe("createClientHitsAdapter", () => {
     assert.equal(matrix.length, 2)
     assert.ok(matrix[0]!.n >= 1)
     assert.equal(matrix[0]!.byName.length, 3)
-    // Same result as single-node fold for the first id.
-    const single = adapter.nodeCounts(
-      makeFilter({
-        sources: new Set([1, 2, 3]),
-        excludeTerms: new Set(),
-        termCount: 3,
-      }),
-      "9443",
-    )
-    assert.equal(matrix[0]!.n, single.n)
+  })
+
+  it("counts alias genes in k, lists only annotations with a symbol match, and counts the rest", () => {
+    const h = hits()
+    h.fields = [...h.fields, "alias_only"]
+    h.rows = [
+      ["ann-d", 9606, 1, [0], null, null, [1, 2]], // one symbol + two aliases: "3 of 3"
+      ["ann-e", 10090, 3, [], null, null, [0, 1]], // aliases only: not listed, but counted
+      ["ann-f", 10090, 1, [1], null, null, []],
+    ] as HitsResponse["rows"]
+    const adapter = createClientHitsAdapter(h, taxonIndex())
+    const filter = () => makeFilter({ sources: new Set([1, 2, 3]), excludeTerms: new Set() })
+    const page = adapter.annotations(filter(), { limit: 50, offset: 0 })
+    assert.deepEqual(page.results.map((r) => r.annotationId), ["ann-d", "ann-f"])
+    assert.deepEqual(page.matched, [3, 1])
+    assert.equal(adapter.aliasOnlyCount(filter()), 1)
   })
 })

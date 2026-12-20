@@ -24,16 +24,22 @@ describe("geneSetTotals", () => {
 
   it("counts symbol matches and alias-only annotations apart", () => {
     assert.deepEqual(geneSetTotals(rows, [0, 1], "annotations", index), [
-      { found: 2, aliasOnly: 2 },
-      { found: 2, aliasOnly: 1 },
+      { found: 2, aliasOnly: 2, aliasOnlyUnlisted: 1 },
+      { found: 2, aliasOnly: 1, aliasOnlyUnlisted: 0 },
     ])
   })
 
   it("in species, a species found by symbol anywhere is never alias-only", () => {
     assert.deepEqual(geneSetTotals(rows, [0, 1], "species", index), [
-      { found: 1, aliasOnly: 1 },
-      { found: 2, aliasOnly: 0 },
+      { found: 1, aliasOnly: 1, aliasOnlyUnlisted: 0 },
+      { found: 2, aliasOnly: 0, aliasOnlyUnlisted: 0 },
     ])
+  })
+
+  it("names the alias-only annotations that no clade row can list (no symbol hit at all)", () => {
+    // d has only aliases, so the tree built from annotations with a symbol hit never shows it
+    const [tp53] = geneSetTotals(rows, [0], "annotations", index)
+    assert.equal(tp53!.aliasOnly - tp53!.aliasOnlyUnlisted, 1)
   })
 
   it("scope total ignores rows matched only through an alias", () => {

@@ -1,6 +1,7 @@
 "use client"
 
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from "react"
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, type FocusEvent,
+  type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from "react"
 import type { HeatmapNameColumn } from "@/components/genes/genes-heatmap-constants"
 
 import { describeTile, type CladeCounts, type Described } from "@/lib/genes/clade-counts"
@@ -117,6 +118,8 @@ export interface GenesHeatmapCanvasProps {
   shade: HeatmapShade
   unit: CountUnit
   tipRef: RefObject<HeatmapTooltipHandle | null>
+  /** The tile the list is filtered by: outlined. */
+  selectedCell?: { taxid: string; gene: string } | null
   /** A tile with a match (symbol or alias) was clicked or activated with Enter. */
   onOpenCell?: (hit: HitCell) => void
   /** Keyboard focus moved to a tile: scroll it into view and announce it. */
@@ -151,6 +154,7 @@ export const GenesHeatmapCanvas = memo(function GenesHeatmapCanvas({
   shade,
   unit,
   tipRef,
+  selectedCell = null,
   onOpenCell,
   onFocusCell,
 }: GenesHeatmapCanvasProps) {
@@ -296,6 +300,13 @@ export const GenesHeatmapCanvas = memo(function GenesHeatmapCanvas({
           roundRect(ctx, tileX - 1, tileY - 1, cellW + 2, tileH + 2, radius + 1)
           ctx.stroke()
         }
+        if (selectedCell && rows[ri]!.node.id === selectedCell.taxid && col.name.toLowerCase() === selectedCell.gene.toLowerCase()) {
+          // Drawn inside the tile, so the first column and row are not clipped.
+          ctx.strokeStyle = theme.foreground
+          ctx.lineWidth = 2
+          roundRect(ctx, tileX + 1, tileY + 1, cellW - 2, tileH - 2, radius)
+          ctx.stroke()
+        }
       }
     }
   }, [
@@ -312,6 +323,7 @@ export const GenesHeatmapCanvas = memo(function GenesHeatmapCanvas({
     rowH,
     rowTotals,
     rows,
+    selectedCell,
     shade,
     unsearchable,
     showCounts,
@@ -435,7 +447,9 @@ export const GenesHeatmapCanvas = memo(function GenesHeatmapCanvas({
     [activeColumnCount, cellAt, colStart, moveFocus, onOpenCell],
   )
 
-  const onFocus = useCallback(() => {
+  const onFocus = useCallback((e: FocusEvent<HTMLCanvasElement>) => {
+    // Keyboard only: picking a tile scrolls to it, and on a click that would move the clicked one away.
+    if (!e.currentTarget.matches(":focus-visible")) return
     if (!focusRef.current) moveFocus(0, colStart)
     else onFocusCell?.(cellAt(focusRef.current.row, focusRef.current.col))
   }, [cellAt, colStart, moveFocus, onFocusCell])

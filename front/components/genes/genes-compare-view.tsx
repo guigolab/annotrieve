@@ -1,8 +1,8 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
-import { Dna, GitCompareArrows } from "lucide-react"
+import { ArrowLeft, Dna, GitCompareArrows } from "lucide-react"
 
 import {
   GenesCompareTracks,
@@ -15,10 +15,10 @@ import { Button } from "@/components/ui/button"
 import type { AnnotationsPipelineResult } from "@/lib/genes/annotations-pipeline"
 import type { ResolvedTerm } from "@/lib/genes/adapter"
 import { firstWithGene, selectCompare } from "@/lib/genes/compare"
-import { EMPTY_SET, fromTokens, isEmpty, toTokens, type CompareSet } from "@/lib/genes/compare-set"
+import { EMPTY_SET, isEmpty, tickedAnnotations, type CompareSet } from "@/lib/genes/compare-set"
 import { resolveCompareModels, type CompareTarget } from "@/lib/genes/compare-models"
 import { pinIdFor, toPin, useCompareStore, type TranscriptPin } from "@/lib/genes/compare-store"
-import { poolOf } from "@/lib/genes/dataset"
+import { poolOf, withTicked } from "@/lib/genes/dataset"
 import { useDataset } from "@/lib/genes/dataset-store"
 import type { ScoredAnnotation } from "@/lib/genes/keep"
 import type { StructureLayoutOptions } from "@/lib/genes/structure-layout"
@@ -37,11 +37,12 @@ interface GenesCompareViewProps {
   terms: ResolvedTerm[]
   /** The names as typed: they set the order of the genes. */
   queryNames: string[]
-    /** The chosen set as the link carries it: whole annotations, and `id:localId` for single genes. */
-  picks: string[]
-  onChange: (picks: string[]) => void
+  /** The empty state's way to the Annotations tab, where rows are ticked. */
+  onGoToAnnotations?: () => void
   /** This tab's Download button. */
   download?: ReactNode
+  /** Draw the page's header (back to the results, title, counts) in the toolbar's row. */
+  onBack?: () => void
   className?: string
 }
 
@@ -51,7 +52,7 @@ interface GenesCompareViewProps {
  * chosen it stays empty and offers a shortcut.
  * Genes are placed for all annotations; the gene slices are read only for the tracks on screen.
  */
-export function GenesCompareView({ pipeline, terms: found, queryNames, picks, onChange, download, className }: GenesCompareViewProps) {
+export function GenesCompareView({ pipeline, terms: found, queryNames, onGoToAnnotations, download, onBack, className }: GenesCompareViewProps) {
   const setPins = useCompareStore((s) => s.setPins)
   const setResolved = useCompareStore((s) => s.setResolved)
   const storedTicked = useDataset((s) => s.selected)
@@ -77,31 +78,13 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, picks, on
 
   const listed = pipeline?.annotations ?? NO_ITEMS
   const pool = useMemo(() => poolOf(listed, pipeline?.othersBySpecies ?? NO_OTHERS), [listed, pipeline?.othersBySpecies])
-  // What is chosen lives in the dataset store. A link's choice (picks) seeds it once, on arrival.
-  const seeded = useRef(false)
-  const touched = useRef(false)
-  const stored = useMemo<CompareSet>(() => ({ ticked: storedTicked, genes: storedGenes }), [storedTicked, storedGenes])
-  const set = !seeded.current && isEmpty(stored) && picks.length ? fromTokens(picks) : stored
-  useEffect(() => {
-    if (seeded.current) return
-    seeded.current = true
-    const now = useDataset.getState()
-    if (isEmpty({ ticked: now.selected, genes: now.genes }) && picks.length) {
-      useDataset.getState().setSet(fromTokens(picks))
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-  // The link follows the choice. Until the link's own choice has reached the store (or the user
-  // has chosen), an empty store must not wipe it.
-  useEffect(() => {
-    if (!isEmpty(stored)) touched.current = true
-    if (!touched.current && picks.length) return
-    const tokens = toTokens(stored)
-    if (tokens.join(",") !== picks.join(",")) onChange(tokens)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stored])
+  // What is chosen lives in the dataset store; the link (see use-genes-url-sync) follows it.
+  const set = useMemo<CompareSet>(() => ({ ticked: storedTicked, genes: storedGenes }), [storedTicked, storedGenes])
 
-  const sel = useMemo(() => selectCompare({ pool, set, termIndexes }), [pool, set, termIndexes])
+  const sel = useMemo(
+    () => selectCompare({ pool: withTicked(pool, tickedAnnotations(set), pipeline?.find), set, termIndexes }),
+    [pool, pipeline?.find, set, termIndexes],
+  )
   // The shortcut of an empty Compare. Nothing is added until it is clicked.
   const starter = useMemo(() => firstWithGene(listed, termIndexes), [listed, termIndexes])
   const loadStarter = () => useDataset.getState().setSet({ ticked: new Set(starter.map((i) => i.row.annotationId)), genes: EMPTY_SET.genes })
@@ -159,14 +142,35 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, picks, on
   const zoomOut = useCallback(() => setZoom((z) => Math.max(ZOOM_MIN, Math.round((z / ZOOM_STEP) * 100) / 100)), [])
   const zoomIn = useCallback(() => setZoom((z) => Math.min(ZOOM_MAX, Math.round(z * ZOOM_STEP * 100) / 100)), [])
 
+  const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`
+  const drawing = !nothingChosen && shown.length > 0 && !(models.isFetching && !models.data)
+  const leading = onBack ? (
+    <div className="flex min-w-0 items-center gap-3">
+      <Button type="button" variant="outline" className="h-10 gap-1.5 px-3" onClick={onBack}>
+        <ArrowLeft className="h-4 w-4" aria-hidden />
+        Results
+      </Button>
+      <h1 className="text-lg font-semibold tracking-tight lg:text-2xl">Compare</h1>
+      {drawing && terms.length ? (
+        <span className="truncate text-sm tabular-nums text-muted-foreground max-md:hidden">
+          {plural(terms.length, "gene")} · {plural(shown.length, "annotation")} · {plural(pins.length, "model")}
+        </span>
+      ) : null}
+    </div>
+  ) : null
+  const bareHeader = leading ? <header className="flex shrink-0 items-center py-2.5">{leading}</header> : null
+
   if (!terms.length) {
     return (
+      <>
+      {bareHeader}
       <GenesStateCard
         className={className}
         icon={<Dna />}
         title="Search a gene to compare it"
         hint="Compare draws each searched gene's structure in each chosen annotation."
       />
+      </>
     )
   }
 
@@ -174,19 +178,27 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, picks, on
 
   return (
     <section className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", className)} aria-label="Gene structures">
+      {drawing ? null : bareHeader}
       {nothingChosen ? (
         <GenesStateCard
           className="flex-1"
           icon={<Dna />}
-          title="Nothing to compare yet"
-          hint="Add annotations or single genes from the Annotations tab, or start from the top of the list."
+          title="Compare gene structures"
+          hint="Tick rows in Annotations, or start from the top of the list."
           action={
-            starter.length ? (
-              <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={loadStarter}>
-                <GitCompareArrows className="h-3.5 w-3.5" aria-hidden />
-                Load the first {starter.length.toLocaleString()} annotation{starter.length === 1 ? "" : "s"} of the list
-              </Button>
-            ) : null
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {onGoToAnnotations ? (
+                <Button type="button" size="sm" onClick={onGoToAnnotations}>
+                  Go to Annotations
+                </Button>
+              ) : null}
+              {starter.length ? (
+                <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={loadStarter}>
+                  <GitCompareArrows className="h-3.5 w-3.5" aria-hidden />
+                  Load the first {starter.length.toLocaleString()}
+                </Button>
+              ) : null}
+            </div>
           }
         />
       ) : !shown.length ? (
@@ -216,6 +228,8 @@ export function GenesCompareView({ pipeline, terms: found, queryNames, picks, on
             onZoomOut={zoomOut}
             onZoomIn={zoomIn}
             download={download}
+            leading={leading ?? undefined}
+            className={leading ? "py-2.5" : undefined}
           />
           <GenesCompareTracks
             pins={models.data ? pins : NO_PINS}

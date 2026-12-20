@@ -125,6 +125,8 @@ export interface JobRecord {
   downloadId: string | null
   /** Asked for with the user's own NCBI key (the key itself is never kept here). */
   ownKey?: boolean
+  /** Why the key just added was not used (the job waits in the shared queue); cleared when it is no longer queued. */
+  keyNote?: string
   job: DownloadJob
 }
 
@@ -291,7 +293,15 @@ export function createDownloadJobStore(deps: DownloadJobDeps) {
     const patch = (key: string, change: Partial<JobRecord>) => {
       const jobs = get().jobs
       if (!jobs.some((j) => j.key === key)) return
-      commit(jobs.map((j) => (j.key === key ? { ...j, ...change } : j)))
+      commit(
+        jobs.map((j) => {
+          if (j.key !== key) return j
+          const next = { ...j, ...change }
+          // The note is about waiting in the queue: it goes once the job runs, ends or fails.
+          if (!(next.job.phase === "active" && next.job.step === "queued")) next.keyNote = undefined
+          return next
+        }),
+      )
     }
     const remove = (key: string) => commit(get().jobs.filter((j) => j.key !== key))
     const newKey = () => `${deps.now()}-${++counter}`
@@ -375,9 +385,11 @@ export function createDownloadJobStore(deps: DownloadJobDeps) {
           if (ncbiKey && !running.ownKey && running.job.phase === "active" && running.job.step === "queued") {
             try {
               const status = await deps.submit(body, ncbiKey)
-              if (status.own_ncbi_key) patch(running.key, { ownKey: true })
+              if (status.own_ncbi_key) patch(running.key, { ownKey: true, keyNote: undefined })
+              else patch(running.key, { keyNote: "Your NCBI key was not used: the server did not take it." })
             } catch {
               // It stays where it was, waiting without the key.
+              patch(running.key, { keyNote: "Your NCBI key could not be applied; still waiting in the shared queue." })
             }
           }
           return

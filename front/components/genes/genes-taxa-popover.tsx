@@ -12,11 +12,13 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
-import { formatScopeSummary } from "@/lib/genes/gene-set"
+import { describeNestedExclusion, formatScopeSummary } from "@/lib/genes/gene-set"
 import { useDebouncedValue } from "@/lib/hooks/use-debounced-value"
 import { MAX_TAXIDS } from "@/lib/genes/prefix"
 import type { SelectedTaxon } from "@/lib/genes/taxa"
-import { sameTaxa } from "@/lib/genes/taxa"
+import { sameTaxa, scopeBlock } from "@/lib/genes/taxa"
+import { buildTaxonIndex } from "@/lib/genes/taxon-index"
+import { useFlattenedTreeStore } from "@/lib/stores/flattened-tree"
 import { createTaxonSearchModel } from "@/lib/search-models"
 import { cn } from "@/lib/utils"
 
@@ -45,8 +47,6 @@ interface GenesTaxaPopoverProps {
   onApply: (includeTaxa: SelectedTaxon[], excludeTaxa: SelectedTaxon[]) => void
   disabled?: boolean
   className?: string
-  /** A muted word before the scope ("Search in"); replaces the globe icon. */
-  label?: string
 }
 
 export function GenesTaxaPopover({
@@ -55,13 +55,16 @@ export function GenesTaxaPopover({
   onApply,
   disabled,
   className,
-  label,
 }: GenesTaxaPopoverProps) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
   const [draftInclude, setDraftInclude] = useState<SelectedTaxon[]>([])
   const [draftExclude, setDraftExclude] = useState<SelectedTaxon[]>([])
   const model = useMemo(() => createTaxonSearchModel(8), [])
+  // The scope picker never takes a clade and one inside it on opposite sides: it says why instead.
+  const flatNodes = useFlattenedTreeStore((s) => s.flatNodes)
+  const index = buildTaxonIndex(flatNodes)
+  const parentOf = (taxid: string) => index.get(taxid)?.parentId
   const debounced = useDebouncedValue(query.trim(), 250)
 
   const search = useQuery({
@@ -83,6 +86,7 @@ export function GenesTaxaPopover({
 
   const assign = (taxon: SelectedTaxon, side: "include" | "exclude") => {
     if (!Number.isFinite(taxon.taxid)) return
+    if (scopeBlock(taxon, side, draftInclude, draftExclude, parentOf)) return
     const inInclude = draftInclude.some((item) => item.taxid === taxon.taxid)
     const inExclude = draftExclude.some((item) => item.taxid === taxon.taxid)
     const without = (list: SelectedTaxon[]) =>
@@ -108,12 +112,14 @@ export function GenesTaxaPopover({
       setOpen(true)
       return
     }
-    // Closing without Apply (Escape, outside click, Cancel) discards the draft.
+    // Escape and Cancel discard the draft; a click outside applies it (see onPointerDownOutside).
     setOpen(false)
   }
 
   const changed =
     !sameTaxa(draftInclude, includeTaxa) || !sameTaxa(draftExclude, excludeTaxa)
+  // A scope that came in on a link can already clash: it has to be fixed before it is applied.
+  const clash = describeNestedExclusion(draftInclude, draftExclude, parentOf)
 
   const applyDraft = () => {
     setOpen(false)
@@ -122,8 +128,9 @@ export function GenesTaxaPopover({
 
   const scopeLabel = formatScopeSummary(includeTaxa, excludeTaxa)
 
+  // Modal, so the click that closes it does not also open a row of the list behind.
   return (
-    <Popover open={open} onOpenChange={handleOpenChange}>
+    <Popover open={open} onOpenChange={handleOpenChange} modal>
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -136,23 +143,23 @@ export function GenesTaxaPopover({
           title={`Scope: ${scopeLabel}`}
           aria-label={`Scope: ${scopeLabel}`}
         >
-          {label ? (
-            <span className="shrink-0">{label}</span>
-          ) : (
-            <Globe className="h-4 w-4 shrink-0" aria-hidden />
-          )}
+          <Globe className="h-4 w-4 shrink-0" aria-hidden />
           <span className="min-w-0 truncate text-foreground">{scopeLabel}</span>
           <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
         </button>
       </PopoverTrigger>
       <PopoverContent
         align="end"
+        aria-label="Search scope"
         className="w-[min(24rem,calc(100vw-2rem))] space-y-2 p-3"
+        // A clash stays open, with the reason in view; the library would close it unless told not to.
+        onPointerDownOutside={(event) => (clash ? event.preventDefault() : applyDraft())}
       >
         <Input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search a taxon (2+ letters)"
+          placeholder="Latin name, e.g. Aves"
+          aria-label="Search a taxon by its Latin name"
           className="h-9"
         />
         <div className="max-h-48 overflow-y-auto">
@@ -175,44 +182,23 @@ export function GenesTaxaPopover({
           {results.map((taxon) => {
             const included = draftInclude.some((item) => item.taxid === taxon.taxid)
             const excluded = draftExclude.some((item) => item.taxid === taxon.taxid)
+            const noInclude = included ? null : scopeBlock(taxon, "include", draftInclude, draftExclude, parentOf)
+            const noExclude = excluded ? null : scopeBlock(taxon, "exclude", draftInclude, draftExclude, parentOf)
+            const why = noInclude ?? noExclude
             return (
-              <div
-                key={taxon.taxid}
-                className="flex items-center gap-2 rounded-md px-1 py-1.5"
-              >
+              <div key={taxon.taxid} className="rounded-md px-1 py-1.5">
+              <div className="flex items-center gap-2">
                 <span className="min-w-0 flex-1 truncate text-sm" title={taxon.label}>
                   {taxon.label}
                 </span>
-                <button
-                  type="button"
-                  aria-pressed={included}
-                  aria-label={`Include ${taxon.label}`}
-                  onClick={() => assign(taxon, "include")}
-                  className={cn(
-                    "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition-colors",
-                    included
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "border-border text-muted-foreground hover:bg-muted hover:text-foreground",
-                  )}
-                >
-                  <Plus className="h-3 w-3" aria-hidden />
-                  Include
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={excluded}
-                  aria-label={`Exclude ${taxon.label}`}
-                  onClick={() => assign(taxon, "exclude")}
-                  className={cn(
-                    "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition-colors",
-                    excluded
-                      ? "border-destructive bg-destructive/10 text-destructive"
-                      : "border-border text-muted-foreground hover:bg-muted hover:text-foreground",
-                  )}
-                >
-                  <Minus className="h-3 w-3" aria-hidden />
-                  Exclude
-                </button>
+                <SideButton side="include" taxon={taxon} on={included} blocked={noInclude} onClick={() => assign(taxon, "include")} />
+                <SideButton side="exclude" taxon={taxon} on={excluded} blocked={noExclude} onClick={() => assign(taxon, "exclude")} />
+              </div>
+              {why ? (
+                <p id={`taxon-why-${taxon.taxid}`} className="mt-1 text-xs leading-snug text-amber-700 dark:text-amber-400">
+                  {why}
+                </p>
+              ) : null}
               </div>
             )
           })}
@@ -233,6 +219,11 @@ export function GenesTaxaPopover({
             setDraftExclude(draftExclude.filter((item) => item.taxid !== taxid))
           }
         />
+        {clash ? (
+          <p role="alert" className="text-xs leading-snug text-amber-700 dark:text-amber-400">
+            {clash} Nothing would be left: remove one of them.
+          </p>
+        ) : null}
         <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2">
           <Button
             type="button"
@@ -261,7 +252,7 @@ export function GenesTaxaPopover({
               type="button"
               size="sm"
               className="h-8"
-              disabled={!changed}
+              disabled={!changed || clash != null}
               onClick={applyDraft}
             >
               Apply
@@ -270,6 +261,46 @@ export function GenesTaxaPopover({
         </div>
       </PopoverContent>
     </Popover>
+  )
+}
+
+/** Include or Exclude for one search result. Blocked: dimmed, and the row says why (`taxon-why-<id>`). */
+function SideButton({
+  side,
+  taxon,
+  on,
+  blocked,
+  onClick,
+}: {
+  side: "include" | "exclude"
+  taxon: SelectedTaxon
+  on: boolean
+  blocked: string | null
+  onClick: () => void
+}) {
+  const Icon = side === "include" ? Plus : Minus
+  const word = side === "include" ? "Include" : "Exclude"
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      aria-label={`${word} ${taxon.label}`}
+      aria-disabled={blocked != null}
+      aria-describedby={blocked ? `taxon-why-${taxon.taxid}` : undefined}
+      onClick={onClick}
+      className={cn(
+        "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition-colors",
+        blocked && "cursor-not-allowed opacity-40",
+        on
+          ? side === "include"
+            ? "border-primary bg-primary/10 text-primary"
+            : "border-destructive bg-destructive/10 text-destructive"
+          : "border-border text-muted-foreground hover:bg-muted hover:text-foreground",
+      )}
+    >
+      <Icon className="h-3 w-3" aria-hidden />
+      {word}
+    </button>
   )
 }
 

@@ -67,6 +67,12 @@ export default function RootLayout({
             `,
           }}
         />
+        {/* Before the first paint: the Genes beta notice starts open, and this hides it for whoever dismissed it (see genes-beta-banner.tsx). */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `try{if(localStorage.getItem('annotrieve.genes.beta-banner-dismissed-v1')==='1')document.documentElement.dataset.genesBetaDismissed='1'}catch(e){}`,
+          }}
+        />
         <meta name="google-site-verification" content="WlV38EDOLs3XwYrtqyIJTYe-TAwaimfc1emCbx7RG_A" />
       </head>
       <body

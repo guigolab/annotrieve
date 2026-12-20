@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
 import {
+  addWithinLimit,
   exactNamesBeforePrefixSheet,
   mergeGeneNames,
   partitionTokens,
@@ -53,12 +54,34 @@ describe("uniqueNames", () => {
   })
 })
 
+describe("addWithinLimit", () => {
+  const names = (n: number, p = "G") => Array.from({ length: n }, (_, i) => `${p}${i}`)
+  it("adds what fits and returns the new names that do not", () => {
+    const { next, dropped } = addWithinLimit(names(49), ["a", "b"], 50)
+    assert.equal(next.length, 50)
+    assert.deepEqual(dropped, ["b"])
+  })
+  it("does not count a name that is already in the set, whatever its case", () => {
+    assert.deepEqual(addWithinLimit(["TP53"], ["tp53", "x"], 50), { next: ["TP53", "x"], dropped: [] })
+  })
+  it("keeps all of a long list that replaces the set, and names the rest", () => {
+    const { next, dropped } = addWithinLimit([], names(60), 50)
+    assert.equal(next.length, 50)
+    assert.equal(dropped.length, 10)
+  })
+})
+
 describe("exactNamesBeforePrefixSheet", () => {
   it("returns exact names to commit when a prefix is present", () => {
     assert.deepEqual(exactNamesBeforePrefixSheet("TP53,seleno*,BRCA1"), [
       "TP53",
       "BRCA1",
     ])
+  })
+
+  it("keeps the names over the gene limit, so they can be counted", () => {
+    const names = Array.from({ length: 55 }, (_, i) => `GENE${i}`)
+    assert.equal(exactNamesBeforePrefixSheet([...names, "seleno*"].join(" "))?.length, 55)
   })
 
   it("returns null when there is no prefix", () => {

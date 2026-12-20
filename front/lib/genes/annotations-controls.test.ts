@@ -3,36 +3,8 @@ import { describe, it } from "node:test"
 
 import {
   cycleAnnotationsSort,
-  parseAnnotationsSort,
-  parseAnnotationsSortDir,
   primarySortDir,
 } from "./annotations-controls"
-
-describe("parseAnnotationsSort", () => {
-  it("parses coverage, species, and release", () => {
-    assert.equal(parseAnnotationsSort("coverage"), "coverage")
-    assert.equal(parseAnnotationsSort("species"), "species")
-    assert.equal(parseAnnotationsSort("SPECIES"), "species")
-    assert.equal(parseAnnotationsSort("release"), "release")
-  })
-
-  it("parses none as null and rejects unknowns as undefined", () => {
-    assert.equal(parseAnnotationsSort("none"), null)
-    assert.equal(parseAnnotationsSort("source"), "source")
-    assert.equal(parseAnnotationsSort(""), undefined)
-    assert.equal(parseAnnotationsSort(null), undefined)
-    assert.equal(parseAnnotationsSort("bogus"), undefined)
-  })
-})
-
-describe("parseAnnotationsSortDir", () => {
-  it("parses asc and desc", () => {
-    assert.equal(parseAnnotationsSortDir("asc"), "asc")
-    assert.equal(parseAnnotationsSortDir("DESC"), "desc")
-    assert.equal(parseAnnotationsSortDir("nope"), null)
-    assert.equal(parseAnnotationsSortDir(null), null)
-  })
-})
 
 describe("cycleAnnotationsSort", () => {
   it("activates primary dir on a new column", () => {

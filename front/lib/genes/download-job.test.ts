@@ -444,4 +444,45 @@ describe("downloads on the user's own NCBI key", () => {
     assert.equal(store.getState().jobs.length, 1)
     assert.equal(store.getState().jobs[0].ownKey, true)
   })
+
+  it("says so when the key added to a waiting download could not be used", async () => {
+    for (const submit of [async () => { throw new Error("down") }, async () => status({ state: "queued" })]) {
+      let key: string | null = null
+      const store = createDownloadJobStore(
+        deps({ ncbiKey: () => key, request: (_b, o) => (o.onProgress?.(status({ state: "queued" })), new Promise(() => {})), submit }),
+      )
+      void store.getState().start(asked)
+      await tick()
+      key = KEY
+      await store.getState().start(asked)
+      assert.equal(store.getState().jobs[0].ownKey, false)
+      assert.match(store.getState().jobs[0].keyNote ?? "", /NCBI key/)
+    }
+  })
+  it("drops the key note once the download is no longer queued", async () => {
+    let key: string | null = null
+    let progress: ((s: DownloadStatus) => void) | undefined
+    let finish: (() => void) | undefined
+    const store = createDownloadJobStore(
+      deps({
+        ncbiKey: () => key,
+        request: (_b, o) => {
+          progress = o.onProgress
+          o.onProgress?.(status({ state: "queued" }))
+          return new Promise((_, reject) => (finish = () => reject(new Error("boom"))))
+        },
+        submit: async () => status({ state: "queued" }),
+      }),
+    )
+    void store.getState().start(asked)
+    await tick()
+    key = KEY
+    await store.getState().start(asked)
+    assert.ok(store.getState().jobs[0].keyNote)
+    progress?.(status({ state: "queued" }))
+    assert.ok(store.getState().jobs[0].keyNote, "still queued: the note stays")
+    progress?.(status({ state: "running" }))
+    assert.equal(store.getState().jobs[0].keyNote, undefined)
+    finish?.()
+  })
 })

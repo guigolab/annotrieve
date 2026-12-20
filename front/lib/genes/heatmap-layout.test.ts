@@ -97,3 +97,32 @@ describe("shading and totals", () => {
     assert.equal(formatShare(5, 0), "0%")
   })
 })
+
+describe("heatmapLayout in a filter panel", () => {
+  it("gives the clade column what three tiles leave over", () => {
+    assert.equal(heatmapLayout({ geneCount: 3, viewW: 390, panel: true }).taxonW, 210)
+  })
+  it("fits ten genes in a 400 px panel, and scrolls past that", () => {
+    const ten = heatmapLayout({ geneCount: 10, viewW: 399, panel: true })
+    assert.ok(ten.taxonW + ten.heatW <= 399)
+    assert.equal(heatmapLayout({ geneCount: 50, viewW: 360, panel: true }).cellW, 18)
+  })
+  it("never goes under the narrow column or over the full one", () => {
+    assert.equal(heatmapLayout({ geneCount: 3, viewW: 250, panel: true }).taxonW, 140)
+    assert.equal(heatmapLayout({ geneCount: 3, viewW: 900, panel: true }).taxonW, 260)
+  })
+})
+
+describe("heatmapLayout panel rows", () => {
+  it("are one line in a filter panel: no rank line, no size in the row", () => {
+    const l = heatmapLayout({ geneCount: 5, viewW: 390, panel: true })
+    assert.equal(l.rowH, 32)
+    assert.equal(l.showRank, false)
+    assert.equal(l.showSize, false)
+  })
+  it("keep their two lines in the full matrix", () => {
+    const l = heatmapLayout({ geneCount: 5, viewW: 900 })
+    assert.equal(l.showRank, true)
+    assert.equal(l.showSize, true)
+  })
+})

@@ -95,6 +95,7 @@ function JobRow({ record }: { record: JobRecord }) {
             {record.label}
           </p>
           {record.ownKey ? <p className="text-[11px] text-primary">On your NCBI key</p> : null}
+          {record.keyNote ? <p className="text-[11px] text-destructive">{record.keyNote}</p> : null}
           <p className={cn("text-xs leading-snug", job.phase === "error" ? "text-destructive" : "text-muted-foreground")}>
             {job.phase === "active" ? view.label : view.detail}
           </p>
@@ -104,7 +105,7 @@ function JobRow({ record }: { record: JobRecord }) {
             type="button"
             variant="ghost"
             size="icon"
-            className="-mr-1.5 -mt-1 h-6 w-6 shrink-0"
+            className="-mr-1.5 -mt-1.5 h-8 w-8 shrink-0"
             aria-label="Remove from the list"
             title="Remove from the list"
             onClick={() => dismiss(record.key)}
@@ -131,7 +132,7 @@ function JobRow({ record }: { record: JobRecord }) {
           </div>
           <div className="mt-1.5 flex items-center justify-between gap-2">
             <span className="text-xs text-muted-foreground">You can close this panel or leave the page.</span>
-            <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => cancel(record.key)}>
+            <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => cancel(record.key)}>
               Cancel
             </Button>
           </div>
@@ -140,7 +141,7 @@ function JobRow({ record }: { record: JobRecord }) {
 
       {ready && job.phase === "done" ? (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Button asChild type="button" variant="outline" size="sm" className="h-7 gap-1.5 text-xs">
+          <Button asChild type="button" variant="outline" size="sm" className="h-8 gap-1.5 text-xs">
             <a href={job.fileUrl ?? undefined} download={job.filename}>
               <Download className="h-3.5 w-3.5" aria-hidden />
               Download
@@ -172,7 +173,7 @@ function JobRow({ record }: { record: JobRecord }) {
 
       {job.phase === "error" ? (
         <div className="mt-2">
-          <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 text-xs" onClick={() => rerun(record.key)}>
+          <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5 text-xs" onClick={() => rerun(record.key)}>
             <RotateCcw className="h-3.5 w-3.5" aria-hidden />
             Run again
           </Button>

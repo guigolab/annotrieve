@@ -1,6 +1,5 @@
 import type { CladeCoverage } from "@/lib/api/xrefs"
 import { formatShare } from "@/lib/genes/heatmap-layout"
-import { formatBp, type LengthCell } from "@/lib/genes/lengths"
 import type { CountUnit } from "@/lib/genes/view"
 
 /**
@@ -26,7 +25,34 @@ export function cladeCountsOf(
     : { catalogue, indexed: coverage.n_annotations, named: coverage.n_annotations_with_names }
 }
 
-/** Sum of disjoint clades, minus the excluded ones inside them (the scope's "All clades"). */
+type TaxonParents = ReadonlyMap<string, { parentId: string | null }>
+
+/** Strictly below one of `outer` in the tree. */
+function isInside(id: string, outer: ReadonlySet<string>, index: TaxonParents): boolean {
+  for (let cur = index.get(id)?.parentId ?? null; cur; cur = index.get(cur)?.parentId ?? null) {
+    if (outer.has(cur)) return true
+  }
+  return false
+}
+
+/**
+ * What the size of `roots` minus `excluded` is made of: the roots to add up (a root inside
+ * another is already counted, an excluded one counts nothing) and the excluded clades to take
+ * off (only those inside a root: an exclusion elsewhere takes nothing off).
+ */
+export function scopeParts(
+  roots: readonly string[],
+  excluded: readonly string[],
+  index: TaxonParents,
+): { plus: string[]; minus: string[] } {
+  const all = new Set(roots)
+  const out = new Set(excluded)
+  const plus = [...all].filter((id) => !isInside(id, all, index) && !out.has(id) && !isInside(id, out, index))
+  const kept = new Set(plus)
+  return { plus, minus: [...out].filter((id) => !isInside(id, out, index) && isInside(id, kept, index)) }
+}
+
+/** Sum of disjoint clades, minus the excluded ones inside them (see `scopeParts`). */
 export function scopeCounts(plus: CladeCounts[], minus: CladeCounts[]): CladeCounts {
   const sum = (list: CladeCounts[], key: keyof CladeCounts) =>
     list.reduce<number | null>((acc, c) => (acc == null || c[key] == null ? null : acc + (c[key] as number)), 0)
@@ -95,12 +121,16 @@ export function describeTile(opts: {
   found: number
   /** With the name only as an alias. */
   alias: number
+  /** Of `alias`, from annotations with none of the searched names as a symbol: no clade row lists them. */
+  aliasUnlisted?: number
+  /** "All clades" only: scope members that sit under none of the rows (a lineage without that rank). */
+  outsideRows?: number
   /** The tile's denominator: the clade's named annotations (or species). */
   base: number
   counts: CladeCounts | null
   unit: CountUnit
 }): Described {
-  const { clade, gene, found, alias, base, counts, unit } = opts
+  const { clade, gene, found, alias, aliasUnlisted = 0, outsideRows = 0, base, counts, unit } = opts
   const n = nouns(unit)
   const primary = `${clade} × ${gene}`
   if (counts?.named === 0 && found === 0 && alias === 0) {
@@ -115,29 +145,13 @@ export function describeTile(opts: {
     `out of ${fmt(base)} ${clade} ${n.named} (${formatShare(found, base)})`,
     counts && rest ? `${clade} has ${fmt(counts.catalogue)} ${n.plural} in Annotrieve: ${rest}` : null,
     alias > 0 ? `+${fmt(alias)} more only as an alias (not counted)` : null,
+    aliasUnlisted > 0
+      ? `${fmt(aliasUnlisted)} of them ${aliasUnlisted === 1 ? "has" : "have"} none of your genes as a symbol, so no clade row below counts ${aliasUnlisted === 1 ? "it" : "them"}`
+      : null,
+    outsideRows > 0
+      ? `${fmt(outsideRows)} of the ${fmt(base)} sit in lineages with no row at this grouping, so the rows below add up to less`
+      : null,
     found > 0 ? `Click to see the ${fmt(found)} one by one, by length` : null,
   ].filter((l): l is string => l != null)
   return { primary, secondary: lines.join("\n") }
-}
-
-/** A Length violin: every summary the cell holds, and what it is drawn from. */
-export function describeViolin(opts: {
-  clade: string
-  gene: string
-  cell: LengthCell
-  few: boolean
-  canOpen: boolean
-}): Described {
-  const { clade, gene, cell, few, canOpen } = opts
-  const lines = [
-    `Middle half ${formatBp(cell.p25)} – ${formatBp(cell.p75)} · 5th–95th ${formatBp(cell.p5)} – ${formatBp(cell.p95)}`,
-    `Range ${formatBp(cell.min)} – ${formatBp(cell.max)} · mean ${formatBp(cell.mean)}`,
-    `From ${fmt(cell.n)} annotation${cell.n === 1 ? "" : "s"} with ${gene} as a gene symbol`,
-    cell.nMulti > 0
-      ? `${formatShare(cell.nMulti, cell.n)} (${fmt(cell.nMulti)}) carry several copies; each counts with their mean length`
-      : null,
-    few ? `Only ${fmt(cell.n)}: median and range drawn, no shape` : null,
-    canOpen ? "Click to see each annotation's length" : null,
-  ].filter((l): l is string => l != null)
-  return { primary: `${clade} × ${gene} · median ${formatBp(cell.median)}`, secondary: lines.join("\n") }
 }

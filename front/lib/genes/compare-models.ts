@@ -1,5 +1,5 @@
-import { listAnnotationGenes, searchLoci } from "@/lib/api/xrefs"
-import type { AnnotationGeneRow, LocusRow } from "@/lib/api/xrefs-types"
+import { searchLoci } from "@/lib/api/xrefs"
+import type { LocusRow } from "@/lib/api/xrefs-types"
 import type { PinGeneInput } from "@/lib/genes/compare-store"
 
 function uniqueLower(names: Iterable<string>): string[] {
@@ -12,103 +12,6 @@ function uniqueLower(names: Iterable<string>): string[] {
     out.push(id)
   }
   return out
-}
-
-export function pinInputFromGene(
-  annotationId: string,
-  species: string,
-  source: number,
-  gene: AnnotationGeneRow,
-  fallbackName: string,
-): PinGeneInput | null {
-  if (!gene.seqid) return null
-  const geneName = gene.primary_name || fallbackName
-  const queryNames = uniqueLower([
-    ...(gene.matches?.map((m) => m.input) ?? []),
-    geneName,
-    fallbackName,
-  ])
-  return {
-    annotationId,
-    localId: gene.local_id,
-    species,
-    source,
-    geneName,
-    queryNames,
-    seqid: gene.seqid,
-    geneStart: gene.start,
-    geneEnd: gene.end,
-    strand: gene.strand ?? ".",
-    sourceGeneId: gene.source_gene_id ?? null,
-    featureType: gene.feature_type,
-    biotype: gene.biotype,
-    // Matched only through an alias: no match came from the symbol namespace.
-    viaAlias: Boolean(gene.matches?.length) && gene.matches!.every((m) => m.ns === "alias"),
-  }
-}
-
-export interface ResolveGenesForNamesResult {
-  /** First gene with a locus, keyed by lowercased queried name. */
-  byName: Map<string, AnnotationGeneRow>
-  /** Queried names that matched more than one gene. */
-  ambiguousNames: string[]
-  /** Queried names with no match (or no seqid). */
-  missingNames: string[]
-}
-
-/**
- * Resolve many gene names in one annotation with a single request.
- * Groups rows by matches[].input so aliases map back to the queried name.
- */
-export async function resolveGenesForNames(
-  annotationId: string,
-  names: string[],
-  init?: RequestInit,
-): Promise<ResolveGenesForNamesResult> {
-  const unique = uniqueLower(names)
-  const byName = new Map<string, AnnotationGeneRow>()
-  const ambiguousNames: string[] = []
-  const missingNames: string[] = []
-  if (!unique.length) {
-    return { byName, ambiguousNames, missingNames }
-  }
-
-  const res = await listAnnotationGenes(
-    annotationId,
-    {
-      names: unique,
-      limit: Math.min(200, Math.max(unique.length * 10, unique.length)),
-      offset: 0,
-    },
-    init,
-  )
-
-  const groups = new Map<string, AnnotationGeneRow[]>()
-  for (const gene of res.results) {
-    const inputs = uniqueLower([
-      ...(gene.matches?.map((m) => m.input) ?? []),
-      gene.primary_name ?? "",
-    ])
-    for (const input of inputs) {
-      if (!unique.includes(input)) continue
-      const list = groups.get(input) ?? []
-      list.push(gene)
-      groups.set(input, list)
-    }
-  }
-
-  for (const name of unique) {
-    const rows = groups.get(name) ?? []
-    const withLocus = rows.filter((g) => Boolean(g.seqid))
-    if (!withLocus.length) {
-      missingNames.push(name)
-      continue
-    }
-    if (withLocus.length > 1) ambiguousNames.push(name)
-    byName.set(name, withLocus[0]!)
-  }
-
-  return { byName, ambiguousNames, missingNames }
 }
 
 /** What the Compare tab found for the searched genes across a set of annotations. */

@@ -3,27 +3,29 @@
 import { useMemo, useState } from "react"
 import Link from "next/link"
 import { useQuery } from "@tanstack/react-query"
-import { Check, ChevronDown, ChevronUp, Code, Download, Layers, Link2, Loader2, Plus, ScanSearch, Workflow, type LucideIcon } from "lucide-react"
-import { toast } from "sonner"
+import { ChevronDown, ChevronUp, Download, ExternalLink } from "lucide-react"
 
-import { GenesGeneBrowser } from "@/components/genes/genes-gene-browser"
 import { GenesGeneXrefs } from "@/components/genes/genes-gene-xrefs"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { GenesSegmentedControl } from "@/components/genes/genes-segmented-control"
+import { GenesTranscriptStack } from "@/components/genes/genes-transcript-stack"
+import { Checkbox } from "@/components/ui/checkbox"
 import { annotationGffSliceUrl, streamAnnotationGff } from "@/lib/api/annotations"
 import type { AnnotationGeneRow } from "@/lib/api/xrefs-types"
 import { cleanProse } from "@/lib/genes/banner-genes"
+import { useGenesNotice } from "@/lib/genes/notice"
 import { formatBp, formatLocus, locusLength } from "@/lib/genes/format"
-import { geneCategoryOf, GENE_CATEGORY_STYLE, type GeneCategory } from "@/lib/genes/gene-category"
+import { geneCategoryOf } from "@/lib/genes/gene-category"
 import { parseGff, transcriptSpan } from "@/lib/genes/gff"
 import { genomeBrowserHref } from "@/lib/genome-browser-link"
-import { cn } from "@/lib/utils"
+import { HIT_AREA } from "@/lib/genes/hit-area"
 
-/** Transcripts drawn: the longest ones. The GFF download and the xrefs hold the rest. */
-const TX_SHOWN = 3
+/** Transcripts drawn at first, longest first; "Show more" adds a step at a time. */
+const TX_FIRST = 5
+const TX_STEP = 10
 
-const CATEGORY_ICON: Record<GeneCategory, LucideIcon> = { coding: Code, non_coding: Layers, pseudogene: Workflow }
+/** The two row icons: out of sight until the row is hovered or focused (always on touch). */
+const MORE_LINK =
+  "inline-flex min-h-8 items-center text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 
 interface GenesBannerGeneProps {
   annotationId: string
@@ -35,6 +37,9 @@ interface GenesBannerGeneProps {
   /** This gene is in Compare (on its own or through its annotation). */
   inCompare: boolean
   onToggleCompare: () => void
+  /** Opened: the pane keeps one gene open at a time. */
+  open: boolean
+  onToggleOpen: () => void
 }
 
 /**
@@ -48,8 +53,13 @@ export function GenesBannerGene({
   searchedAs,
   inCompare,
   onToggleCompare,
+  open,
+  onToggleOpen,
 }: GenesBannerGeneProps) {
-  const [open, setOpen] = useState(false)
+  const [view, setView] = useState<"transcripts" | "xrefs">("transcripts")
+  // True lengths first; the transcripts can be compacted.
+  const [compress, setCompress] = useState(false)
+  const [shown, setShown] = useState(TX_FIRST)
   const name = gene.primary_name || `Gene ${gene.local_id}`
   const description = cleanProse(gene.prose)
 
@@ -78,18 +88,14 @@ export function GenesBannerGene({
     biotype: gene.biotype,
     hasCds: model?.transcripts.some((t) => t.cds.length > 0),
   })
-  const style = GENE_CATEGORY_STYLE[category]
-  const Icon = CATEGORY_ICON[category]
   const count = model?.transcripts.length ?? null
-  // The longest transcripts, in the order they are drawn.
-  const longest = useMemo(
-    () => (model ? { ...model, transcripts: [...model.transcripts].sort((a, b) => transcriptSpan(b) - transcriptSpan(a)).slice(0, TX_SHOWN) } : null),
-    [model],
-  )
+  // Every transcript, the longest first; the stack draws as many as "Show more" has asked for.
+  const sorted = useMemo(() => (model ? [...model.transcripts].sort((a, b) => transcriptSpan(b) - transcriptSpan(a)) : []), [model])
 
   const [downloading, setDownloading] = useState(false)
   const downloadGff = async () => {
     if (!gene.seqid || downloading) return
+    useGenesNotice.getState().dismiss()
     setDownloading(true)
     try {
       const url = annotationGffSliceUrl(annotationId, { seqid: gene.seqid, start: gene.start, end: gene.end })
@@ -102,123 +108,100 @@ export function GenesBannerGene({
       a.click()
       URL.revokeObjectURL(href)
     } catch {
-      toast.error("Could not download the GFF slice")
+      useGenesNotice.getState().notify(`Could not download the GFF3 of ${name}. Try again.`)
     } finally {
       setDownloading(false)
     }
   }
 
+  const browserHref =
+    assemblyAccession && gene.seqid
+      ? genomeBrowserHref({ accession: assemblyAccession, annotationId, locus: { seqid: gene.seqid, start: gene.start, end: gene.end } })
+      : null
+
   return (
-    <li className="rounded-lg border border-border">
-      <div className="flex items-center gap-1 pr-1">
+    <li className="border-b border-border/60 last:border-b-0">
+      <div className="group/gene relative flex items-center gap-2.5 py-2.5 pr-1">
+        <Checkbox
+          className={HIT_AREA}
+          checked={inCompare}
+          onCheckedChange={onToggleCompare}
+          aria-label={`${inCompare ? "Take" : "Add"} ${name} ${inCompare ? "out of" : "to"} the comparison`}
+          title={inCompare ? "In compare: untick to take it out" : "Add this gene to the comparison"}
+        />
         <button
           type="button"
           aria-expanded={open}
           aria-label={`${open ? "Hide" : "Show"} transcripts of ${name}`}
-          onClick={() => setOpen((v) => !v)}
-          className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-left transition-colors hover:bg-accent/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={onToggleOpen}
+          className="-my-1 flex min-h-8 min-w-0 flex-1 items-start gap-2 rounded-md py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <span className={cn("shrink-0 rounded-md p-1.5", style.bgClass)}>
-            <Icon className={cn("h-4 w-4", style.textClass)} aria-hidden />
-          </span>
           <span className="min-w-0 flex-1">
-            <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span className={cn("text-sm font-semibold", style.textClass)}>{name}</span>
-              {gene.biotype ? (
-                <Badge variant="outline" className="py-0 text-xs font-semibold">
-                  {gene.biotype.replace(/_/g, " ")}
-                </Badge>
-              ) : null}
+            <span className="flex min-w-0 items-baseline gap-x-2">
+              <span className="min-w-14 shrink-0 font-mono text-[13px] font-semibold">{name}</span>
               {searchedAs ? (
-                <Badge variant="secondary" className="py-0 text-xs" title="Found by an alias, not its symbol">
+                <span className="shrink-0 text-xs italic text-muted-foreground" title="Found by an alias, not its symbol">
                   searched as {searchedAs}
-                </Badge>
-              ) : null}
-            </span>
-            <span className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-xs text-muted-foreground">
-              <span>
-                Length <span className="font-mono font-medium tabular-nums">{formatBp(locusLength(gene.start, gene.end))}</span>
-              </span>
-              <span className="min-w-0 truncate">
-                <span className="font-mono font-medium tabular-nums">
-                  {formatLocus(gene.seqid, gene.start, gene.end, gene.strand)}
                 </span>
-              </span>
-              {description ? <span className="min-w-0 truncate" title={gene.prose ?? undefined}>{description}</span> : null}
+              ) : null}
+              {description ? (
+                <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={gene.prose ?? undefined}>
+                  {description}
+                </span>
+              ) : null}
+              <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">{formatBp(locusLength(gene.start, gene.end))}</span>
             </span>
           </span>
           {open ? (
-            <ChevronUp className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+            <ChevronUp className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
           ) : (
-            <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+            <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
           )}
         </button>
-        {assemblyAccession && gene.seqid ? (
-          <Button asChild variant="outline" size="icon" className="h-8 w-8 shrink-0">
-            <Link
-              href={genomeBrowserHref({
-                accession: assemblyAccession,
-                annotationId,
-                locus: { seqid: gene.seqid, start: gene.start, end: gene.end },
-              })}
-              target="_blank"
-              rel="noopener"
-              aria-label={`View ${name} in the genome browser (new tab)`}
-              title="View in the genome browser (new tab)"
-            >
-              <ScanSearch className="h-4 w-4" aria-hidden />
-            </Link>
-          </Button>
-        ) : null}
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          className={cn("h-8 w-8 shrink-0", inCompare && "border-primary/40 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary")}
-          aria-pressed={inCompare}
-          onClick={onToggleCompare}
-          aria-label={`${inCompare ? "Take" : "Add"} ${name} ${inCompare ? "out of" : "to"} the comparison`}
-          title={inCompare ? "In compare: click to take it out" : "Add this gene to the comparison"}
-        >
-          {inCompare ? <Check className="h-4 w-4" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />}
-        </Button>
       </div>
 
       {open ? (
-        <div className="border-t border-border/50 px-3 pb-3 pt-2.5">
-          <div className="mb-2 flex items-center gap-1.5">
-            <h6 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Transcripts</h6>
-            {count != null ? (
-              <span className="text-xs tabular-nums text-muted-foreground">
-                · {count > TX_SHOWN ? `${TX_SHOWN} longest of ${count.toLocaleString()}` : count.toLocaleString()}
-              </span>
+        <div className="pb-3 pl-7 pr-1">
+          <p className="mb-2 break-words font-mono text-[11px] tabular-nums text-muted-foreground">
+            {/* Protein coding is the usual case; only another type is worth a word. */}
+            {gene.biotype && gene.biotype !== "protein_coding" ? `${gene.biotype.replace(/_/g, " ")} · ` : ""}
+            {formatLocus(gene.seqid, gene.start, gene.end, gene.strand)}
+          </p>
+          <div className="mb-3 flex flex-wrap gap-x-5 text-xs">
+            {browserHref ? (
+              <Link href={browserHref} target="_blank" rel="noopener" className="inline-flex min-h-8 items-center gap-1 text-primary hover:underline">
+                Genome browser
+                <ExternalLink className="h-3 w-3" aria-hidden />
+              </Link>
             ) : null}
-            <span className="ml-auto flex items-center gap-1.5">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 gap-1.5 text-xs"
-                disabled={downloading || !gene.seqid}
-                onClick={() => void downloadGff()}
-                title={count != null ? `All ${count.toLocaleString()} transcripts of ${name} as GFF3` : `The GFF3 lines of ${name}`}
-              >
-                {downloading ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Download className="h-3.5 w-3.5" aria-hidden />}
-                GFF
-              </Button>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 text-xs">
-                    <Link2 className="h-3.5 w-3.5" aria-hidden />
-                    Xrefs
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent align="end" className="max-h-[60vh] w-[min(40rem,92vw)] overflow-y-auto p-3">
-                  <GenesGeneXrefs annotationId={annotationId} localId={gene.local_id} />
-                </PopoverContent>
-              </Popover>
-            </span>
+            <button type="button" disabled={downloading || !gene.seqid} onClick={() => void downloadGff()} className="inline-flex min-h-8 items-center gap-1 text-primary hover:underline disabled:opacity-50">
+              {downloading ? "Downloading…" : "GFF3"}
+              {downloading ? null : <Download className="h-3 w-3" aria-hidden />}
+            </button>
+            <button type="button" onClick={() => setView(view === "xrefs" ? "transcripts" : "xrefs")} className="min-h-8 text-primary hover:underline">
+              {view === "xrefs" ? "Transcripts" : "Cross-references"}
+            </button>
           </div>
+
+          {view === "xrefs" ? <GenesGeneXrefs annotationId={annotationId} localId={gene.local_id} /> : null}
+          {view === "transcripts" ? (
+            <>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="text-xs tabular-nums text-muted-foreground">
+                  Transcripts
+                  {count != null ? <span className="ml-1.5 opacity-80">{count > shown ? `${shown} of ${count.toLocaleString()}` : count.toLocaleString()}</span> : null}
+                </p>
+                <GenesSegmentedControl
+                  label="Introns"
+                  size="sm"
+                  value={compress ? "compressed" : "true"}
+                  onChange={(v) => setCompress(v === "compressed")}
+                  options={[
+                    { id: "compressed", label: "Compact" },
+                    { id: "true", label: "True length" },
+                  ]}
+                />
+              </div>
           {!gene.seqid ? <p className="text-xs text-muted-foreground">No sequence id for this gene.</p> : null}
           {gene.seqid && gff.isLoading ? (
             <div className="space-y-1.5" role="status" aria-label="Loading transcripts">
@@ -235,11 +218,29 @@ export function GenesBannerGene({
               </button>
             </p>
           ) : null}
-          {longest ? (
-            <GenesGeneBrowser model={longest} geneCategory={category} initialVisible={TX_SHOWN} showAll compact noHover />
+          {sorted.length ? (
+            <>
+              <GenesTranscriptStack transcripts={sorted.slice(0, shown)} category={category} compressIntrons={compress} />
+              {count != null && count > TX_FIRST ? (
+                <div className="mt-2 flex items-center gap-3 text-xs">
+                  {count > shown ? (
+                    <button type="button" className={MORE_LINK} onClick={() => setShown((n) => n + TX_STEP)}>
+                      {`${Math.min(TX_STEP, count - shown)} more`}
+                    </button>
+                  ) : null}
+                  {shown > TX_FIRST ? (
+                    <button type="button" className={MORE_LINK} onClick={() => setShown(TX_FIRST)}>
+                      Fewer
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
           ) : null}
           {gene.seqid && gff.data && !model && !gff.isLoading ? (
             <p className="text-xs text-muted-foreground">No transcripts in this window.</p>
+          ) : null}
+            </>
           ) : null}
         </div>
       ) : null}

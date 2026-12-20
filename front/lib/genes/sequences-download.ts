@@ -1,8 +1,10 @@
+import { hasGene, locusRef, type CompareSet } from "@/lib/genes/compare-set"
 import type { TranscriptPin } from "@/lib/genes/compare-store"
 import { XrefsApiError } from "@/lib/api/xrefs"
 import type {
   DownloadEstimate,
   DownloadStatus,
+  NcbiStatus,
   SequenceAction,
   DownloadBody,
   SequencesLocus,
@@ -81,23 +83,6 @@ export function buildSequencesBody(
   }
 }
 
-/** A `/downloads` body for genes of one annotation, from their `local_id`s. */
-export function buildLociBody(
-  annotationId: string,
-  localIds: readonly number[],
-  params: SequencesDownloadParams,
-): DownloadBody | null {
-  if (!localIds.length) return null
-  return {
-    action: params.action,
-    loci: localIds.map((id) => ({ locus_ref: `${annotationId}:${id}` })),
-    ...(params.transcript ? { transcript: params.transcript } : {}),
-    on_error: "skip",
-    buffer_bp: usesFlank(params.action) ? clampBufferBp(params.bufferBp) : 0,
-    include_exon_coords: Boolean(params.includeExonCoords),
-  }
-}
-
 /**
  * A `/downloads` body for the genes of a gene set in some annotations: one gene per name and
  * annotation, picked by the server. `max_genes` makes an over-large request fail the count
@@ -120,6 +105,28 @@ export function buildQueryBody(
   }
 }
 
+/**
+ * A `/downloads` body for ticked rows where some genes are unticked: of the genes the search
+ * matched (`loci`), only those of a whole-ticked annotation or ticked on their own. Null if none.
+ */
+export function buildTickedBody(
+  loci: readonly { annotation_id: string; local_id: number }[],
+  set: CompareSet,
+  params: SequencesDownloadParams,
+): DownloadBody | null {
+  const refs = new Set<string>()
+  for (const l of loci) if (hasGene(set, l.annotation_id, l.local_id)) refs.add(locusRef(l.annotation_id, l.local_id))
+  if (!refs.size) return null
+  return {
+    action: params.action,
+    loci: [...refs].map((locus_ref) => ({ locus_ref })),
+    ...(params.transcript ? { transcript: params.transcript } : {}),
+    on_error: "skip",
+    buffer_bp: usesFlank(params.action) ? clampBufferBp(params.bufferBp) : 0,
+    include_exon_coords: Boolean(params.includeExonCoords),
+  }
+}
+
 /** Whole-number percent of genes done, or null while unknown. */
 export function downloadPercent(status: DownloadStatus | null): number | null {
   const total = status?.progress.genes_total
@@ -131,6 +138,29 @@ function waitText(seconds: number): string {
   if (seconds >= 3600) return `${Math.ceil(seconds / 3600)} hour${seconds > 3600 * 1.5 ? "s" : ""}`
   if (seconds >= 60) return `${Math.ceil(seconds / 60)} minutes`
   return `${seconds} seconds`
+}
+
+const NCBI_DOWN = "NCBI is not answering, so new FASTA downloads are paused. Searches, counts and downloads already prepared still work."
+
+function ncbiDownText(retryAfterS: number | null | undefined): string {
+  return retryAfterS && retryAfterS >= 30 ? `${NCBI_DOWN} Try again in about ${waitText(retryAfterS)}.` : NCBI_DOWN
+}
+
+/**
+ * What to tell the person about NCBI (the server's status object), or null when there is nothing
+ * to say (`ok`, `unknown`, or an older server). `degraded` for the server's own limits (rate limit,
+ * key) is not an NCBI outage, so it stays mild.
+ */
+export function ncbiNotice(status: NcbiStatus | null | undefined): { level: "down" | "degraded"; text: string } | null {
+  if (status?.status === "down") return { level: "down", text: ncbiDownText(status.retry_after_s) }
+  if (status?.status !== "degraded") return null
+  const text =
+    status.reason === "rate_limited"
+      ? "NCBI is limiting this server's requests right now, so FASTA downloads may be slow."
+      : status.reason === "api_key_rejected"
+        ? "NCBI is not accepting the server's key right now, so FASTA downloads may be slow."
+        : "NCBI is slow or returning errors, so FASTA downloads may take longer or fail."
+  return { level: "degraded", text }
 }
 
 /** A message a person can act on, from what the API answered to a download request. */
@@ -148,6 +178,8 @@ export function downloadErrorMessage(err: unknown): string {
         return "The server restarted and no longer has your NCBI key. Enter it again if needed, then run it again."
       case "ncbi_key_rate_limited":
         return "Your NCBI key is over its request limit. Try again in a moment."
+      case "ncbi_unavailable":
+        return ncbiDownText((err.detail?.ncbi as NcbiStatus | undefined)?.retry_after_s ?? err.retryAfter)
       case "ncbi_unreachable":
         return "NCBI could not be reached to check your key. Try again in a moment."
       case "too_many_active_downloads":
@@ -172,7 +204,6 @@ export function downloadErrorMessage(err: unknown): string {
   if (err instanceof Error) return err.message
   return "The request failed. Check your connection and try again."
 }
-
 
 /** Why the server skips a gene, in words a person can use. */
 const SKIP_REASON_TEXT: Record<string, string> = {
@@ -216,6 +247,15 @@ export function sequenceCount(e: DownloadEstimate, transcript?: TranscriptPreset
   }
   const genes = e.n_genes ?? e.n_genes_at_least
   return { n: genes, kind: transcript === "all" || !e.complete ? "at_least" : "up_to", skipped: null, skipReason: null }
+}
+
+/**
+ * Sequences beyond one per listed gene: a gene with several copies in an annotation, or another gene
+ * that carries the name as an alias. Zero for a lower bound, or when all transcripts are asked. An "up to" count (the genes the server found, copies included) gives the most it can be.
+ */
+export function extraSequences(c: SequenceCount, listedGenes: number, transcript?: TranscriptPreset): number {
+  if (c.kind === "at_least" || transcript === "all") return 0
+  return Math.max(0, c.n - (listedGenes - (c.skipped ?? 0)))
 }
 
 /** "41 sequences", "at least 7 sequences", "up to 10 sequences" (or only the number part with `noun: false`). */

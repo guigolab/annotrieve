@@ -5,13 +5,22 @@ import type { HitTerm } from "@/lib/api/xrefs-types"
 import type { ResolvedTerm } from "@/lib/genes/adapter"
 
 import {
+  describeScopeWhere,
+  describeNestedExclusion,
+  splitZeroHits,
   buildGeneSetEditorRows,
   formatGeneSetChipLabel,
+  chipsThatFit,
   formatScopeSummary,
   planOpenPrefix,
 } from "./gene-set"
 
 describe("planOpenPrefix", () => {
+  it("keeps every exact name beside a prefix, so the ones over the gene limit can be counted", () => {
+    const names = Array.from({ length: 55 }, (_, i) => `GENE${i}`)
+    assert.equal(planOpenPrefix(`${names.join(" ")} seleno*`).exactToCommit.length, 55)
+  })
+
   it("opens empty when the draft is blank", () => {
     assert.deepEqual(planOpenPrefix(""), {
       mode: "empty",
@@ -68,14 +77,27 @@ describe("formatScopeSummary", () => {
     assert.equal(formatScopeSummary([], []), "All eukaryotes")
   })
 
-  it("lists includes and excluded with a minus", () => {
+  it("says what is excluded in words", () => {
+    assert.equal(formatScopeSummary([], [{ taxid: 40674, label: "Mammalia" }]), "All except Mammalia")
     assert.equal(
       formatScopeSummary(
         [{ taxid: 33208, label: "Metazoa" }],
         [{ taxid: 8782, label: "Aves" }],
       ),
-      "Metazoa, −Aves",
+      "Metazoa except Aves",
     )
+  })
+})
+
+describe("chipsThatFit", () => {
+  const names = Array.from({ length: 50 }, (_, i) => `gene${i}`)
+  it("shows all of a few names in a wide field", () => {
+    assert.equal(chipsThatFit(["tp53", "brca1", "egfr"], 700), 3)
+  })
+  it("cuts a long set, and never to nothing", () => {
+    const n = chipsThatFit(names, 560)
+    assert.ok(n >= 1 && n < 5)
+    assert.equal(chipsThatFit(names, 120), 1)
   })
 })
 
@@ -129,5 +151,46 @@ describe("formatGeneSetChipLabel", () => {
       formatGeneSetChipLabel(["A", "B", "C", "D", "E"]),
       "A, B, C +2",
     )
+  })
+})
+
+describe("splitZeroHits", () => {
+  const anywhere = [{ name: "egfr", n_hits: 2647 }, { name: "tp35", n_hits: 0 }]
+  it("calls every zero-hit name not found when there is no scope", () => {
+    assert.deepEqual(splitZeroHits(["egfr"], false, null, false), { notFound: ["egfr"], outOfScope: [] })
+  })
+  it("separates a gene that is only missing from the scope from one that is nowhere", () => {
+    assert.deepEqual(splitZeroHits(["EGFR", "tp35"], true, anywhere, false), { notFound: ["tp35"], outOfScope: ["EGFR"] })
+  })
+  it("says nothing until the unscoped search answers, and never 'not found' if it fails", () => {
+    assert.deepEqual(splitZeroHits(["egfr"], true, null, false), { notFound: [], outOfScope: [] })
+    assert.deepEqual(splitZeroHits(["egfr"], true, null, true), { notFound: [], outOfScope: ["egfr"] })
+  })
+})
+
+describe("describeScopeWhere", () => {
+  const fungi = [{ taxid: 4751, label: "Fungi" }]
+  const mammals = [{ taxid: 40674, label: "Mammalia" }]
+  it("words the scope", () => {
+    assert.equal(describeScopeWhere([], []), null)
+    assert.equal(describeScopeWhere(fungi, []), "in Fungi")
+    assert.equal(describeScopeWhere([], mammals), "outside Mammalia")
+    assert.equal(describeScopeWhere(fungi, mammals), "in Fungi, without Mammalia")
+  })
+})
+
+
+describe("describeNestedExclusion", () => {
+  const parent: Record<string, string> = { "9443": "40674", "9606": "9443" } // Primates in Mammalia, Homo sapiens in Primates
+  const parentOf = (id: string) => parent[id]
+  const primates = [{ taxid: 9443, label: "Primates" }]
+  const mammals = [{ taxid: 40674, label: "Mammalia" }]
+  it("says when an included clade sits inside an excluded one", () => {
+    assert.equal(describeNestedExclusion(primates, mammals, parentOf), "Primates is inside Mammalia, which is excluded.")
+    assert.equal(describeNestedExclusion(mammals, mammals, parentOf), "Mammalia is excluded.")
+  })
+  it("is quiet when the exclusion only cuts a part", () => {
+    assert.equal(describeNestedExclusion(mammals, [{ taxid: 9606, label: "Homo sapiens" }], parentOf), null)
+    assert.equal(describeNestedExclusion([], mammals, parentOf), null)
   })
 })

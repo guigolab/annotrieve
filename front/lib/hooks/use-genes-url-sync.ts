@@ -1,20 +1,20 @@
 "use client"
 
-import { useEffect, useRef } from "react"
+import { useEffect, useMemo, useRef } from "react"
 import { usePathname, useSearchParams } from "next/navigation"
 
-import type { KeepPolicy } from "@/lib/genes/annotations-controls"
-import { DEFAULT_KEEP } from "@/lib/genes/annotations-controls"
-import type { CoverageRange } from "@/lib/genes/coverage"
+import type { AnnotationsSort, AnnotationsSortDir, KeepPolicy } from "@/lib/genes/annotations-controls"
+import { DEFAULT_KEEP, DEFAULT_SORT, DEFAULT_SORT_DIR } from "@/lib/genes/annotations-controls"
 import type { SelectedTaxon } from "@/lib/genes/taxa"
 import { taxaFromIds } from "@/lib/genes/taxa"
-import type { ReleaseYears } from "@/lib/genes/release"
+import type { CompareSet } from "@/lib/genes/compare-set"
+import { selectionParam, selectionRoom } from "@/lib/genes/selection-link"
+import { encodeSelection, type PackableSelection } from "@/lib/genes/url-pack"
 import type { GenesListFilters } from "@/lib/genes/list-filters"
 import {
   buildGenesQueryString,
   listFiltersFromUrlState,
   parseGenesSearchParams,
-  resolveCoverageFromUrl,
   type GenesUrlState,
 } from "@/lib/genes/url"
 import {
@@ -29,8 +29,6 @@ export type GenesHydratePayload = {
   excluded: Set<string>
   listFilters: GenesListFilters
   sources: Set<number> | null
-  coverage: CoverageRange | null
-  release: ReleaseYears | null
   includeTaxa: SelectedTaxon[]
   excludeTaxa: SelectedTaxon[]
   viewRank: string | null
@@ -38,7 +36,10 @@ export type GenesHydratePayload = {
   unit: CountUnit
   keep: KeepPolicy
   search: string
-  comparePicks: string[]
+  sort: AnnotationsSort | null
+  sortDir: AnnotationsSortDir
+  /** The ticks the link asks for; null when it asks for none. */
+  selection: PackableSelection | null
   /** Annotation whose sheet the link opens. */
   sheet: string | null
   raw: GenesUrlState
@@ -54,8 +55,6 @@ function payloadFromSearchParams(
     excluded: new Set(raw.exclude.map((n) => n.toLowerCase())),
     listFilters,
     sources: raw.sources != null ? new Set(raw.sources) : null,
-    coverage: null, // resolved later when termCount known
-    release: raw.ry,
     includeTaxa: taxaFromIds(raw.includeTaxids),
     excludeTaxa: taxaFromIds(raw.excludeTaxids),
     viewRank: raw.viewRank,
@@ -63,7 +62,9 @@ function payloadFromSearchParams(
     unit: raw.unit ?? DEFAULT_COUNT_UNIT,
     keep: raw.keep ?? DEFAULT_KEEP,
     search: raw.q ?? "",
-    comparePicks: raw.cp,
+    sort: raw.sort ? raw.sort.sort : DEFAULT_SORT,
+    sortDir: raw.sort ? raw.sort.sortDir : DEFAULT_SORT_DIR,
+    selection: raw.selection,
     sheet: raw.a,
     raw,
   }
@@ -84,6 +85,14 @@ function writeQuery(qs: string, push: boolean) {
   else window.history.replaceState(null, "", url)
 }
 
+/** The query for the store's state: the ticks are written last, in what room the rest leaves. */
+function buildLink(state: Parameters<typeof useGenesUrlSync>[0]): { qs: string; omitted: number } {
+  const { ticks, listed, pendingSelection, ...rest } = state
+  const room = selectionRoom(buildGenesQueryString(rest))
+  const sel = pendingSelection ? { value: encodeSelection(pendingSelection), omitted: 0 } : selectionParam(ticks, listed, room)
+  return { qs: buildGenesQueryString({ ...rest, selection: sel.value }), omitted: sel.omitted }
+}
+
 /**
  * Sync genes URL with store state.
  * Push only when changing `view`; every other change replaces.
@@ -95,9 +104,6 @@ export function useGenesUrlSync(
     exclude: string[]
     listFilters: GenesListFilters
     sources: Set<number>
-    coverage: CoverageRange | null
-    release: ReleaseYears | null
-    termCount: number
     includeTaxids: number[]
     excludeTaxids: number[]
     viewRank: string | null
@@ -105,7 +111,13 @@ export function useGenesUrlSync(
     unit: CountUnit
       keep: KeepPolicy
     search: string
-    comparePicks: string[]
+    sort: AnnotationsSort | null
+    sortDir: AnnotationsSortDir
+    /** What is ticked, and the ids of the rows the list shows (a link may say "every listed row"). */
+    ticks: CompareSet
+    listed: readonly string[]
+    /** A link's "every listed row", kept in the URL until the list is there to resolve it. */
+    pendingSelection: PackableSelection | null
     /** Id of the annotation whose sheet is open (or being opened from the URL). */
     sheet: string | null
     ready: boolean
@@ -114,6 +126,8 @@ export function useGenesUrlSync(
 ) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const link = useMemo(() => buildLink(state), [state.names, state.exclude, state.listFilters, state.sources, state.includeTaxids, state.excludeTaxids, state.viewRank, state.view, state.unit, state.keep, state.search, state.sort, state.sortDir, state.ticks, state.listed, state.pendingSelection, state.sheet])
   const hydratedRef = useRef(false)
   const prevViewRef = useRef<GenesView | null>(null)
   const prevSheetRef = useRef<string | null>(null)
@@ -164,7 +178,7 @@ export function useGenesUrlSync(
       skipWriteRef.current = false
       return
     }
-    const qs = buildGenesQueryString(state)
+    const qs = link.qs
     const written = canonical(qs)
     const current = canonical(searchParams.toString())
     if (written === current) {
@@ -201,27 +215,7 @@ export function useGenesUrlSync(
     lastWrittenQsRef.current = written
     sheetPushedRef.current = sheetOpened
     writeQuery(qs, viewChanged || sheetOpened)
-  }, [
-    state.names,
-    state.exclude,
-    state.listFilters,
-    state.sources,
-    state.coverage,
-    state.release,
-    state.termCount,
-    state.includeTaxids,
-    state.excludeTaxids,
-    state.viewRank,
-    state.view,
-    state.unit,
-    state.keep,
-    state.search,
-    state.comparePicks,
-    state.sheet,
-    state.ready,
-    pathname,
-    searchParams,
-  ])
-}
+  }, [link, state.view, state.sheet, state.ready, pathname, searchParams])
 
-export { resolveCoverageFromUrl }
+  return { selectionOmitted: link.omitted }
+}

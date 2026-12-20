@@ -1,44 +1,34 @@
 "use client"
 
-import { Link2 } from "lucide-react"
-import { toast } from "sonner"
+import { useEffect, useRef, useState } from "react"
+import { Check, Link2 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { useGenesNotice } from "@/lib/genes/notice"
 
-/** Above this many characters a pasted link is at risk of being cut by chat and mail apps. */
-export const LINK_SOFT_LIMIT = 2000
-
-/** The whole page state lives in the URL, so sharing it is one copy. */
+/** Copies the address bar: the page keeps it as the link to what is on screen (see use-genes-url-sync). */
 export function GenesCopyLink() {
+  const [copied, setCopied] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout>>()
+  useEffect(() => () => clearTimeout(timer.current), [])
+
   const copy = async () => {
     try {
-      const link = window.location.href
-      await navigator.clipboard.writeText(link)
-      if (link.length > LINK_SOFT_LIMIT) {
-        // Chat and mail apps often cut a link somewhere around here; browsers and the server do not.
-        toast.warning("Link copied, but it is long", {
-          description: `${link.length.toLocaleString()} characters. Some chat and mail apps cut links over ${LINK_SOFT_LIMIT.toLocaleString()}. Fewer taxa or list filters make it shorter.`,
-          duration: 8000,
-        })
-      } else {
-        toast.success("Link copied")
-      }
+      await navigator.clipboard.writeText(window.location.href)
+      useGenesNotice.getState().dismiss()
+      setCopied(true)
+      clearTimeout(timer.current)
+      timer.current = setTimeout(() => setCopied(false), 2000)
     } catch {
-      toast.error("Could not copy the link")
+      useGenesNotice.getState().notify("Could not copy the link. Copy it from the address bar.")
     }
   }
+
   return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      className="h-9 shrink-0 gap-1.5 px-2.5"
-      aria-label="Copy link to this view"
-      title="Copy link to this view"
-      onClick={() => void copy()}
-    >
-      <Link2 className="h-4 w-4" aria-hidden />
-      <span className="hidden sm:inline">Copy link</span>
+    <Button type="button" size="sm" variant="outline" className="h-10 shrink-0 gap-1.5 px-3" onClick={copy} title="Copy a link to this search, its filters and the ticked annotations">
+      {copied ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Link2 className="h-3.5 w-3.5" aria-hidden />}
+      <span className="max-sm:sr-only">{copied ? "Link copied" : "Copy link"}</span>
+      <span className="sr-only" role="status" aria-live="polite">{copied ? "Link copied" : ""}</span>
     </Button>
   )
 }

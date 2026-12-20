@@ -56,6 +56,6 @@ async def get_usage_capabilities():
 @router.get("/analytics/top-entities")
 async def get_top_entities():
     """
-    Top-10 opened assemblies, annotations, and taxons by unique users.
+    Top-10 opened assemblies, annotations, and taxons, and top-10 searched genes, by unique users.
     """
     return analytics_service.get_top_entities()

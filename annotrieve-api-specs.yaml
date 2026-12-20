@@ -3,13 +3,17 @@ openapi: 3.1.0
 info:
   version: "1.0.0"
   title: "Annotrieve API"
-  description: "Annotrieve is a central catalogue of eukaryotic genome annotations. Every week it collects GFF3 annotations from Ensembl, NCBI RefSeq, NCBI GenBank and a community registry, then normalises and indexes them and computes feature statistics. The API serves this catalogue: annotation and assembly metadata, filtered GFF3 streaming, gene, transcript and BUSCO statistics, taxonomy navigation, and sequence-name resolution. It is the same API that powers the Annotrieve web portal (https://genome.crg.es/annotrieve) and the annocli command-line client. It is public and read-only, and needs no authentication."
+  description: "Annotrieve is a central catalogue of eukaryotic genome annotations. Every week it collects GFF3 annotations from Ensembl, NCBI RefSeq, NCBI GenBank and a community registry, then normalises and indexes them and computes feature statistics. The API serves this catalogue: annotation and assembly metadata, filtered GFF3 streaming, gene, transcript and BUSCO statistics, taxonomy navigation, and sequence-name resolution. It is the same API that powers the Annotrieve web portal (the web interface at https://genome.crg.es/annotrieve, also on genome.crg.eu and genome.crg.cat) and the annocli command-line client. It is public and read-only, and needs no authentication."
   contact:
     email: "emilio.righi@crg.eu"
 
 servers:
   - url: https://genome.crg.es/annotrieve/api/v0
-    description: Production server
+    description: Production server (genome.crg.es)
+  - url: https://genome.crg.eu/annotrieve/api/v0
+    description: Same API on genome.crg.eu
+  - url: https://genome.crg.cat/annotrieve/api/v0
+    description: Same API on genome.crg.cat
 
 tags:
   - name: "annotations"

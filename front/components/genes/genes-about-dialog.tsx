@@ -217,8 +217,9 @@ export function GenesAboutButton() {
             <Section title="6. Get FASTA">
               <P>
                 Pick the annotations (all listed, or the ones you ticked), the genes (click a chip to leave one out) and what to
-                get: CDS, transcript, protein or genomic sequence, and for each gene the longest transcript, the longest coding
-                one, or all. A download holds at most {MAX_FASTA_SEQUENCES.toLocaleString()} sequences; over that, the sheet says so and Start stays off.
+                get: CDS, transcript, protein or genomic sequence. For CDS, transcript and protein you also choose, for each gene,
+                the longest transcript, the longest coding one, or all. Genomic is the whole gene, start to end, one record per
+                gene, plus an optional flank; a gene on the minus strand is written as its reverse complement. A download holds at most {MAX_FASTA_SEQUENCES.toLocaleString()} sequences; over that, the sheet says so and Start stays off.
               </P>
               <P>
                 The sequence count is asked of the server when the sheet opens. It reads &quot;up to&quot; when genes with several copies

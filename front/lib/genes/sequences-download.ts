@@ -14,7 +14,7 @@ import type {
 export const MAX_SEQUENCES_BUFFER_BP = 10_000
 
 /** The server never returns more than this many sequences from one download. */
-/** The sequence types a flank (`buffer_bp`) applies to: the transcript and the whole span with introns. */
+/** The sequence types a flank (`buffer_bp`) applies to: the transcript and the whole gene. */
 export function usesFlank(action: SequenceAction): boolean {
   return action === "transcript" || action === "genomic"
 }
@@ -30,21 +30,48 @@ export const FASTA_TRANSCRIPT_CHOICES: { id: TranscriptPreset; label: string }[]
 
 /**
  * What a transcript choice gives for this sequence type. "Longest" is the longest coding sequence
- * for CDS and protein, but the longest spliced transcript for transcript and genomic (checked on
+ * for CDS and protein, but the longest spliced transcript for transcript (checked on
  * 2,233 genes: the CDS pick equals "Longest CDS" every time, the transcript pick differs for 386).
  */
 export function transcriptHelp(id: TranscriptPreset, action: SequenceAction): string {
-  const coding = action === "cds" || action === "protein"
   if (id === "longest_cds") return "The transcript with the longest coding sequence."
   if (id === "longest") {
-    if (coding) return "The transcript with the longest coding sequence of each gene."
-    return action === "genomic"
-      ? "The longest spliced transcript of each gene. You get the span of that transcript, which can be shorter than the whole gene."
+    return action === "cds" || action === "protein"
+      ? "The transcript with the longest coding sequence of each gene."
       : "The longest spliced transcript of each gene."
   }
-  return action === "genomic"
-    ? "Every transcript of each gene, one sequence each. Many share the same span, so the file can be large."
-    : "Every transcript of each gene, one sequence each."
+  return "Every transcript of each gene, one sequence each."
+}
+
+/** Genomic is the whole gene, start to end (one record per gene), so there is no transcript to choose. */
+export function usesTranscript(action: SequenceAction): boolean {
+  return action !== "genomic"
+}
+
+/** The server counts sequences from the GFFs only up to this many genes. */
+const COUNT_MAX_GENES = 1000
+
+/**
+ * Genomic needs no dry run: one record per gene, so the genes we already know are the count. Ticked
+ * genes were listed one by one (`body.loci`): exact. Otherwise the list's count is a floor (a name
+ * with several copies gives more). `ready` is false while there is nothing to download yet.
+ */
+export function genomicSize(body: DownloadBody | null, listedGenes: number): { count: number; exact: boolean; ready: boolean } {
+  const ticked = body?.loci?.length
+  return ticked != null ? { count: ticked, exact: true, ready: true } : { count: listedGenes, exact: false, ready: body != null }
+}
+
+/**
+ * Why the sequence count is only a floor: more genes than the server counts, and a transcript rule
+ * that can give several sequences per gene. Null when the count is sound (or the download is refused anyway).
+ */
+export function uncountedNote(e: DownloadEstimate, transcript: TranscriptPreset | undefined, action: SequenceAction): string | null {
+  if (e.over_limit || e.n_sequences != null || !usesTranscript(action) || transcript !== "all") return null
+  if ((e.n_genes ?? e.n_genes_at_least) <= COUNT_MAX_GENES) return null
+  return (
+    e.note ||
+    `Sequences not counted for more than ${COUNT_MAX_GENES.toLocaleString()} genes. One gene can give several sequences; a download over ${MAX_FASTA_SEQUENCES.toLocaleString()} sequences is refused after it has started.`
+  )
 }
 
 export interface SequencesDownloadParams {
@@ -91,13 +118,20 @@ export function buildSequencesBody(
   params: SequencesDownloadParams,
 ): DownloadBody | null {
   if (!pins.length) return null
+  const action = params.action
   const loci: SequencesLocus[] = []
+  const seen = new Set<string>()
   for (const pin of pins) {
-    const transcriptId = pin.transcriptId ?? resolvedTranscripts[pin.id]
     const locus_ref = `${pin.annotationId}:${pin.localId}`
+    if (action === "genomic") {
+      // The whole gene, whatever transcript was pinned: one record per gene.
+      if (!seen.has(locus_ref)) loci.push({ locus_ref })
+      seen.add(locus_ref)
+      continue
+    }
+    const transcriptId = pin.transcriptId ?? resolvedTranscripts[pin.id]
     loci.push(transcriptId ? { locus_ref, transcript_id: transcriptId } : { locus_ref })
   }
-  const action = params.action
   const buffer_bp =
     usesFlank(action) ? clampBufferBp(params.bufferBp) : 0
   return {
@@ -123,7 +157,7 @@ export function buildQueryBody(
   return {
     action: params.action,
     query: { names: [...names], annotation_ids: [...annotationIds], alias: "include" },
-    ...(params.transcript ? { transcript: params.transcript } : {}),
+    ...(params.transcript && usesTranscript(params.action) ? { transcript: params.transcript } : {}),
     max_genes: MAX_FASTA_SEQUENCES,
     on_error: "skip",
     buffer_bp: usesFlank(params.action) ? clampBufferBp(params.bufferBp) : 0,
@@ -146,7 +180,7 @@ export function buildTickedBody(
   return {
     action: params.action,
     loci: [...refs].map((locus_ref) => ({ locus_ref })),
-    ...(params.transcript ? { transcript: params.transcript } : {}),
+    ...(params.transcript && usesTranscript(params.action) ? { transcript: params.transcript } : {}),
     on_error: "skip",
     buffer_bp: usesFlank(params.action) ? clampBufferBp(params.bufferBp) : 0,
     include_exon_coords: Boolean(params.includeExonCoords),
@@ -238,6 +272,7 @@ const SKIP_REASON_TEXT: Record<string, string> = {
   filtered_out: "no transcript passed the filters",
   annotation_not_found: "annotation not found",
   locus_not_found: "gene not found",
+  window_too_large: "gene too long",
 }
 
 /** What a dry run says the FASTA will hold. */

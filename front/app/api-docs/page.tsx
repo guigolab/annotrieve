@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
 // @ts-ignore - js-yaml types may not be available
 import * as yaml from 'js-yaml'
-import { getXrefsApiBase } from '@/lib/config/env'
+import { getApiBase, getXrefsApiBase } from '@/lib/config/env'
+import { withBase } from '@/lib/api-docs'
 
 type ApiKey = 'annotrieve' | 'genes'
 
@@ -27,13 +28,14 @@ async function loadSpec(api: ApiKey): Promise<{ spec: any; source: string }> {
     if (!res.ok) throw new Error(`Failed to fetch spec: ${res.status} ${res.statusText}`)
     const spec = await res.json()
     // The served spec says servers: "." (relative to itself); the page lives elsewhere, so pin the base.
-    return { spec: { ...spec, servers: [{ url: base }] }, source }
+    return { spec: withBase(spec, base), source }
   }
   const source = '/annotrieve/annotrieve-api-specs.yaml'
   const res = await fetch(source)
   if (!res.ok) throw new Error(`Failed to fetch spec: ${res.status} ${res.statusText}`)
   try {
-    return { spec: yaml.load(await res.text()) as any, source }
+    const spec = yaml.load(await res.text()) as any
+    return { spec: withBase(spec, spec.servers?.[0]?.url ?? getApiBase()), source }
   } catch (e) {
     throw new Error(`Failed to parse API specification: ${e instanceof Error ? e.message : String(e)}`)
   }

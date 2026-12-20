@@ -18,6 +18,7 @@ import {
   flankToCommit,
   FASTA_TRANSCRIPT_CHOICES,
   transcriptHelp,
+  usesTranscript,
   MAX_SEQUENCES_BUFFER_BP,
   ncbiNotice,
   type SequencesDownloadParams,
@@ -36,7 +37,7 @@ const SEQUENCE_TILE_HINT: Record<SequenceAction, string> = {
   cds: "Spliced coding sequence",
   transcript: "Spliced, optional flank",
   protein: "Translated from the CDS",
-  genomic: "Whole span, with introns",
+  genomic: "Whole gene, plus flank",
 }
 
 /** One tab stop for a radio group; arrows move and pick, as radios do. */
@@ -141,7 +142,13 @@ export function SequenceOptions({
           </span>
         </div>
       ) : null}
-      {withTranscript ? (
+      {value.action === "genomic" ? (
+        <p className="text-xs leading-snug text-muted-foreground">
+          The whole gene, start to end, one record per gene. A gene on the minus strand is written as its reverse
+          complement. Very long genes can be refused, and the file can be large.
+        </p>
+      ) : null}
+      {withTranscript && usesTranscript(value.action) ? (
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
             <span id={`${idPrefix}-transcript`} className="text-sm">

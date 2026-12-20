@@ -263,6 +263,8 @@ export interface DownloadEstimate {
   n_skipped?: number | null
   skip_reasons?: Record<string, number> | null
   est_bp_upper_bound: number
+  /** The server's own words when it could not count (older servers do not send it). */
+  note?: string | null
   max_genes: number
   max_sequences: number
   over_limit: boolean

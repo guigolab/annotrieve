@@ -49,7 +49,11 @@ export function GenesSelectionDownload() {
     >
       <DownloadItem
         title="Sequences (FASTA)"
-        what="One sequence per selected model, from the transcript drawn for it."
+        what={
+          seq.action === "genomic"
+            ? "One record per selected gene: the whole gene, whatever transcript is drawn."
+            : "One sequence per selected model, from the transcript drawn for it."
+        }
       >
         <SequenceOptions value={seq} onChange={setSeq} idPrefix="sel-seq" />
         <p className="text-xs text-muted-foreground">

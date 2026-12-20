@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { Dna, Database, Network } from "lucide-react"
+import { Dna, Database, Network, Search } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { buildEntityDetailsUrl, cn } from "@/lib/utils"
 import type { TopEntitiesResponse, TopEntityRow } from "@/lib/api/analytics"
@@ -78,6 +78,7 @@ export function UsageTopEntities({ data, loading, className }: UsageTopEntitiesP
     data.top_assemblies.length === 0 &&
     data.top_annotations.length === 0 &&
     data.top_taxons.length === 0 &&
+    !data.top_genes?.length &&
     data.as_of == null
 
   return (
@@ -85,7 +86,7 @@ export function UsageTopEntities({ data, loading, className }: UsageTopEntitiesP
       <div>
         <h2 className="text-xl font-semibold tracking-tight">Most opened</h2>
         <p className="text-sm text-muted-foreground mt-1">
-          Top assemblies, annotations, and taxa by unique users who opened them.
+          Top assemblies, annotations, and taxa by unique users who opened them, and genes by unique users who searched them.
         </p>
       </div>
 
@@ -96,7 +97,7 @@ export function UsageTopEntities({ data, loading, className }: UsageTopEntitiesP
           Aggregates update daily after the usage job runs.
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
           <EntityList
             title="Assemblies"
             icon={Database}
@@ -114,6 +115,12 @@ export function UsageTopEntities({ data, loading, className }: UsageTopEntitiesP
             icon={Network}
             rows={data?.top_taxons ?? []}
             hrefFor={(row) => buildEntityDetailsUrl("taxon", row.id)}
+          />
+          <EntityList
+            title="Genes"
+            icon={Search}
+            rows={data?.top_genes ?? []}
+            hrefFor={(row) => `/genes/?names=${encodeURIComponent(row.id)}`}
           />
         </div>
       )}

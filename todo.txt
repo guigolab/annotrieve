@@ -137,3 +137,54 @@ OPEN DECISIONS (owner):
      (needs A1 first; otherwise the page can only guess). Recommended: wait for A1.
  D5. Commit c5eec6c has a one-parent "Merge" message: reword with git commit --amend (not pushed)?
  D6. Pinned heatmap row "All clades": relabel to follow the scope, or keep "Eukaryota"?
+
+OWNER DECISIONS 2026-12-20 (relayed by the API session; nothing deployed yet on the API side):
+ A1: no up-front count. Page shows "Sequences not counted for more than 1,000 genes. One gene can give
+     several sequences; a download over 5,000 sequences is refused after it has started." when the dry
+     run has more than 1,000 genes, n_sequences is null and the transcript choice is "All" (Start stays
+     open). DONE in the page (uncountedNote); it uses the API's `note` once the API sends one. D4 is covered.
+ D1/D2: genomic becomes the whole gene span, one record per gene, plus flank; the transcript choice
+     no longer applies. PAGE DONE (your request): no "Transcript per gene" control for genomic, no
+     `transcript` sent, no dry run (the count comes from the listed genes: "at least N", exact for
+     ticked genes). STILL TO DO WHEN THE API IS DEPLOYED (API session will message): change the genomic
+     tile hint ("Whole span, with introns") to "whole gene, plus flank". "Already prepared" and the
+     skipped-genes note are not shown for genomic (they come from the dry run).
+ API: scaffold names (scaffold_31) are now resolved from assembly_report.txt (A4), reason "sequence name
+     not in NCBI: <name>". Not deployed.
+
+GENOMIC LIVE 2026-12-20 (API e077f31): genomic = the whole gene (start..end as in /loci) plus buffer_bp, one
+ record per gene, minus-strand genes as their reverse complement, header 6th field = gene id. PAGE DONE
+ (staged): tile hint "Whole gene, plus flank"; a note under the flank (whole gene, reverse complement on the
+ minus strand, very long genes can be refused, file can be large); Help text; pinned-model export asks for
+ each gene once with no transcript for genomic; "gene too long" text for the skip reason window_too_large.
+ The Genes API docs tab loads the live openapi.json, so it follows the API by itself.
+ NOT CHECKED: a real genomic download (TP53, minus strand; one plus-strand gene), and how window_too_large
+ reaches the page (skip reason in the dry run, a POST error, or only the report): not in the spec.
+
+GENES API IN THE ANNOTRIEVE USAGE JOB 2026-12-20 (staged, not committed; owner choices: no date cut-off, the
+ developer IP is NOT excluded, no events log, top genes follow the other top-10 lists, same capabilities list):
+ - server/jobs/track_users.py reads Annotrieve's api.log and, when GENES_LOGS_PATH is set, the Genes api.log, into
+   the same per-IP summaries (one visitor in both = one UserAnalytics row, `services` lists where). compose: the
+   Celery worker mounts /data/annotrieve-xrefs/logs read-only at /var/log/genes (needs a redeploy of the worker).
+ - jobs/services/usage_path.py classify_genes_path: only /annotrieve-genes/api/v1 counts. Not counted at all:
+   unknown paths (scanners), /health, /ncbi/status, /downloads/quota, GET/DELETE /downloads/<id>, report, fasta, and POST /downloads?dry_run
+   (the page fires it when the sheet opens). A download counts once, when started (POST /downloads).
+   Capabilities: genes_search, genes_transcripts, genes_fasta, genes_other (shown in the same /usage list).
+ - UsageRollup: by_service {service: {unique_users, requests}} (also in /analytics/capabilities as by_service) and
+   top_genes (top 10 by unique users, names from the `names=` query of /hits, /loci, /distributions; a name is
+   listed only when 3+ visitors searched it, MIN_USERS_PER_TOP_GENE; this replaces the "no minimum" choice after review).
+   /usage page: a fourth card "Genes" in "Most opened".
+ - If GENES_LOGS_PATH is set but the Genes log cannot be read, the job writes nothing that night (it would
+   rewrite shared visitors from the Annotrieve log alone).
+ - The Genes log has no rotation: do not rotate or truncate it, the job rewrites visit stats from the whole file.
+ - Tests: 102 unit tests pass (tests/unit/jobs, tests/unit/services); tests/integration/test_analytics.py cannot run
+   on this machine (mongoengine/mongomock version), unrelated to this change.
+
+API DOCS: BASE URLS AND VERSION 2026-12-20 (staged, not committed; front/app/api-docs/page.tsx, withBase):
+ - Both tabs now start with "Base URLs": genome.crg.es, genome.crg.eu and genome.crg.cat (all three answer 200 for
+   /annotrieve/api/v0 and /annotrieve-genes/api/v1, checked), plus a worked example. Redoc "servers" lists the three.
+ - The number next to the title is now the URL's version (v0, v1). Before it showed the spec file's own number:
+   1.0.0 (hand-written public/annotrieve-api-specs.yaml, info.version) and 1.1.0 (FastAPI version= in the Genes
+   API api/main.py), which looked like the API version. API owner: align or drop info.version there if wanted.
+ - Not changed: the Genes API's own spec text (annotrieve-xrefs). Other pages that name only genome.crg.es: none found.
+

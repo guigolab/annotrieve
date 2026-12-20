@@ -77,6 +77,7 @@ class UserAnalytics(DynamicDocument):
     first_visit = DateTimeField()
     last_visit = DateTimeField()
     visits_count = IntField()
+    services = ListField(StringField())  # which services the visitor used: "annotrieve", "genes"
     meta = {
         'indexes': [
             'country',
@@ -111,6 +112,8 @@ class UsageRollup(DynamicDocument):
     top_assemblies = ListField(DictField())  # [{id, unique_users, label, ...}]
     top_annotations = ListField(DictField())
     top_taxons = ListField(DictField())
+    by_service = DictField()  # service -> {unique_users, requests}
+    top_genes = ListField(DictField())  # [{id, label, unique_users}] from Genes API searches
     meta = {
         "indexes": ["key", "as_of"],
         "collection": "usage_rollup",

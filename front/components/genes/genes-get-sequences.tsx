@@ -37,10 +37,12 @@ import {
   buildQueryBody,
   buildTickedBody,
   extraSequences,
+  genomicSize,
   formatSequenceCount,
   MAX_FASTA_SEQUENCES,
   sequenceCount,
   skippedNote,
+  uncountedNote,
   type SequencesDownloadParams,
 } from "@/lib/genes/sequences-download"
 import { cn } from "@/lib/utils"
@@ -152,9 +154,11 @@ export function GenesGetSequences({ terms, pipeline, blocked = null }: GenesGetS
   // The flank changes neither the genes nor the count, so a new flank keeps the last answer on screen
   // (Start stays enabled) until the server answers for the exact request.
   const sameButFlank = bodyKey(body && { ...body, buffer_bp: 0 })
+  // Genomic is one record per gene, so the genes we already know are the count: no dry run.
+  const noDryRun = seq.action === "genomic"
   const estimate = useQuery<DownloadEstimate>({
     queryKey: ["genes-dataset-size", bodyKey(body), sameButFlank],
-    enabled: open && body != null && !tooManyLoci,
+    enabled: open && body != null && !tooManyLoci && !noDryRun,
     staleTime: 5 * 60 * 1000,
     retry: false,
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === sameButFlank ? prev : undefined),
@@ -163,8 +167,11 @@ export function GenesGetSequences({ terms, pipeline, blocked = null }: GenesGetS
   // The server counts the sequences from the GFFs for this sequence type and transcript choice;
   // until it answers (or when it cannot), the count from the list is a rough stand-in.
   const counted = estimate.data ? sequenceCount(estimate.data, seq.transcript) : null
-  const count = counted?.n ?? localCount
-  const lowerBound = counted == null || counted.kind !== "exact"
+  const genomic = noDryRun ? genomicSize(body, localCount) : null
+  const count = counted?.n ?? genomic?.count ?? localCount
+  const lowerBound = genomic ? !genomic.exact : counted == null || counted.kind !== "exact"
+  const sized = genomic ? genomic.ready : estimate.isSuccess
+  const uncounted = estimate.data ? uncountedNote(estimate.data, seq.transcript, seq.action) : null
   const over = tooManyLoci || (estimate.data ? estimate.data.over_limit || !estimate.data.complete : localCount > MAX_FASTA_SEQUENCES)
   const skipped = counted ? skippedNote(counted) : null
   // The count can be higher than the genes listed: say why, or it looks like a mistake.
@@ -174,7 +181,8 @@ export function GenesGetSequences({ terms, pipeline, blocked = null }: GenesGetS
   const countError = (partial ? loci.error : null) ?? estimate.error
   const recount = () => void (partial && loci.error ? loci.refetch() : estimate.refetch())
   // The quota is charged on the larger of genes and sequences; only an exact count says which.
-  const quotaNote = useFastaQuotaNote(open, over || counted?.kind !== "exact" ? null : Math.max(count, estimate.data?.n_genes ?? 0))
+  const quotaSize = genomic ? (genomic.exact ? count : null) : counted?.kind === "exact" ? Math.max(count, estimate.data?.n_genes ?? 0) : null
+  const quotaNote = useFastaQuotaNote(open, over ? null : quotaSize)
 
   const duration = useDurationNote(open, count)
 
@@ -420,17 +428,18 @@ export function GenesGetSequences({ terms, pipeline, blocked = null }: GenesGetS
                   <>
                     {estimate.data?.cached && !estimate.isPlaceholderData ? (
                       <p className="text-xs text-muted-foreground">Already prepared: it comes back at once.</p>
-                    ) : estimate.isSuccess && !over && count > 0 ? (
+                    ) : sized && !over && count > 0 ? (
                       <p className="text-xs text-muted-foreground">{duration}</p>
                     ) : null}
                     {foundNote && !over ? <p className="text-xs text-muted-foreground">{foundNote}</p> : null}
+                    {uncounted ? <p className="text-xs text-amber-700 dark:text-amber-400">{uncounted}</p> : null}
                     {skipped && !over ? <p className="text-xs text-muted-foreground">{skipped}.</p> : null}
                     <NcbiNotice open={open} />
                     {quotaNote ? <p className="text-xs text-amber-600 dark:text-amber-400">{quotaNote}</p> : null}
                     <Button
                       type="button"
                       className="h-9 w-full gap-1.5"
-                      disabled={!body || !estimate.isSuccess || over}
+                      disabled={!body || !sized || over}
                       aria-describedby={over ? "ds-over-limit" : undefined}
                       onClick={onStart}
                     >

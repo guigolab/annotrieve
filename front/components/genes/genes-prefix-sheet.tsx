@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { useQuery } from "@tanstack/react-query"
+import { useInfiniteQuery } from "@tanstack/react-query"
 import { Loader2, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -18,7 +18,7 @@ import {
   searchNames,
   xrefsErrorMessage,
 } from "@/lib/api/xrefs"
-import type { NameCategory, NameSuggestion } from "@/lib/api/xrefs-types"
+import type { NameCategory, NameSuggestion, NamesResponse } from "@/lib/api/xrefs-types"
 import {
   MAX_NAMES_GET,
   NAME_CATEGORY_ORDER,
@@ -83,7 +83,8 @@ export function GenesPrefixSheet({
   const prefix = normalized && "prefix" in normalized ? normalized.prefix : null
   const localError = normalized && "error" in normalized ? normalized.error : null
 
-  const query = useQuery({
+  // The server gives the names a page at a time (500, from `offset`); "Show more" follows `next_offset`.
+  const query = useInfiniteQuery({
     queryKey: [
       "genes-names",
       prefix,
@@ -92,12 +93,16 @@ export function GenesPrefixSheet({
     ],
     enabled: open && Boolean(prefix),
     staleTime: 10 * 60 * 1000,
-    queryFn: ({ signal }) =>
+    initialPageParam: 0,
+    getNextPageParam: (last: NamesResponse) => last.next_offset ?? undefined,
+    queryFn: ({ signal, pageParam }) =>
       searchNames(
         {
           prefix: prefix!,
           include_taxids: includeTaxids.length ? includeTaxids : null,
           exclude_taxids: excludeTaxids.length ? excludeTaxids : null,
+          // Not sent for the first page: a server without paging refuses the parameter.
+          offset: pageParam || undefined,
         },
         { signal },
       ),
@@ -105,7 +110,8 @@ export function GenesPrefixSheet({
 
   // While a new prefix is typing/fetching, do not offer actions on the previous prefix's rows.
   const settled = draft.trim() === debounced && !query.isFetching
-  const rows = query.data?.results ?? NO_NAME_ROWS
+  const rows = useMemo(() => query.data?.pages.flatMap((p) => p.results) ?? NO_NAME_ROWS, [query.data])
+  const total = query.data?.pages[0]?.total ?? rows.length
   const bucketCounts = useMemo(() => {
     const counts = new Map<NameCategory, number>()
     for (const row of rows) {
@@ -205,7 +211,7 @@ export function GenesPrefixSheet({
           <div className="px-4 pb-3 flex flex-wrap gap-1.5 shrink-0">
             {NAME_CATEGORY_ORDER.map((item) => {
               const count =
-                item.id === "all" ? rows.length : bucketCounts.get(item.id) ?? 0
+                item.id === "all" ? total : bucketCounts.get(item.id) ?? 0
               if (count === 0) return null
               return (
                 <button
@@ -259,13 +265,13 @@ export function GenesPrefixSheet({
               list matching gene names.
             </p>
           )}
-          {query.isFetching && (
+          {query.isFetching && !query.isFetchingNextPage && (
             <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />
               Expanding prefix…
             </div>
           )}
-          {!query.isFetching && prefix && !errorMessage && !visible.length && (
+          {!query.isFetching && prefix && !errorMessage && !visible.length && !query.hasNextPage && (
             <p className="px-2 py-6 text-xs text-muted-foreground text-center">
               {activeBucket === "all"
                 ? "No gene names match this prefix."
@@ -309,6 +315,24 @@ export function GenesPrefixSheet({
               </label>
             )
           })}
+          {rows.length > 0 && rows.length < total ? (
+            <div className="flex flex-col items-center gap-1.5 px-2 py-3 text-xs text-muted-foreground">
+              <span className="tabular-nums">
+                {rows.length.toLocaleString()} of {total.toLocaleString()} names
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8"
+                disabled={!query.hasNextPage || query.isFetchingNextPage}
+                onClick={() => void query.fetchNextPage()}
+              >
+                {query.isFetchingNextPage ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                Show more
+              </Button>
+            </div>
+          ) : null}
         </div>
 
 

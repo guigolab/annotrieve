@@ -2,7 +2,7 @@
 
 Status: proposal, nothing built. Mockups use made-up data.
 
-The Genes page already has a clade × gene heatmap (Presence), violin plots (Length), a per-gene
+The Genes page already has a clade × gene heatmap (Presence; its cells open a card with one dot per annotation, by gene length), a per-gene
 structure card (annotation sheet, Genes tab) and a compare page for pinned models. These three
 ideas add views that answer different questions:
 
@@ -42,7 +42,7 @@ branch, or expanded in one, appears as a block of colour.
 a trend line and R². Dots coloured by clade; a click opens that annotation's sheet. One gene at a
 time.
 
-**Why.** Context for the violins. Longer genes in bigger genomes would show intron expansion, and
+**Why.** Context for the gene lengths on the points card. Longer genes in bigger genomes would show intron expansion, and
 a dot far from the trend is an interesting species or an annotation problem.
 
 **Data.**

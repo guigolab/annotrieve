@@ -6,10 +6,9 @@ import {
   cladeSizeText,
   describeCladeSize,
   describeTile,
-  describeViolin,
   scopeCounts,
+  scopeParts,
 } from "./clade-counts"
-import type { LengthCell } from "./lengths"
 
 const metazoaCov = {
   taxid: 33208,
@@ -40,6 +39,27 @@ describe("scopeCounts", () => {
     const b = { catalogue: 50, indexed: null, named: null }
     assert.deepEqual(scopeCounts([a, b], []), { catalogue: 150, indexed: null, named: null })
   })
+})
+
+describe("scopeParts", () => {
+  // euk ─ metazoa ─ chordata ─ mammalia ─ primates
+  //     └ fungi
+  const parents: [string, string | null][] = [
+    ["euk", null], ["metazoa", "euk"], ["chordata", "metazoa"], ["mammalia", "chordata"], ["primates", "mammalia"], ["fungi", "euk"],
+  ]
+  const index = new Map(parents.map(([id, parentId]) => [id, { parentId }]))
+  const cases: [string, string[], string[], string[], string[]][] = [
+    ["no exclusions", ["euk"], [], ["euk"], []],
+    ["an exclusion inside the clade is taken off", ["metazoa"], ["mammalia"], ["metazoa"], ["mammalia"]],
+    ["an exclusion outside the clade takes nothing off", ["fungi"], ["mammalia"], ["fungi"], []],
+    ["a root inside another is counted once", ["chordata", "mammalia"], [], ["chordata"], []],
+    ["an exclusion inside another is taken off once", ["euk"], ["primates", "mammalia"], ["euk"], ["mammalia"]],
+    ["a root that is excluded counts nothing", ["mammalia"], ["mammalia"], [], []],
+    ["a root inside an exclusion counts nothing", ["mammalia", "fungi"], ["chordata"], ["fungi"], []],
+  ]
+  for (const [name, roots, excluded, plus, minus] of cases) {
+    it(name, () => assert.deepEqual(scopeParts(roots, excluded, index), { plus, minus }))
+  }
 })
 
 describe("clade size", () => {
@@ -77,6 +97,16 @@ describe("describeTile", () => {
     ])
   })
 
+  it("tells how many alias-only annotations no clade row counts", () => {
+    const d = describeTile({ clade: "All clades", gene: "TP53", found: 10, alias: 2, aliasUnlisted: 1, base: 100, counts, unit: "annotations" })
+    assert.ok(d.secondary.includes("+2 more only as an alias (not counted)\n1 of them has none of your genes as a symbol, so no clade row below counts it"))
+  })
+
+  it("says how many of the scope sit under no row", () => {
+    const d = describeTile({ clade: "All clades", gene: "TP53", found: 10, alias: 0, outsideRows: 318, base: 9709, counts, unit: "annotations" })
+    assert.ok(d.secondary.includes("318 of the 9,709 sit in lineages with no row at this grouping, so the rows below add up to less"))
+  })
+
   it("says when a clade cannot be searched by name", () => {
     const d = describeTile({
       clade: "Discoba", gene: "TP53", found: 0, alias: 0, base: 0,
@@ -91,23 +121,6 @@ describe("describeTile", () => {
       "3,000 species have TP53 as a gene symbol",
       "out of 3,619 Metazoa species with a GFF carrying gene names (83%)",
       "Click to see the 3,000 one by one, by length",
-    ])
-  })
-})
-
-describe("describeViolin", () => {
-  it("lists every summary and what it comes from", () => {
-    const cell: LengthCell = {
-      n: 4102, nMulti: 330, mean: 21000, min: 1200, p5: 15000, p25: 18000, median: 19600, p75: 21000, p95: 30000, max: 90000, hist: [],
-    }
-    const d = describeViolin({ clade: "Metazoa", gene: "TP53", cell, few: false, canOpen: true })
-    assert.equal(d.primary, "Metazoa × TP53 · median 19.6 kb")
-    assert.deepEqual(d.secondary.split("\n"), [
-      "Middle half 18 kb – 21 kb · 5th–95th 15 kb – 30 kb",
-      "Range 1.2 kb – 90 kb · mean 21 kb",
-      "From 4,102 annotations with TP53 as a gene symbol",
-      "8% (330) carry several copies; each counts with their mean length",
-      "Click to see each annotation's length",
     ])
   })
 })

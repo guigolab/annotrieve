@@ -20,6 +20,8 @@ export interface DecodedHitRow {
   /** Organism and assembly accession as the presence index stores them (newer indexes). */
   organismName?: string | null
   assemblyAccession?: string | null
+  /** The assembly is a reference genome (newer indexes); absent or null counts as "not reference". */
+  isReferenceGenome?: boolean
 }
 
 export function decodeHitsRows(rows: HitsRow[]): DecodedHitRow[] {
@@ -34,6 +36,7 @@ export function decodeHitsRows(rows: HitsRow[]): DecodedHitRow[] {
       aliasOnly,
       organismName,
       assemblyAccession,
+      isReferenceGenome,
     ]) => ({
       annotationId,
       taxid,
@@ -44,6 +47,7 @@ export function decodeHitsRows(rows: HitsRow[]): DecodedHitRow[] {
       aliasTerms: Array.isArray(aliasOnly) ? aliasOnly : [],
       organismName: normalizeOptionalText(organismName),
       assemblyAccession: normalizeOptionalText(assemblyAccession),
+      isReferenceGenome: isReferenceGenome === true,
     }),
   )
 }

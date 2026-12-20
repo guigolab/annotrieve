@@ -1,0 +1,83 @@
+<!doctype html><meta charset="utf-8">
+<style>
+:root{--bg:#0b0b0c;--sheet:#101113;--bd:#25272b;--mut:#8b919b;--fg:#e8eaed;--pri:#1aa3c7;--pri-bg:rgba(26,163,199,.12);--amb:#f0a53a;--mono:ui-monospace,Menlo,monospace}
+*{box-sizing:border-box;margin:0}
+body{background:#050506;color:var(--fg);font:13px/1.4 system-ui,"Noto Sans",sans-serif;padding:28px;width:1560px}
+.row{display:flex;gap:28px;align-items:flex-start}
+.col{width:480px}
+.tag{font-size:12px;color:var(--mut);margin-bottom:4px}.tag b{color:var(--fg);font-size:15px;font-weight:600;display:block;margin-bottom:2px}
+.sheet{background:var(--sheet);border:1px solid var(--bd);border-radius:10px;height:860px;display:flex;flex-direction:column;overflow:hidden;margin-top:10px}
+.hd{padding:16px 20px;border-bottom:1px solid var(--bd);display:flex;justify-content:space-between}
+.hd b{font-size:15px}.hd span{color:var(--mut)}
+.bd{flex:1;padding:16px 20px;overflow:hidden;display:flex;flex-direction:column;gap:18px}
+.ft{border-top:1px solid var(--bd);padding:14px 20px;background:rgba(255,255,255,.02)}
+.btn{display:flex;justify-content:center;gap:8px;background:var(--pri);color:#04222b;border-radius:7px;padding:9px;font-weight:600}
+.lbl{font-size:12px;font-weight:600;margin-bottom:7px;display:flex;justify-content:space-between}.lbl i{font-style:normal;font-weight:400;color:var(--mut)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}.chip{background:var(--pri-bg);border-radius:5px;padding:3px 9px;font-size:12px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tile{border:1px solid var(--bd);border-radius:8px;padding:10px 12px}
+.tile.on{border-color:var(--pri);background:var(--pri-bg)}
+.tile b{display:block;font-size:13px}.tile span{color:var(--mut);font-size:12px}
+.sel{display:flex;justify-content:space-between;align-items:center;border:1px solid var(--bd);border-radius:7px;padding:8px 12px}
+.sel span{color:var(--mut)}
+.fold{border:1px solid var(--bd);border-radius:7px;padding:9px 12px;display:flex;justify-content:space-between;color:var(--mut)}
+.fold b{color:var(--fg);font-weight:500}
+.sum{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:9px}.sum b{font-size:15px}.sum span{color:var(--mut)}
+.bar{height:5px;border-radius:3px;background:#24262a;margin:-3px 0 9px;overflow:hidden}.bar i{display:block;height:100%;width:2%;background:var(--pri)}
+.sent{font-size:17px;line-height:2.3;color:var(--mut)}
+.blank{color:var(--fg);border-bottom:2px solid var(--pri);padding:2px 4px;background:var(--pri-bg);border-radius:4px 4px 0 0;white-space:nowrap}
+.preset{border:1px solid var(--bd);border-radius:8px;padding:11px 13px;display:flex;gap:12px;align-items:flex-start;margin-bottom:8px}
+.preset.on{border-color:var(--pri);background:var(--pri-bg)}
+.dot{width:14px;height:14px;border:1.5px solid #4a4f57;border-radius:50%;margin-top:2px;flex:none}.on .dot{border:4px solid var(--pri)}
+.preset b{display:block}.preset span{color:var(--mut);font-size:12px}.preset em{font-style:normal;margin-left:auto;color:var(--mut);font-size:12px;white-space:nowrap}
+.pop{border:1px solid #33363c;border-radius:8px;background:#17181b;padding:6px;margin-top:6px}
+.pop div{padding:7px 9px;border-radius:5px;display:flex;justify-content:space-between}.pop .on{background:var(--pri-bg)}.pop span{color:var(--mut);font-size:12px}
+.note{color:var(--mut);font-size:12px}
+.warn{border:1px solid rgba(240,165,58,.5);background:rgba(240,165,58,.08);color:var(--amb);border-radius:7px;padding:9px 12px;font-size:12px}
+.seg{display:flex;border:1px solid var(--bd);border-radius:7px;overflow:hidden}.seg div{flex:1;text-align:center;padding:7px 0}.seg .on{background:#24262a}
+.fl{display:flex;align-items:center;gap:10px}.in{border:1px solid var(--bd);border-radius:6px;padding:5px 10px;width:80px}
+</style>
+<div class="row">
+
+<div class="col"><div class="tag"><b>A · Two different components</b>Type becomes tiles. The transcript choice becomes a plain dropdown row, shown only when it matters.</div>
+<div class="sheet"><div class="hd"><b>Get FASTA</b><span>✕</span></div><div class="bd">
+ <div><div class="lbl">Genes <i>Click one to leave it out</i></div><div class="chips"><span class="chip">kras</span><span class="chip">egfr</span><span class="chip">tp53</span><span class="chip">brca1</span><span class="chip">myc</span></div></div>
+ <div><div class="lbl">What to get</div>
+  <div class="tiles">
+   <div class="tile on"><b>CDS</b><span>Spliced coding sequence</span></div>
+   <div class="tile"><b>Transcript</b><span>Spliced, optional flank</span></div>
+   <div class="tile"><b>Protein</b><span>Translated from the CDS</span></div>
+   <div class="tile"><b>Genomic</b><span>Whole span with introns</span></div>
+  </div></div>
+ <div><div class="sel"><div>Transcript per gene</div><div>Longest ▾</div></div><div class="note" style="margin-top:6px">Genes with several transcripts give one sequence each time.</div></div>
+ <div class="fold"><b>More options</b><span>exon coordinates · NCBI key ▾</span></div>
+ <div class="note">ⓘ Where the sequences come from</div>
+</div>
+<div class="ft"><div class="sum"><b>≈ 60 sequences</b><span>5 genes · 12 annotations</span></div><div class="bar"><i></i></div><div class="note" style="margin-bottom:10px">Ready in about a minute.</div><div class="btn">⬇ Start download</div></div></div></div>
+
+<div class="col"><div class="tag"><b>B · A sentence you fill in</b>One card that reads left to right. Each underlined word opens a small menu.</div>
+<div class="sheet"><div class="hd"><b>Get FASTA</b><span>✕</span></div><div class="bd">
+ <div class="sent">Get the <span class="blank">CDS ▾</span> of the <span class="blank">longest transcript ▾</span> of <span class="blank">5 genes ▾</span> in <span class="blank">12 ticked annotations ▾</span>.</div>
+ <div><div class="note" style="margin-bottom:4px">The “CDS” menu, open:</div><div class="pop">
+  <div class="on">CDS <span>Spliced coding sequence</span></div><div>Transcript <span>Spliced, with optional flank</span></div><div>Protein <span>Translated from the CDS</span></div><div>Genomic <span>Whole span, introns included</span></div></div></div>
+ <div><div class="note" style="margin-bottom:4px">The “longest transcript” menu:</div><div class="pop">
+  <div class="on">longest transcript <span>of each gene</span></div><div>transcript with longest CDS <span>of each gene</span></div><div>every transcript <span>one sequence each</span></div></div></div>
+ <div class="fold"><b>Options</b><span>flank · exon coordinates · NCBI key ▾</span></div>
+</div>
+<div class="ft"><div class="sum"><b>≈ 60 sequences</b><span>limit 5,000</span></div><div class="bar"><i></i></div><div class="btn">⬇ Start download</div></div></div></div>
+
+<div class="col"><div class="tag"><b>C · Start from a goal</b>Three common recipes, one tap. “Custom” opens the full controls for the rest.</div>
+<div class="sheet"><div class="hd"><b>Get FASTA</b><span>✕</span></div><div class="bd">
+ <div><div class="lbl">5 genes · 12 annotations <i>Edit</i></div><div class="chips"><span class="chip">kras</span><span class="chip">egfr</span><span class="chip">tp53</span><span class="chip">brca1</span><span class="chip">myc</span></div></div>
+ <div><div class="lbl">What do you need?</div>
+  <div class="preset on"><div class="dot"></div><div><b>Proteins</b><span>Longest transcript of each gene, translated</span></div><em>≈ 60</em></div>
+  <div class="preset"><div class="dot"></div><div><b>Coding sequences</b><span>CDS of the longest transcript of each gene</span></div><em>≈ 60</em></div>
+  <div class="preset"><div class="dot"></div><div><b>Whole genes</b><span>Genomic span with introns, 0 bp flank</span></div><em>≈ 60</em></div>
+  <div class="preset"><div class="dot"></div><div><b>Custom…</b><span>Type, transcripts, flank, header details</span></div></div>
+ </div>
+ <div class="fold"><b>NCBI key</b><span>optional ▾</span></div>
+ <div class="note">ⓘ Where the sequences come from</div>
+</div>
+<div class="ft"><div class="sum"><b>≈ 60 sequences</b><span>limit 5,000</span></div><div class="bar"><i></i></div><div class="btn">⬇ Start download</div></div></div></div>
+
+</div>

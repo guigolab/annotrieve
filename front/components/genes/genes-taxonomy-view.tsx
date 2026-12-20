@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import type { HeatmapPinned } from "@/components/genes/genes-heatmap-table"
-import { GenesLengthsView } from "@/components/genes/genes-lengths-view"
 import type { GroupByProps } from "@/components/genes/genes-matrix-controls"
 import { GenesOverviewSection } from "@/components/genes/genes-overview"
 import { GenesPointsCard, type PointsTarget } from "@/components/genes/genes-points-card"
@@ -13,16 +12,9 @@ import type { GenesHitsAdapter } from "@/lib/genes/adapter"
 import type { GenesFilter } from "@/lib/genes/filters"
 import { geneSetTotals } from "@/lib/genes/gene-set-totals"
 import { orderTermsAsTyped } from "@/lib/genes/typed-order"
-import {
-  DEFAULT_AXIS_MODE,
-  lengthColumnsOfTerms,
-  LENGTHS_MAX_COLUMNS,
-  type AxisMode,
-} from "@/lib/genes/lengths"
 import type { HitTree, HitTreeNode } from "@/lib/genes/tree"
 import type { CountUnit } from "@/lib/genes/view"
 import { useScopeCounts } from "@/lib/hooks/use-clade-counts"
-import { useScopeLengths } from "@/lib/hooks/use-gene-lengths"
 import { useTaxonomyRows } from "@/lib/hooks/use-taxonomy-rows"
 import { cn } from "@/lib/utils"
 
@@ -34,8 +26,6 @@ const AUTO_OPEN_BELOW = 8
 const AUTO_OPEN_TARGET = 15
 
 interface GenesTaxonomyViewProps {
-  /** Which of the two clade × gene tabs to draw. */
-  view: "presence" | "length"
   adapter: GenesHitsAdapter | null
   filter: GenesFilter
   tree: HitTree | null
@@ -54,7 +44,7 @@ interface GenesTaxonomyViewProps {
   rankSelectDisabled?: boolean
   rankSelectDisabledReason?: string | null
   onViewRankChange: (rank: string | null) => void
-  /** List the annotations behind a tile or violin (clade × gene), optionally in a length range. */
+  /** List the annotations behind a tile (clade × gene), optionally in a length range. */
   onOpenCell: (nodeId: string, gene: string, opts?: { lengthRange?: { min: number; max: number } | null }) => void
   /** Open every annotation of a clade. */
   onOpenClade: (nodeId: string) => void
@@ -64,6 +54,15 @@ interface GenesTaxonomyViewProps {
   onOpenAll: () => void
   /** The names as typed: the column order. */
   queryNames: string[]
+  /**
+   * Set (even to null) for the filter sidebar: no toolbar, and a tile filters at once instead of
+   * opening the points card. The value is the clade the list is filtered to.
+   */
+  selectedId?: string | null
+  /** With `selectedId`: the clade × gene the list is filtered to. */
+  selectedCell?: { taxid: string; gene: string } | null
+  /** The page draws the Group by select itself. */
+  hideGroupBy?: boolean
   className?: string
 }
 
@@ -85,11 +84,10 @@ function autoOpenIds(roots: HitTreeNode[], below = AUTO_OPEN_BELOW, target = AUT
 }
 
 /**
- * What Presence and Length share: the clade rows (Group by, open clades), the gene columns in
- * the order they were typed, and the scope's "All clades" numbers. Each tab draws its own toolbar.
+ * The Presence tab: the clade rows (Group by, open clades), the gene columns in the order they
+ * were typed, and the scope's "All clades" numbers.
  */
 export function GenesTaxonomyView({
-  view,
   adapter,
   filter,
   tree,
@@ -113,11 +111,11 @@ export function GenesTaxonomyView({
   onOpenName,
   onOpenAll,
   queryNames,
+  selectedId,
+  selectedCell,
+  hideGroupBy,
   className,
 }: GenesTaxonomyViewProps) {
-  // Kept here so switching tabs and back does not lose it.
-  const [axisMode, setAxisMode] = useState<AxisMode>(DEFAULT_AXIS_MODE)
-
   const rows = useTaxonomyRows(tree, expanded, viewRank)
 
   const activeTerms = useMemo(
@@ -131,21 +129,8 @@ export function GenesTaxonomyView({
     [activeTerms, queryNames, adapter],
   )
 
-  const lengthGenes = useMemo(
-    () => lengthColumnsOfTerms(orderedTerms).slice(0, LENGTHS_MAX_COLUMNS),
-    [orderedTerms],
-  )
-
-  const scopeLengths = useScopeLengths({
-    enabled: !loading && view === "length" && lengthGenes.length > 0,
-    geneNames: lengthGenes.map((g) => g.id),
-    includeTaxids,
-    excludeTaxids,
-  })
-
-  // "All clades": the scope's sizes; Length always counts annotations.
-  const scopeUnit: CountUnit = view === "length" ? "annotations" : unit
-  const scopeCounts = useScopeCounts(adapter, includeTaxids, excludeTaxids, scopeUnit)
+  // "All clades": the scope's sizes.
+  const scopeCounts = useScopeCounts(adapter, includeTaxids, excludeTaxids, taxonIndex, unit)
 
   const pinned = useMemo((): HeatmapPinned | null => {
     if (!adapter || !orderedTerms.length || !scopeCounts) return null
@@ -177,7 +162,7 @@ export function GenesTaxonomyView({
     if (ids.length) setExpanded(new Set(ids))
   }, [tree, expanded.size, setExpanded, resetKey])
 
-  // The points card: a click on a tile or violin opens it over the bottom of the matrix; its
+  // The points card: a click on a tile opens it over the bottom of the matrix; its
   // "List these" opens Annotations. It closes when the gene set, scope or grouping changes.
   const [card, setCard] = useState<PointsTarget | null>(null)
   const [cardH, setCardH] = useState(0)
@@ -217,7 +202,7 @@ export function GenesTaxonomyView({
     autoRank: rows.roots[0]?.rank ?? null,
   }
 
-  const tab = view === "presence" ? (
+  const tab = (
     <GenesOverviewSection
       className="min-h-0 flex-1"
       adapter={adapter}
@@ -230,37 +215,18 @@ export function GenesTaxonomyView({
       onUnitChange={onUnitChange}
       viewRank={viewRank}
       groupBy={groupBy}
+      hideGroupBy={hideGroupBy}
       orderedTerms={orderedTerms}
       pinned={pinned}
       includeTaxids={includeTaxids}
       excludeTaxids={excludeTaxids}
-      onOpenCell={openCellCard}
+      taxonIndex={taxonIndex}
+      onOpenCell={selectedId !== undefined ? onOpenCell : openCellCard}
       onOpenClade={onOpenClade}
-      onOpenName={openScopeCard}
+      onOpenName={selectedId !== undefined ? onOpenName : openScopeCard}
       bottomInset={bottomInset}
-    />
-  ) : (
-    <GenesLengthsView
-      className="min-h-0 flex-1"
-      adapter={adapter}
-      rows={rows}
-      genes={lengthGenes}
-      expanded={expanded}
-      loading={loading}
-      onToggleExpand={onToggleExpand}
-      includeTaxids={includeTaxids}
-      excludeTaxids={excludeTaxids}
-      viewRank={viewRank}
-      groupBy={groupBy}
-      axisMode={axisMode}
-      onAxisModeChange={setAxisMode}
-      scope={scopeLengths.matrix}
-      scopeCounts={scopeCounts}
-      onOpenCell={openCellCard}
-      onOpenClade={onOpenClade}
-      onOpenName={openScopeCard}
-      onOpenAll={onOpenAll}
-      bottomInset={bottomInset}
+      selectedId={selectedId}
+      selectedCell={selectedCell}
     />
   )
 

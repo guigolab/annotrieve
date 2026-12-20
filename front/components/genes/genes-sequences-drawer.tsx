@@ -5,7 +5,6 @@ import { useQuery } from "@tanstack/react-query"
 import { Dna, Download } from "lucide-react"
 
 import {
-  NcbiKeyField,
   FastaJobPanel,
   SequenceOptions,
   SequenceSources,
@@ -79,7 +78,6 @@ function SequencesForm({ buildBody, idPrefix, note, withTranscript = true }: Seq
           <SequenceOptions value={seq} onChange={setSeq} idPrefix={idPrefix} withTranscript={withTranscript} />
         </section>
         {note ? <p className="text-xs leading-snug text-muted-foreground">{note}</p> : null}
-        <NcbiKeyField idPrefix={idPrefix} />
         <SequenceSources />
       </div>
       <div className="space-y-2 border-t border-border bg-muted/30 px-5 py-4">
@@ -131,17 +129,16 @@ interface GenesSequencesButtonProps extends SequencesFormProps {
   label: string
   /** Icon-only trigger (the table rows) or a text button. */
   compact?: boolean
-  /** With `compact`: text beside the icon (the icon alone when omitted). */
-  buttonText?: string
   disabled?: boolean
   className?: string
+  tabIndex?: number
 }
 
 /**
  * Get sequences for one annotation, one gene or the genes listed in a sheet: the same drawer look
  * as the page's Get sequences (options, count, sources, job), already scoped to its target.
  */
-export function GenesSequencesButton({ label, compact = false, buttonText, disabled, className, ...form }: GenesSequencesButtonProps) {
+export function GenesSequencesButton({ label, compact = false, disabled, className, tabIndex, ...form }: GenesSequencesButtonProps) {
   const [open, setOpen] = useState(false)
   const idle = useDownloadJob((s) => s.job.phase === "idle")
   // The button can sit inside a clickable row: nothing inside it may reach the row.
@@ -152,10 +149,11 @@ export function GenesSequencesButton({ label, compact = false, buttonText, disab
         type="button"
         variant="outline"
         size="sm"
-        className={cn("shrink-0 gap-1.5", compact ? (buttonText ? "h-7 px-2 text-xs" : "h-7 w-7 px-0") : "h-8", className)}
+        className={cn("shrink-0 gap-1.5", compact ? "h-8 w-8 px-0" : "h-8", className)}
         disabled={disabled}
         title={label}
         aria-label={label}
+        tabIndex={tabIndex}
         onClick={(e) => {
           e.stopPropagation()
           setOpen(true)
@@ -163,12 +161,12 @@ export function GenesSequencesButton({ label, compact = false, buttonText, disab
         onKeyDown={stop.onKeyDown}
       >
         <Dna className={compact ? "h-3.5 w-3.5" : "h-4 w-4"} aria-hidden />
-        {buttonText ?? (compact ? null : label)}
+        {compact ? null : label}
       </Button>
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="right" className="z-[100] w-full gap-0 p-0 sm:max-w-[480px]" {...stop}>
           <SheetHeader className="space-y-1 border-b border-border px-5 py-4 pr-12">
-            <SheetTitle>Get sequences</SheetTitle>
+            <SheetTitle>Get FASTA</SheetTitle>
             <SheetDescription className="text-xs">{label}</SheetDescription>
           </SheetHeader>
           {idle ? (

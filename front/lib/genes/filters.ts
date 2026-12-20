@@ -1,18 +1,9 @@
-import type { CoverageSegment } from "@/lib/genes/coverage"
-import { defaultCoverageRange } from "@/lib/genes/coverage"
 import type { NameMatchMode } from "@/lib/genes/list-filters"
 
 /** Shared filter object for adapter calls and (future) backend endpoints. */
 export interface GenesFilter {
   /** Enabled source codes. Empty = none. */
   sources: Set<number>
-  minMatched: number
-  maxMatched: number
-  /**
-   * Exact multi-selected matched-count intervals. When set, coverage matching
-   * uses these instead of the contiguous minMatched–maxMatched window.
-   */
-  matchedSegments: CoverageSegment[] | null
   /** Lowercased accession names to exclude from N / k / columns. */
   excludeTerms: Set<string>
   /**
@@ -41,11 +32,7 @@ export function defaultSources(): Set<number> {
   return new Set(ALL_SOURCE_CODES)
 }
 
-export function makeFilter(partial: Partial<GenesFilter> & {
-  termCount?: number
-}): GenesFilter {
-  const termCount = partial.termCount ?? 0
-  const def = defaultCoverageRange(termCount)
+export function makeFilter(partial: Partial<GenesFilter>): GenesFilter {
   const includeTaxids = partial.includeTaxids?.length
     ? [...partial.includeTaxids]
     : partial.taxid
@@ -58,9 +45,6 @@ export function makeFilter(partial: Partial<GenesFilter> & {
       : []
   return {
     sources: partial.sources ?? defaultSources(),
-    minMatched: partial.minMatched ?? def.min,
-    maxMatched: partial.maxMatched ?? def.max,
-    matchedSegments: partial.matchedSegments ?? null,
     excludeTerms: partial.excludeTerms ?? new Set(),
     taxid: includeTaxids.length === 1 ? includeTaxids[0]! : null,
     name: includeNames.length === 1 ? includeNames[0]! : null,
@@ -74,9 +58,6 @@ export function makeFilter(partial: Partial<GenesFilter> & {
 export function filterKey(filter: GenesFilter): string {
   const sources = [...filter.sources].sort((a, b) => a - b).join(",")
   const exclude = [...filter.excludeTerms].sort().join(",")
-  const segments = filter.matchedSegments?.length
-    ? filter.matchedSegments.map((s) => `${s.min}-${s.max}`).join(",")
-    : ""
   const taxids = [...filter.includeTaxids].sort().join(",")
   const names = [...filter.includeNames]
     .map((n) => n.toLowerCase())
@@ -88,9 +69,6 @@ export function filterKey(filter: GenesFilter): string {
     .join(",")
   return [
     sources,
-    filter.minMatched,
-    filter.maxMatched,
-    segments,
     exclude,
     taxids,
     names,

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
 import type { FlatTreeNode } from "@/lib/api/taxons"
-import type { DecodedHitRow } from "@/lib/genes/hits"
+import { decodeHitsRows, type DecodedHitRow } from "@/lib/genes/hits"
 
 import {
   applyKeep,
@@ -17,6 +17,7 @@ function row(
   taxid: number,
   source: number,
   releaseDate: string | null,
+  isReferenceGenome = false,
 ): DecodedHitRow {
   return {
     annotationId: id,
@@ -25,6 +26,7 @@ function row(
     matchedTerms: [],
     releaseDate,
     assemblyName: null,
+    isReferenceGenome,
   }
 }
 
@@ -35,9 +37,10 @@ function scored(
   k: number,
   speciesId: number,
   releaseDate: string | null = null,
+  isReferenceGenome = false,
 ): ScoredAnnotation {
   return {
-    row: row(id, taxid, source, releaseDate),
+    row: row(id, taxid, source, releaseDate, isReferenceGenome),
     k,
     speciesId,
     speciesLabel: `sp-${speciesId}`,
@@ -59,6 +62,24 @@ describe("applyKeep", () => {
     assert.equal(bySp.get(200)!.row.annotationId, "d")
   })
 
+  it("best order: genes, reference genome, newest, RefSeq > Ensembl > GenBank, id", () => {
+    const pick = (...rows: ScoredAnnotation[]) => applyKeep(rows, "best")[0]!.row.annotationId
+    // more genes beat everything else
+    assert.equal(pick(scored("a", 1, 3, 2, 1, "2026-01-01", true), scored("b", 2, 1, 3, 1, "2000-01-01")), "b")
+    // reference genome beats a newer release
+    assert.equal(pick(scored("a", 1, 3, 2, 1, "2026-01-01"), scored("b", 2, 1, 2, 1, "2020-01-01", true)), "b")
+    // newest beats the source
+    assert.equal(pick(scored("a", 1, 3, 2, 1, "2020-01-01"), scored("b", 2, 1, 2, 1, "2021-01-01")), "b")
+    // same date: RefSeq (3) > Ensembl (1) > GenBank (2)
+    assert.equal(pick(scored("a", 1, 1, 2, 1, "2020-01-01"), scored("b", 2, 3, 2, 1, "2020-01-01"), scored("c", 3, 2, 2, 1, "2020-01-01")), "b")
+    assert.equal(pick(scored("a", 1, 2, 2, 1, "2020-01-01"), scored("b", 2, 1, 2, 1, "2020-01-01")), "b")
+    // a source code the page does not know ranks after GenBank
+    assert.equal(pick(scored("a", 1, 4, 2, 1, "2020-01-01"), scored("b", 2, 2, 2, 1, "2020-01-01")), "b")
+    // everything equal: the lower id, whatever the input order
+    assert.equal(pick(scored("z", 1, 3, 2, 1, "2020-01-01"), scored("m", 2, 3, 2, 1, "2020-01-01")), "m")
+    assert.equal(pick(scored("m", 2, 3, 2, 1, "2020-01-01"), scored("z", 1, 3, 2, 1, "2020-01-01")), "m")
+  })
+
   it("latest keeps one per species × source", () => {
     const rows = [
       scored("a", 1, 1, 1, 100, "2020-01-01"),
@@ -74,6 +95,17 @@ describe("applyKeep", () => {
   it("all is identity", () => {
     const rows = [scored("a", 1, 1, 1, 1), scored("b", 2, 1, 1, 2)]
     assert.equal(applyKeep(rows, "all").length, 2)
+  })
+})
+
+describe("decodeHitsRows", () => {
+  it("reads the reference-genome flag; a row without it is not a reference", () => {
+    const [withFlag, without] = decodeHitsRows([
+      ["a", 1, 3, [0], null, null, [], null, null, true],
+      ["b", 1, 3, [0]],
+    ])
+    assert.equal(withFlag!.isReferenceGenome, true)
+    assert.equal(without!.isReferenceGenome, false)
   })
 })
 

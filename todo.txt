@@ -1,0 +1,190 @@
+TODO: server side (annotrieve-genes API, /annotrieve-genes/api/v1)
+Found while QA-ing the Genes page downloads, 2026-12-18 (data_version d930e4c16d6ba81b).
+Status 2026-12-19: items 1, 2, 3 fixed and DEPLOYED (annotrieve-genes main: ab0fe27, b20c1d9,
+3c487b1). Item 5 fixed in the page (not committed). Item 4 left open on purpose.
+
+PAGE STATUS 2026-12-19: actions a, b, c and e are done in the page (staged, not committed); d is not
+used by the page. Checked on the live API: whole-scope coordinates download is a plain streamed link
+named annotrieve-loci.tsv (3,749 genes = 3,749 rows); a narrowed list is still posted (ids do not fit
+in a URL) and read into memory; the size line shows "N genes in M annotations" (1,839 / 3,749, equal to
+the file rows), with a fallback when the count is null; the page no longer prepends its own header.
+
+PAGE ACTIONS now that the API is live (for the session that owns the Genes page):
+ a. lib/api/xrefs.ts ~336 (listAnnotationGenesByLoci): `total: res.n_loci_upper_bound ?? offset + rows.length`
+    stops paging when the count is null (a 500-name prefix on one annotation, over 50 matching genes).
+    Use `res.n_loci_upper_bound ?? (res.next_cursor ? offset + limit + 1 : offset + rows.length)`
+    (genes-gene-xrefs.tsx pages with `loaded < last.total`). The type is already `number | null`.
+ b. Downloads: /loci tsv/ndjson and /hits tsv now send Content-Disposition (annotrieve-loci.tsv,
+    .ndjson, annotrieve-hits.tsv; header already exposed by CORS). Big whole-scope downloads can go back
+    to a plain streamed link; the Blob workaround can go.
+ c. TSV header: column row is now on line 4 (was 3): skip '#' lines, never use a fixed index. The
+    #query line ends with `sources=<labels|all> annotation_ids=<count|all>`; a `#note Name match, not
+    orthology: ...` line follows. The page can stop prepending its own restriction/caveat lines.
+ d. ndjson: first line is `{"header": {format, data_version, generated, query{...}, note}}`, last is
+    `{"end": {rows, complete}}`; skip lines with a `header` or `end` key.
+ e. n_loci_upper_bound is now counted inside the scope (null over 200,000 rows), so "Genes in N loci"
+    can come back, with a fallback for null.
+
+PAGE STATUS (items f to j, built against the contract; not deployed yet, so the live API was not called for
+the new parts): j: NCBI banner (down / degraded) in the Get FASTA sheet and the selection export, from the
+`ncbi` object of GET /downloads/quota (polled every 60 s while the sheet is open), and `ncbi_unavailable`
+(503) shown as the same text with Retry-After; f/g: nothing in the page reads `terms[].names`; h: the prefix
+sheet pages `GET /names` with "Show more" (next_offset) and the inline preview counts from `total`; the
+`offset` parameter is left out of the first page, because a server without paging answers 422 to it; i:
+paging already follows next_cursor when n_loci_upper_bound is null. Tested with mocked answers.
+
+NEW in the API 2026-12-19, pushed to main (2e58e57, 173a89f) but NOT DEPLOYED (the owner deploys):
+ f. Prefix terms (`hox*`): up to 5,000 names per prefix and 5,000 per request (was 500), name scan 20,000.
+    hox* = 624 names, zfp* 1,049, rps* 3,545; slc* (6,438) is still refused with `prefix_too_broad`.
+    The page's error handling for `prefix_too_broad` stays, with the new numbers in `max`/`n_names`.
+ g. Responses echo only the first 200 names of a prefix: `terms[].names` has at most 200, `n_names` is
+    the real count and `truncated` is true when cut (/hits, /loci, /distributions, /downloads dry runs).
+    Do not read `terms[].names` as the full expansion; page `GET /names` for it.
+ h. GET /names?prefix=hox gets `limit` (default 500, max 1,000) and `offset`; the answer has `total`
+    (all names), `limit`, `offset`, `next_offset` (null on the last page) and `results` (the page, most
+    annotations first). Default page = 500 rows, so callers that read everything under 500 names see
+    no change; above that, follow `next_offset`.
+ i. n_loci_upper_bound counts up to 500,000 stored rows (was 200,000) before it gives null.
+
+ j. NCBI status (commit f8ae319, pushed, NOT DEPLOYED): `GET /ncbi/status` -> {status: ok|degraded|down|unknown,
+    reason, checked_at, since, retry_after_s, affects: ["downloads"]}. Same object is in `GET /downloads/quota`
+    as `ncbi`, so the download UI needs no extra call. Show a banner when status is `down` ("NCBI is not
+    answering; FASTA downloads are paused, searches still work"), a softer note when `degraded`; poll
+    every 60 s while the download UI is open (answer is at most 30 s old; `unknown` = show nothing).
+    While `down`, POST /downloads of a NEW download answers 503 with detail.code `ncbi_unavailable`,
+    detail.ncbi = the status and a Retry-After header: show the banner text, not a generic error.
+    An equal request (stored/queued download), searches, dry runs and the quota still work.
+
+1. Download file name for GET /loci (and any streamed download)   [FIXED in API and deployed]
+   - /loci tsv and ndjson now send `Content-Disposition: attachment; filename="annotrieve-loci.tsv"`
+     (or .ndjson); GET /hits format=tsv sends annotrieve-hits.tsv. The download report already had one.
+   - After deploy, page: drop the Blob workaround for big, whole-scope downloads and go back to a
+     streamed plain link (a streamed link cannot carry the page's own header lines, see item 3).
+
+2. /loci dry_run: n_loci_upper_bound is wrong   [FIXED in API and deployed]
+   - Now counts the gene rows of the names inside the scope (include/exclude taxids, annotation_ids,
+     sources, alias=off). `null` when that would read more than 200,000 rows (SCAN_BUDGET_ROWS in
+     services/presence_loci.py). JSON pages carry the same number. Not timed on the live index yet:
+     time the worst case (5,000 names, scoped) after deploy and tune the budget.
+   - Page: the type is now `number | null`; the page may show "Genes in N loci" again once deployed.
+
+3. /loci file header is thinner than the page's own files   [FIXED in API and deployed]
+   - The tsv header now has `sources=` and `annotation_ids=<count>|all` on the #query line and a
+     `#note Name match, not orthology ...` line. After deploy the page can stop prepending its own lines.
+
+4. GFF slices have no `##gff-version 3` line   [OPEN, decided 2026-12-19: not touched]
+   - The slice comes from the MAIN Annotrieve API (annotrieve/server, services/annotations_service.py
+     stream_annotation_tabix), not from the genes API. Decision: leave it for now. When done: add the
+     version line there (harmless), do not filter neighbour genes server-side (a region query returns
+     every overlapping feature); the page can pick the gene by its ID.
+
+5. "All clades" alias-only counts do not add up with the clade rows   [FIXED in the page]
+   - Cause: the totals (lib/genes/gene-set-totals.ts) count every annotation, but the clade rows are
+     built only from annotations with at least one symbol hit. The one annotation with no symbol hit at
+     all (Xenopus laevis 912644d9: matched [], alias_only [tp53, myc]) is in the totals, in no row.
+     Checked on the live /hits data: tp53 alias-only 2, one of them with n_matched 0; myc 9, one the same.
+   - The All clades tooltip now says how many alias-only annotations no clade row counts, and how many
+     annotations sit in lineages with no row at the current grouping (e.g. no kingdom rank), so the
+     rows below add up to less. Rows themselves are unchanged.
+
+Not server work (for reference, left as they are in the page):
+   - "57.43 MB" in the annotation overview dialog is really MiB (1024-based); shared component.
+   - With "All annotations" the list TSV is flat in coverage order while the list is grouped by
+     species.
+
+DONE 2026-12-20: the API sends is_reference_genome (live, index 9, boolean); "reference genome" is back in the Best per species hint and the Help text.
+
+QA 2026-12-20 (live API, code 65191bd, index eb131288e3d969c1): full report with job ids in
+~/.config/Claude/side-session-notes/local_9420e982-5886-4c12-b08d-011c1ae9ab89/genes-qa-2026-12-20.md.
+All UI numbers matched the raw /hits and /coverage; 22 FASTA jobs (small, medium 2,238 loci, large
+2,978 loci) passed headers = status = report = TSV checks. Limits seen: max_genes 5000, max_sequences 5000.
+
+PAGE, fixed 2026-12-20 (staged, not committed):
+ - Flank: kept while typing (400 ms pause, not while the field is empty) and on blur; the first click on Start was lost before.
+   A new flank keeps the last count on screen, so Start stays enabled while the server recounts.
+ - Error text for too_many_sequences used "1,000"; now uses MAX_FASTA_SEQUENCES (5,000).
+ - "Transcript per gene" hint follows the sequence type (Longest = longest CDS for CDS/protein,
+   longest spliced transcript for transcript/genomic; genomic says the span can be shorter than the gene).
+ - Right after Start the notice says "Started", not "Already running ... You asked for exactly this".
+
+API, open (annotrieve-genes, for the session that owns it):
+ A1. Transcript preset "all" on a big set is only refused after about 10 min: the dry run says
+     "at least 2,238", over_limit false, Start stays open; the job ran 1,400/2,238 genes, then failed
+     too_many_sequences (413, job facb9087cc17c804ad95). Count the transcripts per gene from the index
+     (n_candidates is already in the report) so the dry run sets over_limit up front; or fail the job
+     as soon as the running count passes max_sequences (it did stop, but late).
+ A2. Transcript ids with "|" (GenBank WGS, e.g. rna-gnl|WGS:JAMXTM|MUG91_...): FASTA header writes "_",
+     the report keeps "|". 8 records in the Mammalia set, 40 in the TP53 set. Use one spelling in both.
+ A3. Transient ncbi_error (efetch HTTP 400 "Timeout", gene CM039774.1 in job ab768728174406ee0fa1) is
+     skipped with on_error=skip and not retried; the same gene worked in the protein job. Retry 2 or 3
+     times with a short wait before marking it skipped.
+ A4. ncbi_sequence_not_found for names like scaffold_31 or pathogen_EmW_scaffold_01 (GFF names NCBI does
+     not know): 1 to 5 genes per run. Word the reason as "sequence name not in NCBI", not as an NCBI fault.
+ A5. Report note: repeated ids are normal (Caerostris darwini has 11 tp53 pieces under one transcript id,
+     headers differ only by coordinates). Say in the report meta that locus_ref, not transcript_id, is the key.
+
+OPEN DECISIONS (owner):
+ D1. Genomic "Longest" gives the span of the longest spliced transcript, not the gene locus (TP53 human
+     9 kb vs gene 19 kb). Option 1 (recommended): the API adds a "whole gene" span for genomic (gene
+     start/end are already in /loci); the page hint is already honest. Option 2: keep it, hint only.
+ D2. Genomic "All" writes one record per transcript with mostly the same span (BRCA1: 367 records,
+     same coordinates; 3 genes = 11.6 MB gz at flank 10,000). Option 1 (recommended): one record per
+     distinct span. Option 2: keep it, the hint warns the file can be large (done in the page).
+ D3. "+N" chip with a species/assembly search counts all annotations of the species ("ARS-UI": header
+     "2 of 3 annotations", Ovis aries "+22"). By design (search runs before keep, so a species is found by
+     any assembly). Recommended: keep. Alternative: a Help sentence.
+ D4. Page-side early warning for transcript "All": warn when genes x transcripts is likely over 5,000
+     (needs A1 first; otherwise the page can only guess). Recommended: wait for A1.
+ D5. Commit c5eec6c has a one-parent "Merge" message: reword with git commit --amend (not pushed)?
+ D6. Pinned heatmap row "All clades": relabel to follow the scope, or keep "Eukaryota"?
+
+OWNER DECISIONS 2026-12-20 (relayed by the API session; nothing deployed yet on the API side):
+ A1: no up-front count. Page shows "Sequences not counted for more than 1,000 genes. One gene can give
+     several sequences; a download over 5,000 sequences is refused after it has started." when the dry
+     run has more than 1,000 genes, n_sequences is null and the transcript choice is "All" (Start stays
+     open). DONE in the page (uncountedNote); it uses the API's `note` once the API sends one. D4 is covered.
+ D1/D2: genomic becomes the whole gene span, one record per gene, plus flank; the transcript choice
+     no longer applies. PAGE DONE (your request): no "Transcript per gene" control for genomic, no
+     `transcript` sent, no dry run (the count comes from the listed genes: "at least N", exact for
+     ticked genes). STILL TO DO WHEN THE API IS DEPLOYED (API session will message): change the genomic
+     tile hint ("Whole span, with introns") to "whole gene, plus flank". "Already prepared" and the
+     skipped-genes note are not shown for genomic (they come from the dry run).
+ API: scaffold names (scaffold_31) are now resolved from assembly_report.txt (A4), reason "sequence name
+     not in NCBI: <name>". Not deployed.
+
+GENOMIC LIVE 2026-12-20 (API e077f31): genomic = the whole gene (start..end as in /loci) plus buffer_bp, one
+ record per gene, minus-strand genes as their reverse complement, header 6th field = gene id. PAGE DONE
+ (staged): tile hint "Whole gene, plus flank"; a note under the flank (whole gene, reverse complement on the
+ minus strand, very long genes can be refused, file can be large); Help text; pinned-model export asks for
+ each gene once with no transcript for genomic; "gene too long" text for the skip reason window_too_large.
+ The Genes API docs tab loads the live openapi.json, so it follows the API by itself.
+ NOT CHECKED: a real genomic download (TP53, minus strand; one plus-strand gene), and how window_too_large
+ reaches the page (skip reason in the dry run, a POST error, or only the report): not in the spec.
+
+GENES API IN THE ANNOTRIEVE USAGE JOB 2026-12-20 (staged, not committed; owner choices: no date cut-off, the
+ developer IP is NOT excluded, no events log, top genes follow the other top-10 lists, same capabilities list):
+ - server/jobs/track_users.py reads Annotrieve's api.log and, when GENES_LOGS_PATH is set, the Genes api.log, into
+   the same per-IP summaries (one visitor in both = one UserAnalytics row, `services` lists where). compose: the
+   Celery worker mounts /data/annotrieve-xrefs/logs read-only at /var/log/genes (needs a redeploy of the worker).
+ - jobs/services/usage_path.py classify_genes_path: only /annotrieve-genes/api/v1 counts. Not counted at all:
+   unknown paths (scanners), /health, /ncbi/status, /downloads/quota, GET/DELETE /downloads/<id>, report, fasta, and POST /downloads?dry_run
+   (the page fires it when the sheet opens). A download counts once, when started (POST /downloads).
+   Capabilities: genes_search, genes_transcripts, genes_fasta, genes_other (shown in the same /usage list).
+ - UsageRollup: by_service {service: {unique_users, requests}} (also in /analytics/capabilities as by_service) and
+   top_genes (top 10 by unique users, names from the `names=` query of /hits, /loci, /distributions; a name is
+   listed only when 3+ visitors searched it, MIN_USERS_PER_TOP_GENE; this replaces the "no minimum" choice after review).
+   /usage page: a fourth card "Genes" in "Most opened".
+ - If GENES_LOGS_PATH is set but the Genes log cannot be read, the job writes nothing that night (it would
+   rewrite shared visitors from the Annotrieve log alone).
+ - The Genes log has no rotation: do not rotate or truncate it, the job rewrites visit stats from the whole file.
+ - Tests: 102 unit tests pass (tests/unit/jobs, tests/unit/services); tests/integration/test_analytics.py cannot run
+   on this machine (mongoengine/mongomock version), unrelated to this change.
+
+API DOCS: BASE URLS AND VERSION 2026-12-20 (staged, not committed; front/app/api-docs/page.tsx, withBase):
+ - Both tabs now start with "Base URLs": genome.crg.es, genome.crg.eu and genome.crg.cat (all three answer 200 for
+   /annotrieve/api/v0 and /annotrieve-genes/api/v1, checked), plus a worked example. Redoc "servers" lists the three.
+ - The number next to the title is now the URL's version (v0, v1). Before it showed the spec file's own number:
+   1.0.0 (hand-written public/annotrieve-api-specs.yaml, info.version) and 1.1.0 (FastAPI version= in the Genes
+   API api/main.py), which looked like the API version. API owner: align or drop info.version there if wanted.
+ - Not changed: the Genes API's own spec text (annotrieve-xrefs). Other pages that name only genome.crg.es: none found.
+

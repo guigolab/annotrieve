@@ -6,7 +6,6 @@ import {
   classifyUtr,
   parseGff,
   pickLongestTranscript,
-  sortExonsByStrand,
   transcriptSpan,
   type GffInterval,
   type GffTranscript,
@@ -66,6 +65,21 @@ describe("parseGff", () => {
     assert.equal(tx.introns.length, 0)
   })
 
+  it("gives a feature with several parents to each of them, once", () => {
+    const text = [
+      gffLine("chr1", "gene", 10, 100, "+", `ID=${GENE_ID}`),
+      gffLine("chr1", "mRNA", 10, 100, "+", `ID=tx1;Parent=${GENE_ID}`),
+      gffLine("chr1", "mRNA", 10, 100, "+", `ID=tx2;Parent=${GENE_ID}`),
+      gffLine("chr1", "exon", 10, 30, "+", `ID=shared;Parent=tx1,tx2`),
+      gffLine("chr1", "exon", 70, 100, "+", `ID=twice;Parent=tx1,tx1`),
+    ].join("\n")
+    const model = parseGff(text, { start: 10, end: 100 }, GENE_ID)
+    assert.ok(model)
+    const starts = (id: string) => model.transcripts.find((t) => t.id === id)!.exons.map((e) => e.start)
+    assert.deepEqual(starts("tx1"), [10, 70])
+    assert.deepEqual(starts("tx2"), [10])
+  })
+
   it("parses explicit intron features and leaves gaps empty otherwise", () => {
     const withIntrons = [
       gffLine("chr1", "gene", 10, 100, "+", `ID=${GENE_ID}`),
@@ -117,24 +131,6 @@ describe("parseGff", () => {
     assert.equal(
       classifyUtr({ start: 10, end: 20, type: "utr" }, cds, "-"),
       "three_prime",
-    )
-  })
-
-  it("sorts exons in transcription order", () => {
-    const exons: GffInterval[] = [
-      { start: 100, end: 120 },
-      { start: 200, end: 220 },
-      { start: 50, end: 70 },
-    ]
-    const plus = sortExonsByStrand(exons, "+")
-    assert.deepEqual(
-      plus.map((e) => e.start),
-      [50, 100, 200],
-    )
-    const minus = sortExonsByStrand(exons, "-")
-    assert.deepEqual(
-      minus.map((e) => e.start),
-      [200, 100, 50],
     )
   })
 

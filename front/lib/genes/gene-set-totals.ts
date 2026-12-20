@@ -9,6 +9,11 @@ export interface GeneTotal {
   found: number
   /** Annotations (or species) that have it only as an alias, never as a symbol. */
   aliasOnly: number
+  /**
+   * Of `aliasOnly`, those from an annotation that has none of the searched names as a symbol. The
+   * clade rows list only annotations with at least one symbol hit, so no clade row counts these.
+   */
+  aliasOnlyUnlisted: number
 }
 
 /**
@@ -25,6 +30,7 @@ export function geneSetTotals(
   const col = new Map(termIndexes.map((ti, i) => [ti, i]))
   const found = termIndexes.map(() => new Set<number | string>())
   const alias = termIndexes.map(() => new Set<number | string>())
+  const aliasListed = termIndexes.map(() => new Set<number | string>())
   const speciesCache = new Map<number, number>()
   const keyOf = (row: DecodedHitRow): number | string => {
     if (unit === "annotations") return row.annotationId
@@ -37,19 +43,27 @@ export function geneSetTotals(
   }
   for (const row of rows) {
     const key = keyOf(row)
+    const listed = row.matchedTerms.length > 0
     for (const ti of row.matchedTerms) {
       const i = col.get(ti)
       if (i != null) found[i]!.add(key)
     }
     for (const ti of row.aliasTerms ?? []) {
       const i = col.get(ti)
-      if (i != null) alias[i]!.add(key)
+      if (i == null) continue
+      alias[i]!.add(key)
+      if (listed) aliasListed[i]!.add(key)
     }
   }
   return termIndexes.map((_, i) => {
     let aliasOnly = 0
-    for (const key of alias[i]!) if (!found[i]!.has(key)) aliasOnly += 1
-    return { found: found[i]!.size, aliasOnly }
+    let aliasOnlyUnlisted = 0
+    for (const key of alias[i]!) {
+      if (found[i]!.has(key)) continue
+      aliasOnly += 1
+      if (!aliasListed[i]!.has(key)) aliasOnlyUnlisted += 1
+    }
+    return { found: found[i]!.size, aliasOnly, aliasOnlyUnlisted }
   })
 }
 

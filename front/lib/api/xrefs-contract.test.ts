@@ -49,6 +49,18 @@ describe("xrefs API contract", () => {
     const q = query(getFetchCalls()[0]!.url)
     assert.equal(q.get("prefix"), "seleno")
     assert.equal(q.get("sources"), "RefSeq")
+    // No paging parameters unless asked: a server without paging refuses them.
+    assert.equal(q.get("offset"), null)
+    assert.equal(q.get("limit"), null)
+  })
+
+  it("/names asks for one page and follows next_offset", async () => {
+    withFetchHandler(() => mockJsonResponse({ prefix: "hox", results: [], total: 624, limit: 500, offset: 500, next_offset: null }))
+    const page = await searchNames({ prefix: "hox", limit: 500, offset: 500 })
+    const q = query(getFetchCalls()[0]!.url)
+    assert.equal(q.get("limit"), "500")
+    assert.equal(q.get("offset"), "500")
+    assert.equal(page.next_offset, null)
   })
 
   it("/loci builds a JSON page and a streamed export link", async () => {
@@ -89,6 +101,20 @@ describe("xrefs API contract", () => {
     assert.equal(out.results[0]!.local_id, 7)
     assert.equal(out.results[0]!.seqid, "chr1")
     assert.deepEqual(out.results[0]!.matches, [{ input: "seleno*", name: "seleno1", ns: "symbol" }])
+  })
+
+  it("keeps paging a prefix search when the server gives no count but a next page", async () => {
+    const row = {
+      annotation_id: "ann1", local_id: 7, gene_id: "g7", symbol: "seleno1", primary_name: null,
+      terms: [0], matched_names: ["seleno1"], matched_via: "symbol", organism_name: "Homo sapiens",
+      assembly_accession: "GCF_1", seqid: "chr1", start: 10, end: 20, strand: "+", feature_type: "gene", biotype: null,
+    }
+    withFetchHandler(() => mockJsonResponse({ terms: [], n_loci_upper_bound: null, next_cursor: "c2", rows: [row] }))
+    const more = await listAnnotationGenes("ann1", { names: ["seleno*"], limit: 1 })
+    assert.ok(more.total > more.offset + more.results.length)
+    withFetchHandler(() => mockJsonResponse({ terms: [], n_loci_upper_bound: null, next_cursor: null, rows: [row] }))
+    const last = await listAnnotationGenes("ann1", { names: ["seleno*"], limit: 1 })
+    assert.equal(last.total, last.offset + last.results.length)
   })
 
   it("keeps the per-annotation route for exact names", async () => {

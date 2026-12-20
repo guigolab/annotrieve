@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pencil, Search, X } from "lucide-react";
 
 import { GenesGeneSetEditor } from "@/components/genes/genes-gene-set-editor";
@@ -9,12 +9,14 @@ import { GenesTaxaPopover } from "@/components/genes/genes-taxa-popover";
 import { Button } from "@/components/ui/button";
 import type { HitTerm } from "@/lib/api/xrefs-types";
 import type { ResolvedTerm } from "@/lib/genes/adapter";
-import { buildGeneSetEditorRows } from "@/lib/genes/gene-set";
+import { buildGeneSetEditorRows, chipsThatFit } from "@/lib/genes/gene-set";
 import { MAX_NAMES_GET } from "@/lib/genes/prefix";
 import type { SelectedTaxon } from "@/lib/genes/taxa";
 import { tokenizeGeneQuery } from "@/lib/genes/tokenize";
 import { useGeneDraft } from "@/lib/hooks/use-gene-set-input";
+import { usePhone } from "@/lib/hooks/use-media-query";
 import { cn } from "@/lib/utils";
+import { HIT_AREA_CHIP, HIT_AREA_ICON } from "@/lib/genes/hit-area";
 
 /** Chips shown before the rest collapse into "+N" (which opens the editor). */
 const MAX_CHIPS = 10;
@@ -39,6 +41,10 @@ export interface GenesQueryBarProps {
   /** Add exact names to the gene set (from the prefix suggestions). */
   onAddNames: (names: string[]) => void;
   onRemoveZeroHits: (names: string[]) => void;
+  /** Names that are in no annotation at all; other zero-hit names are only missing from the scope. */
+  notFoundNames: string[];
+  /** "in Fungi"; null without a taxon scope. */
+  scopeWhere: string | null;
   onClearAll: () => void;
   includeTaxa: SelectedTaxon[];
   excludeTaxa: SelectedTaxon[];
@@ -47,6 +53,8 @@ export interface GenesQueryBarProps {
   excludeTaxids: number[];
   /** Increment to open the gene-set editor (e.g. zero-hit Review). */
   editorOpenSignal?: number;
+  /** There are results below: the chips keep to one line and the Search button goes. */
+  results?: boolean;
   className?: string;
 }
 
@@ -69,6 +77,8 @@ export function GenesQueryBar({
   onRemoveName,
   onAddNames,
   onRemoveZeroHits,
+  notFoundNames,
+  scopeWhere,
   onClearAll,
   includeTaxa,
   excludeTaxa,
@@ -76,8 +86,21 @@ export function GenesQueryBar({
   includeTaxids,
   excludeTaxids,
   editorOpenSignal = 0,
+  results = false,
   className,
 }: GenesQueryBarProps) {
+  const phone = usePhone();
+  const oneLine = results && !phone;
+  // The chip row's own width: what the icons, count, editor and scope leave over.
+  const chipsRef = useRef<HTMLDivElement>(null);
+  const [chipsW, setChipsW] = useState(0);
+  useEffect(() => {
+    const el = chipsRef.current;
+    if (!el || !oneLine) return;
+    const ro = new ResizeObserver(() => setChipsW(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [oneLine]);
   const [editorOpen, setEditorOpen] = useState(false);
   const [focused, setFocused] = useState(false);
   /** First Backspace on an empty field arms the last chip; the second removes it. */
@@ -102,18 +125,38 @@ export function GenesQueryBar({
     [queryNames, hitTerms, activeTerms],
   );
   const resolved = hitTerms.length > 0;
-  const shown = queryNames.slice(0, MAX_CHIPS);
+  const shown = queryNames.slice(0, oneLine && chipsW ? chipsThatFit(queryNames, chipsW) : MAX_CHIPS);
   const hidden = queryNames.length - shown.length;
 
   const tokens = tokenizeGeneQuery(queryText);
   const wildcard = tokens.find((t) => t.includes("*")) ?? null;
+  // Names are suggested for a prefix (seleno*) and for the first three letters of a name.
+  const stem = tokens.length === 1 ? tokens[0]! : null;
   const previewToken =
-    focused && wildcard && tokens.length === 1 ? wildcard : null;
+    focused && stem && (wildcard || stem.length >= 3) ? stem : null;
+  const addOne = useCallback(
+    (name: string) => {
+      onAddNames([name]);
+      // Adding clears the field; the typed letters go back so the list stays open.
+      onQueryTextChange(queryText);
+    },
+    [onAddNames, onQueryTextChange, queryText],
+  );
+
+  const scope = (
+    <GenesTaxaPopover
+      className="h-8 gap-1.5 px-2 text-foreground"
+      includeTaxa={includeTaxa}
+      excludeTaxa={excludeTaxa}
+      onApply={onApplyTaxa}
+    />
+  );
 
   return (
     <div className={cn("min-w-0", className)}>
-      <div className="flex items-start gap-2">
-        <div className="relative min-w-0 flex-1">
+      {/* Phone: the field takes a row of its own, so the chips stay readable; scope and Search sit below it. */}
+      <div className="flex flex-wrap items-start gap-2">
+        <div className="relative min-w-0 flex-1 max-sm:basis-full">
         <div
           className={cn(
             "flex min-h-10 items-center gap-2 rounded-md border border-border bg-background py-1 pl-2.5 pr-1 transition-shadow",
@@ -134,10 +177,17 @@ export function GenesQueryBar({
             aria-hidden
           />
           {/* Phone: chips on one line that scrolls sideways; wider screens wrap. */}
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 max-sm:overflow-x-auto max-sm:[scrollbar-width:none] sm:flex-wrap">
+          <div
+            ref={chipsRef}
+            className={cn(
+              "flex min-w-0 flex-1 items-center gap-1.5 max-sm:overflow-x-auto max-sm:[scrollbar-width:none]",
+              oneLine ? "overflow-hidden" : "sm:flex-wrap",
+            )}
+          >
             {shown.map((name, chipIndex) => {
               const row = rowById.get(name.toLowerCase());
               const zero = resolved && row?.zeroHits;
+              const notFound = zero && (!scopeWhere || notFoundNames.some((n) => n.toLowerCase() === name.toLowerCase()));
               const isArmed = armed && name === lastName;
               return (
                 <span
@@ -145,13 +195,13 @@ export function GenesQueryBar({
                   className={cn(
                     "inline-flex max-w-[11rem] items-center gap-1.5 rounded-sm bg-muted/70 px-1.5 py-0.5 text-xs font-medium",
                     chipIndex >= MOBILE_CHIPS && "max-sm:hidden",
-                    zero &&
+                    notFound &&
                       "text-muted-foreground line-through decoration-muted-foreground/50",
                     isArmed && "ring-2 ring-primary/60",
                   )}
                   title={
                     zero
-                        ? `${name}: no annotations`
+                        ? `${name}: no annotations${notFound ? "" : ` ${scopeWhere}`}`
                         : row
                           ? `${name}: ${row.count.toLocaleString()} annotations`
                           : name
@@ -169,7 +219,7 @@ export function GenesQueryBar({
                   <span className="truncate font-mono">{name}</span>
                   <button
                     type="button"
-                    className="rounded-full text-muted-foreground hover:text-foreground"
+                    className={cn(HIT_AREA_ICON, "rounded-full text-muted-foreground hover:text-foreground")}
                     aria-label={`Remove ${name}`}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -184,7 +234,7 @@ export function GenesQueryBar({
             {queryNames.length > MOBILE_CHIPS && hidden <= 0 ? (
               <button
                 type="button"
-                className="rounded-full border px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted/50 sm:hidden"
+                className={cn(HIT_AREA_CHIP, "rounded-full border px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted/50 sm:hidden")}
                 onClick={(e) => {
                   e.stopPropagation();
                   setEditorOpen(true);
@@ -196,7 +246,7 @@ export function GenesQueryBar({
             {hidden > 0 ? (
               <button
                 type="button"
-                className="rounded-full border px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted/50"
+                className={cn(HIT_AREA_CHIP, "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted/50")}
                 onClick={(e) => {
                   e.stopPropagation();
                   setEditorOpen(true);
@@ -213,12 +263,10 @@ export function GenesQueryBar({
                 onQueryTextChange(e.target.value);
               }}
               onFocus={() => setFocused(true)}
+              // Typed text stays as a draft: only Enter or Search makes it a gene.
               onBlur={() => {
                 setFocused(false);
                 setArmed(false);
-                // Do not silently drop typed exact names. Wildcards stay as drafts: the
-                // prefix preview/sheet is driven by them and must survive this blur.
-                if (!draftEmpty && !queryText.includes("*")) onCommitDraft();
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
@@ -249,14 +297,20 @@ export function GenesQueryBar({
               placeholder={
                 queryNames.length
                   ? "Add genes…"
-                  : "Type a gene (BRCA1), or a prefix (seleno*) to pick genes, and press Enter"
+                  : "Gene names, e.g. TP53, BRCA1"
               }
               aria-label="Add gene names"
-              className="min-w-[8rem] flex-1 bg-transparent py-0.5 text-sm outline-none placeholder:text-muted-foreground"
+              className={cn(
+                "flex-1 bg-transparent py-0.5 text-sm outline-none placeholder:text-muted-foreground",
+                oneLine ? "min-w-[5.5rem]" : "min-w-[8rem]",
+              )}
             />
             {!draftEmpty && !queryText.includes("*") ? (
-              <kbd className="hidden shrink-0 rounded border bg-muted px-1.5 py-0.5 text-xs text-muted-foreground sm:inline">
-                Enter to add
+              <kbd
+                className="hidden shrink-0 rounded border bg-muted px-1.5 py-0.5 text-xs text-muted-foreground sm:inline"
+                title="Press Enter to add"
+              >
+                {oneLine ? "↵ add" : "Enter to add"}
               </kbd>
             ) : null}
           </div>
@@ -288,26 +342,34 @@ export function GenesQueryBar({
             onPreparePrefixDraft={onPreparePrefixDraft}
             onRemoveName={onRemoveName}
             onRemoveZeroHits={onRemoveZeroHits}
+            notFoundNames={notFoundNames}
+            scopeWhere={scopeWhere}
             onClearAll={onClearAll}
             trigger={
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-7 shrink-0 gap-1.5 px-2 text-xs text-muted-foreground"
+                className="h-8 shrink-0 gap-1.5 px-2 text-xs text-muted-foreground"
                 title="Edit the gene set as text"
               >
                 <Pencil className="h-3.5 w-3.5" aria-hidden />
-                <span className="hidden sm:inline">Edit as text</span>
-                <span className="sr-only sm:hidden">Edit as text</span>
+                <span className={oneLine ? "sr-only" : "hidden sm:inline"}>Edit as text</span>
+                {oneLine ? null : <span className="sr-only sm:hidden">Edit as text</span>}
               </Button>
             }
           />
+          <span className="h-5 w-px shrink-0 bg-border" aria-hidden />
+          {scope}
         </div>
 
         {previewToken ? (
           <GenesPrefixPreview
             token={previewToken}
+            inputRef={inputRef}
+            added={queryNames}
+            onAddOne={addOne}
+            onDone={() => onQueryTextChange("")}
             includeTaxids={includeTaxids}
             excludeTaxids={excludeTaxids}
             onPick={onOpenPrefix}
@@ -316,14 +378,7 @@ export function GenesQueryBar({
         ) : null}
         </div>
 
-        <GenesTaxaPopover
-          label="Search in"
-          className="h-10 gap-1.5 border border-border bg-background px-3"
-          includeTaxa={includeTaxa}
-          excludeTaxa={excludeTaxa}
-          onApply={onApplyTaxa}
-        />
-        <Button
+        {results ? null : <Button
           type="button"
           className="h-10 shrink-0 px-5"
           title="Add what you typed to the gene set"
@@ -333,7 +388,7 @@ export function GenesQueryBar({
           }}
         >
           Search
-        </Button>
+        </Button>}
       </div>
 
       {atLimit ? (

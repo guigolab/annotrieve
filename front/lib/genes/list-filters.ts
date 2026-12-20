@@ -25,14 +25,6 @@ export const EMPTY_LIST_FILTERS: GenesListFilters = {
   includeCells: [],
 }
 
-export function listFiltersIsEmpty(f: GenesListFilters): boolean {
-  return (
-    f.includeTaxids.length === 0 &&
-    f.includeNames.length === 0 &&
-    f.includeCells.length === 0
-  )
-}
-
 export function parseNameMatch(
   raw: string | null | undefined,
 ): NameMatchMode {

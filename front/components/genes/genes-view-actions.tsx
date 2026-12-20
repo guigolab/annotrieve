@@ -1,31 +1,85 @@
 "use client"
 
 import { useState, type ReactNode } from "react"
-import { AlertCircle, Check, ChevronDown, Download, Info, Loader2 } from "lucide-react"
+import { AlertCircle, Check, ChevronDown, Download, Info, Loader2, SlidersHorizontal } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { describeJob, useDownloadJob } from "@/lib/genes/download-job"
-import { usePhone } from "@/lib/hooks/use-media-query"
 import { cn } from "@/lib/utils"
 
-const GHOST = "h-8 gap-1.5 px-2 text-sm font-normal text-muted-foreground"
-
-/** "ⓘ How to read": what the current tab draws, and nothing else. */
-export function GenesHelpButton({ children }: { children: ReactNode }) {
-  const phone = usePhone()
+/**
+ * The "Display" button every tab shows next to Export: how this tab draws what it shows (count
+ * unit, grouping, which rows to list...), and, at the bottom, "How to read" for the tab.
+ * `changed` is how many of its settings differ from the defaults (shown as "Display · 1").
+ */
+export function GenesDisplayButton({
+  children,
+  help,
+  changed = 0,
+}: {
+  children?: ReactNode
+  help?: ReactNode
+  changed?: number
+}) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="sm" className={GHOST} aria-label="How to read">
-          <Info className="h-3.5 w-3.5" aria-hidden />
-          {phone ? null : "How to read"}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-8 shrink-0 gap-1.5 px-2.5"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
+          <span className="hidden sm:inline">Display{changed ? ` · ${changed}` : ""}</span>
+          <span className="sr-only sm:hidden">Display{changed ? `, ${changed} changed` : ""}</span>
+          <ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="max-h-[min(80vh,36rem)] w-[min(24rem,calc(100vw-2rem))] overflow-y-auto p-3">
-        <div className="space-y-3 text-xs leading-snug">{children}</div>
+      <PopoverContent
+        align="end"
+        collisionPadding={8}
+        aria-label="Display"
+        className="max-h-[min(var(--radix-popover-content-available-height),36rem)] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto p-3"
+      >
+        {children ? <div className="space-y-3">{children}</div> : null}
+        {help ? <HowToRead className={cn(children && "mt-3 border-t border-border/60 pt-2")}>{help}</HowToRead> : null}
       </PopoverContent>
     </Popover>
+  )
+}
+
+/** "How to read": a folded block at the foot of a popover. */
+export function HowToRead({ children, className }: { children: ReactNode; className?: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className={className}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="flex min-h-8 w-full items-center justify-between rounded-sm py-1 text-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <Info className="h-3.5 w-3.5" aria-hidden />
+          How to read
+        </span>
+        <ChevronDown className={cn("h-3.5 w-3.5 opacity-70 transition-transform", open && "rotate-180")} aria-hidden />
+      </button>
+      {open ? <div className="mt-2 space-y-3 text-xs leading-snug">{children}</div> : null}
+    </div>
+  )
+}
+
+/** A titled setting inside the Display popover. */
+export function DisplaySetting({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs font-medium">{title}</p>
+      {children}
+      {hint ? <p className="text-xs leading-snug text-muted-foreground">{hint}</p> : null}
+    </div>
   )
 }
 
@@ -83,7 +137,7 @@ export function FormatButtons<F extends string>({
 }
 
 interface GenesDownloadButtonProps {
-  /** Says what this tab downloads: "Download heatmap", "Download list", … */
+  /** Says what this tab exports ("Export heatmap", "Export", …): the popover's title and the button's name. */
   label: string
   /** One line on top of the popover: what "as shown" means right now. */
   context?: ReactNode
@@ -94,6 +148,8 @@ interface GenesDownloadButtonProps {
   open?: boolean
   onOpenChange?: (open: boolean) => void
   footer?: ReactNode
+  /** The icon alone (the name stays for screen readers and as a tooltip). */
+  iconOnly?: boolean
   children: ReactNode
 }
 
@@ -106,6 +162,7 @@ export function GenesDownloadButton({
   open: openProp,
   onOpenChange,
   footer,
+  iconOnly = false,
   children,
 }: GenesDownloadButtonProps) {
   const [openState, setOpenState] = useState(false)
@@ -121,10 +178,12 @@ export function GenesDownloadButton({
       <PopoverTrigger asChild>
         <Button
           type="button"
-          variant="outline"
+          variant={iconOnly && !showJob ? "ghost" : "outline"}
           size="sm"
+          title={iconOnly && !showJob ? label : undefined}
           className={cn(
-            "relative h-8 shrink-0 gap-1.5 overflow-hidden px-2.5",
+            "relative h-8 shrink-0 gap-1.5 overflow-hidden",
+            iconOnly && !showJob ? "w-8 px-0 text-muted-foreground" : "px-2.5",
             showJob && job.phase === "error" && "border-destructive/60 text-destructive hover:text-destructive",
           )}
           disabled={disabled}
@@ -145,10 +204,10 @@ export function GenesDownloadButton({
             ) : showJob && job.phase === "error" ? (
               <AlertCircle className="h-3.5 w-3.5" />
             ) : (
-              <Download className="h-3.5 w-3.5" />
+              <Download className={iconOnly && !showJob ? "h-4 w-4" : "h-3.5 w-3.5"} />
             )}
-            <span className="hidden sm:inline">{showJob ? jobView.label : label}</span>
-            <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+            <span className={iconOnly && !showJob ? "sr-only" : "hidden sm:inline"}>{showJob ? jobView.label : "Export"}</span>
+            {iconOnly && !showJob ? null : <ChevronDown className="h-3.5 w-3.5 opacity-70" />}
           </span>
           <span className="sr-only" role="status" aria-live="polite">
             {showJob ? `${jobView.label}. ${jobView.detail}` : ""}
@@ -158,6 +217,7 @@ export function GenesDownloadButton({
       <PopoverContent
         align="end"
         collisionPadding={8}
+        aria-label={label}
         className="max-h-[min(var(--radix-popover-content-available-height),40rem)] w-[min(24rem,calc(100vw-2rem))] overflow-y-auto p-3"
       >
         <p className="text-sm font-semibold">{label}</p>

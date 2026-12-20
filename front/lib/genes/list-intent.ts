@@ -6,21 +6,24 @@ export interface IntentRange {
   max: number
 }
 
+interface ListIntent {
+  gene: string
+  sort: "asc" | "desc" | null
+  range: IntentRange | null
+}
+
 /**
- * What a click in Presence or Length asks of the list it opens, beyond its filters: sorted by
- * length (from a violin), and a length range picked in the points card. The Annotations view
- * reads it when it mounts, then clears it.
+ * What a click in the heatmap asks of the list it opens, beyond its filters: that gene sorted by
+ * length, and a length range picked in the points card. `useLengthFilter` takes it and clears it.
  */
 interface ListIntentState {
-  lengthSort: "asc" | "desc" | null
-  lengthRange: IntentRange | null
-  request: (intent: { lengthSort?: "asc" | "desc" | null; lengthRange?: IntentRange | null }) => void
+  intent: ListIntent | null
+  request: (intent: ListIntent) => void
   clear: () => void
 }
 
 export const useListIntent = create<ListIntentState>((set) => ({
-  lengthSort: null,
-  lengthRange: null,
-  request: ({ lengthSort = null, lengthRange = null }) => set({ lengthSort, lengthRange }),
-  clear: () => set({ lengthSort: null, lengthRange: null }),
+  intent: null,
+  request: (intent) => set({ intent }),
+  clear: () => set({ intent: null }),
 }))

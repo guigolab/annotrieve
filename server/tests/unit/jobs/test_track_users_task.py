@@ -39,6 +39,88 @@ class TestTrackUsersTask:
         assert ip_visits["1.2.3.4"].visits_count >= 1
         assert sum(usage.capability_requests.values()) >= 1
 
+    def test_two_logs_make_one_visitor_and_skip_non_visits(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(tu, "HMAC_SECRET", "test-secret")
+        g = "/annotrieve-genes/api/v1"
+        main = tmp_path / "main.log"
+        genes = tmp_path / "genes.log"
+        line = lambda ip, t, uri, method="GET": json.dumps({"ip": ip, "time": t, "uri": uri, "method": method})
+        main.write_text(line("1.1.1.1", "2024-01-01T10:00:00Z", "/api/v0/annotations") + "\n")
+        genes.write_text(
+            "\n".join(
+                [
+                    line("1.1.1.1", "2024-01-02T10:00:00Z", f"{g}/hits?names=tp53,brca1"),
+                    line("2.2.2.2", "2024-01-02T11:00:00Z", f"{g}/hits?names=tp53"),
+                    line("2.2.2.2", "2024-01-02T11:01:00Z", f"{g}/downloads", "POST"),
+                    line("3.3.3.3", "2024-01-02T12:00:00Z", f"{g}/health"),  # a probe: not a visitor
+                    line("4.4.4.4", "2024-01-02T12:00:00Z", f"{g}/downloads?dry_run=true", "POST"),
+                    line("5.5.5.5", "2024-01-02T12:00:00Z", "/annotrieve-xrefs/api/v1/hits?names=tp53"),
+                ]
+            )
+            + "\n"
+        )
+        visits, usage = tu.parse_log_file(str(main), str(genes))
+        assert set(visits) == {"1.1.1.1", "2.2.2.2"}
+        assert visits["1.1.1.1"].visits_count == 2  # one day in each service
+        assert visits["1.1.1.1"].services == {"annotrieve", "genes"}
+        assert visits["2.2.2.2"].services == {"genes"}
+        assert len(usage.service_fps["genes"]) == 2 and usage.service_requests["genes"] == 3
+        assert len(usage.capability_fps["genes_fasta"]) == 1
+        assert len(usage.gene_fps["tp53"]) == 2 and len(usage.gene_fps["brca1"]) == 1
+
+    def test_missing_genes_log_keeps_the_main_log(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(tu, "HMAC_SECRET", "test-secret")
+        main = tmp_path / "main.log"
+        main.write_text(json.dumps({"ip": "1.1.1.1", "time": "2024-01-01T10:00:00Z", "uri": "/api/v0/annotations"}) + "\n")
+        visits, _ = tu.parse_log_file(str(main), str(tmp_path / "missing.log"))
+        assert set(visits) == {"1.1.1.1"}
+
+    def test_rollup_has_services_and_top_genes(self, monkeypatch):
+        monkeypatch.setattr(tu, "HMAC_SECRET", "test-secret")
+        usage = tu.UsageAgg()
+        usage.service_fps["genes"] = {"a", "b"}
+        usage.service_requests["genes"] = 5
+        usage.gene_fps["tp53"] = {"a", "b", "c"}
+        usage.gene_fps["brca1"] = {"a", "b", "c", "d"}
+        usage.gene_fps["private-project"] = {"a", "b"}  # fewer than 3 visitors: not listed
+        with patch.object(tu, "UsageRollup") as UR:
+            UR.objects.return_value.first.return_value = None
+            rollup = tu.build_and_save_usage_rollup(usage)
+        assert rollup.by_service == {"genes": {"unique_users": 2, "requests": 5}}
+        assert rollup.top_genes == [
+            {"id": "brca1", "label": "brca1", "unique_users": 4},
+            {"id": "tp53", "label": "tp53", "unique_users": 3},
+        ]
+
+    def test_configured_but_missing_genes_log_writes_nothing(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(tu, "HMAC_SECRET", "test-secret")
+        main = tmp_path / "main.log"
+        main.write_text(json.dumps({"ip": "1.1.1.1", "time": "2024-01-01T10:00:00Z", "uri": "/api/v0/annotations"}) + "\n")
+        monkeypatch.setattr(tu, "API_LOG_PATH", str(main))
+        monkeypatch.setattr(tu, "GENES_LOG_PATH", str(tmp_path / "gone.log"))
+        with patch.object(tu, "UserAnalytics") as UA, patch.object(tu, "update_user_stats") as update:
+            assert tu.track_unique_users_by_country() is None
+        update.assert_not_called()
+        UA.objects.distinct.assert_not_called()
+
+    def test_update_user_stats_records_the_services(self, monkeypatch):
+        monkeypatch.setattr(tu, "HMAC_SECRET", "test-secret")
+        summary = tu.IpVisitSummary()
+        summary.add_visit(datetime(2024, 1, 1, tzinfo=timezone.utc))
+        summary.services.update({"genes", "annotrieve"})
+        with patch.object(tu, "UserAnalytics") as UA:
+            UA.objects.return_value.first.return_value = None
+            tu.update_user_stats("1.1.1.1", summary, country="Spain")
+        assert UA.call_args.kwargs["services"] == ["annotrieve", "genes"]
+
+    def test_gene_names_tracked_are_capped(self, monkeypatch):
+        monkeypatch.setattr(tu, "MAX_TRACKED_GENES", 2)
+        usage = tu.UsageAgg()
+        for i, genes in enumerate((("a", "b"), ("c",), ("a",))):
+            tu._accumulate_usage(usage, f"fp{i}", tu.PathClassification(capability="genes_search", gene_names=genes))
+        assert set(usage.gene_fps) == {"a", "b"}  # "c" came after the cap
+        assert usage.gene_fps["a"] == {"fp0", "fp2"}  # a name already tracked keeps counting
+
     def test_track_missing_log_early_return(self, monkeypatch):
         monkeypatch.setattr(tu, "API_LOG_PATH", "/nonexistent/api.log")
         with patch.object(tu, "UserAnalytics") as UA:

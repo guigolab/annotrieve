@@ -49,7 +49,8 @@ export function GenesSegmentedControl<T extends string>({
             type="button"
             aria-pressed={selected}
             className={cn(
-              "rounded-sm px-2.5 text-xs font-medium transition-colors",
+              // Each option reaches the track's 32px (small size); focus is drawn, not left to the browser.
+              "relative rounded-sm px-2.5 text-xs font-medium transition-colors before:absolute before:inset-x-0 before:-inset-y-0.5 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               stretch && "flex-1",
               size === "sm" ? "h-7" : "h-8",
               selected

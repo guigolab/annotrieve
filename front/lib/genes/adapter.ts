@@ -1,9 +1,5 @@
 import type { HitTerm, HitsResponse } from "@/lib/api/xrefs-types"
 import { decodeHitsRows, type DecodedHitRow } from "@/lib/genes/hits"
-import {
-  buildCoverageBins,
-  type CoverageBin,
-} from "@/lib/genes/coverage"
 import type { GenesFilter } from "@/lib/genes/filters"
 import { filterKey, SCOPE_CELL_TAXID } from "@/lib/genes/filters"
 import {
@@ -16,7 +12,6 @@ import {
   type NodeNameCounts,
   type SpeciesTipVector,
 } from "@/lib/genes/heatmap"
-import { speciesForTaxid } from "@/lib/genes/species"
 import { buildHitTree, hitRankStats, type HitRankStat, type HitTree } from "@/lib/genes/tree"
 import type { FlatTreeNode } from "@/lib/api/taxons"
 import type { CountUnit } from "@/lib/genes/view"
@@ -31,15 +26,8 @@ export interface ResolvedTerm {
   termIndex: number
   /** Whether this accession arrived via alias namespace. */
   viaAlias: boolean
-  /** Annotation count under current (non-coverage) scope. */
+  /** Annotation count under current scope. */
   count: number
-}
-
-export interface CoverageResult {
-  bins: CoverageBin[]
-  termCount: number
-  /** Matched-count per annotation in histogram scope (before coverage range). */
-  matchedCounts: number[]
 }
 
 export interface AnnotationsPage {
@@ -49,24 +37,19 @@ export interface AnnotationsPage {
   results: DecodedHitRow[]
   /** k for each result under current active terms. */
   matched: number[]
-  termCount: number
 }
 
 export interface GenesHitsAdapter {
-  termCount(excludeTerms: Set<string>): number
   activeTerms(excludeTerms: Set<string>): ResolvedTerm[]
-  coverage(filter: GenesFilter): CoverageResult
   annotations(
     filter: GenesFilter,
     page: { limit: number; offset: number },
   ): AnnotationsPage
-  /** Distinct organism taxids in the filtered annotation set. */
-  organismCount(filter: GenesFilter): number
-  /** Fold one node's counts (lazy). */
-  nodeCounts(filter: GenesFilter, nodeId: string): NodeNameCounts
+  /** Annotations left out of the list because they have the genes only as aliases . */
+  aliasOnlyCount(filter: GenesFilter): number
   /**
    * Batch overview cell matrix for visible node ids (one filter + tip pass).
-   * Ignores list-only filters (sources / coverage / taxid / name).
+   * Ignores list-only filters (sources / taxid / name).
    */
   overviewRowCounts(
     excludeTerms: Set<string>,
@@ -84,8 +67,6 @@ export interface GenesHitsAdapter {
   tree(filter: GenesFilter, viewRank?: string | null): HitTree
   /** Per-rank annotation / organism counts for the overview rank select. */
   rankStats(excludeTerms: Set<string>): HitRankStat[]
-  /** Distinct species under the filtered annotation set. */
-  speciesCount(filter: GenesFilter): number
   sourceCounts(filter: Omit<GenesFilter, "sources"> & { sources?: Set<number> }): Map<number, number>
   terms: HitTerm[]
   rows: DecodedHitRow[]
@@ -105,7 +86,7 @@ interface FilteredCache {
 
 /**
  * Client-side adapter over a full `/hits` response.
- * Exclusion / coverage / sources are post-filters — no re-query needed.
+ * Exclusion / sources are post-filters, no re-query needed.
  */
 export function createClientHitsAdapter(
   hits: HitsResponse,
@@ -133,10 +114,10 @@ export function createClientHitsAdapter(
     active: number[]
     activeSet: Set<number>
     kByRow: number[]
+    symByRow: number[]
   }>()
   const activeTermsCache = new Map<string, ResolvedTerm[]>()
   const filterCache = new Map<string, FilteredCache>()
-  const rollupCache = new Map<string, NodeNameCounts>()
   const treeCache = new Map<string, HitTree>()
   const rankStatsCache = new Map<string, HitRankStat[]>()
   const tipsByNodeCache = new Map<string, Map<string, number[]>>()
@@ -168,15 +149,18 @@ export function createClientHitsAdapter(
       activeSet.add(i)
     }
 
-    const kByRow = indexed.map((entry) => {
-      let k = 0
-      for (const ti of entry.terms) {
-        if (activeSet.has(ti)) k += 1
+    // Genes found as a gene symbol decide whether an annotation is listed; the count filtered and
+    // ranked also takes the genes it has only as an alias, as the row shows ("5 of 5").
+    const symByRow = indexed.map((entry) => entry.terms.filter((ti) => activeSet.has(ti)).length)
+    const kByRow = indexed.map((entry, i) => {
+      let k = symByRow[i]!
+      for (const ti of entry.row.aliasTerms ?? []) {
+        if (activeSet.has(ti) && !entry.terms.includes(ti)) k += 1
       }
       return k
     })
 
-    const value = { active, activeSet, kByRow }
+    const value = { active, activeSet, kByRow, symByRow }
     excludeCache.set(key, value)
     return value
   }
@@ -243,19 +227,19 @@ export function createClientHitsAdapter(
   function filterIndexed(
     filter: GenesFilter,
     opts: {
-      applyCoverage?: boolean
       applyTaxon?: boolean
       applyName?: boolean
       applySources?: boolean
       applyCells?: boolean
+      /** Keep only the annotations that have the genes as aliases and none as a symbol. */
+      aliasOnly?: boolean
     } = {},
   ): { entries: IndexedRow[]; indexes: number[]; kByRow: number[] } {
-    const applyCoverage = opts.applyCoverage !== false
     const applyTaxon = opts.applyTaxon !== false
     const applyName = opts.applyName !== false
     const applySources = opts.applySources !== false
     const applyCells = opts.applyCells !== false
-    const { kByRow } = layer1(filter.excludeTerms)
+    const { kByRow, symByRow } = layer1(filter.excludeTerms)
     const includeTaxids = effectiveIncludeTaxids(filter)
     const includeNames = effectiveIncludeNames(filter)
     const includeCells = filter.includeCells ?? []
@@ -282,19 +266,16 @@ export function createClientHitsAdapter(
         if (!rowMatchesCells(entry, includeCells, tree)) continue
       }
       const k = kByRow[i] ?? 0
-      if (k <= 0) continue
-      if (applyCoverage) {
-        const segs = filter.matchedSegments
-        if (segs?.length) {
-          if (!segs.some((s) => k >= s.min && k <= s.max)) continue
-        } else if (k < filter.minMatched || k > filter.maxMatched) {
-          continue
-        }
-      }
+      if (opts.aliasOnly ? (symByRow[i] ?? 0) > 0 || k <= 0 : (symByRow[i] ?? 0) <= 0) continue
       entries.push(entry)
       indexes.push(i)
     }
     return { entries, indexes, kByRow }
+  }
+
+  /** Annotations the list leaves out because they have the genes only as aliases (no symbol matches). */
+  function aliasOnlyCount(filter: GenesFilter): number {
+    return filterIndexed(filter, { aliasOnly: true }).entries.length
   }
 
   function cachedFilter(filter: GenesFilter): FilteredCache {
@@ -336,7 +317,6 @@ export function createClientHitsAdapter(
         includeCells: [],
       },
       {
-        applyCoverage: false,
         applyTaxon: false,
         applyName: false,
         applySources: false,
@@ -363,9 +343,6 @@ export function createClientHitsAdapter(
   function emptyScopeFilter(excludeTerms: Set<string>): GenesFilter {
     return {
       sources: new Set([1, 2, 3]),
-      minMatched: 0,
-      maxMatched: Number.MAX_SAFE_INTEGER,
-      matchedSegments: null,
       excludeTerms,
       taxid: null,
       name: null,
@@ -386,10 +363,6 @@ export function createClientHitsAdapter(
     return stats
   }
 
-  function termCount(excludeTerms: Set<string>): number {
-    return layer1(excludeTerms).active.length
-  }
-
   function activeTerms(excludeTerms: Set<string>): ResolvedTerm[] {
     const key = excludeKey(excludeTerms)
     const cached = activeTermsCache.get(key)
@@ -398,7 +371,6 @@ export function createClientHitsAdapter(
     const { active, activeSet } = layer1(excludeTerms)
     const baseFilter = emptyScopeFilter(excludeTerms)
     const { entries } = filterIndexed(baseFilter, {
-      applyCoverage: false,
       applyTaxon: false,
       applyName: false,
       applyCells: false,
@@ -428,29 +400,6 @@ export function createClientHitsAdapter(
     return resolved
   }
 
-  function coverage(filter: GenesFilter): CoverageResult {
-    const { indexes, kByRow } = filterIndexed(
-      {
-        ...filter,
-        name: null,
-        includeNames: [],
-      },
-      {
-        applyCoverage: false,
-        applyTaxon: true,
-        applyName: false,
-        applyCells: true,
-      },
-    )
-    const n = termCount(filter.excludeTerms)
-    const matchedCounts = indexes.map((i) => kByRow[i] ?? 0)
-    return {
-      bins: buildCoverageBins(matchedCounts, n),
-      termCount: n,
-      matchedCounts,
-    }
-  }
-
   function annotations(
     filter: GenesFilter,
     page: { limit: number; offset: number },
@@ -465,24 +414,7 @@ export function createClientHitsAdapter(
       offset: page.offset,
       results: slice.map((e) => e.row),
       matched,
-      termCount: termCount(filter.excludeTerms),
     }
-  }
-
-  function organismCount(filter: GenesFilter): number {
-    const taxids = new Set<number>()
-    for (const entry of cachedFilter(filter).entries) {
-      taxids.add(entry.row.taxid)
-    }
-    return taxids.size
-  }
-
-  function speciesCount(filter: GenesFilter): number {
-    const seen = new Set<number>()
-    for (const entry of cachedFilter(filter).entries) {
-      seen.add(speciesForTaxid(entry.row.taxid, taxonIndex).id)
-    }
-    return seen.size
   }
 
   function tipsIndexFor(
@@ -497,50 +429,6 @@ export function createClientHitsAdapter(
       tipsByNodeCache.set(key, tipsByNode)
     }
     return { tree, tipsByNode }
-  }
-
-  function nodeCounts(filter: GenesFilter, nodeId: string): NodeNameCounts {
-    const resolved = activeTerms(filter.excludeTerms)
-    const cacheKey = `${overviewKey(filter.excludeTerms)}::${nodeId}::${resolved.map((t) => t.id).join(",")}`
-    const cached = rollupCache.get(cacheKey)
-    if (cached) return cached
-
-    const { tipsByNode } = tipsIndexFor(filter.excludeTerms)
-    const tips = tipsByNode.get(nodeId) ?? []
-    const tipSet = new Set(tips)
-    const { entries } = filterIndexed(
-      {
-        ...filter,
-        taxid: null,
-        name: null,
-        includeTaxids: [],
-        includeNames: [],
-        includeCells: [],
-      },
-      {
-        applyCoverage: false,
-        applyTaxon: false,
-        applyName: false,
-        applySources: false,
-        applyCells: false,
-      },
-    )
-    const under = entries.filter((e) => tipSet.has(e.row.taxid))
-
-    const byName = new Array(resolved.length).fill(0)
-    const colIndex = new Map(resolved.map((t, i) => [t.termIndex, i]))
-    for (const entry of under) {
-      const seen = new Set<number>()
-      for (const ti of entry.terms) {
-        const idx = colIndex.get(ti)
-        if (idx == null || seen.has(idx)) continue
-        seen.add(idx)
-        byName[idx] += 1
-      }
-    }
-    const result: NodeNameCounts = { n: under.length, byName }
-    rollupCache.set(cacheKey, result)
-    return result
   }
 
   function overviewRowCounts(
@@ -565,7 +453,6 @@ export function createClientHitsAdapter(
     if (!tipVectors) {
       const overviewFilter = emptyScopeFilter(excludeTerms)
       const { entries } = filterIndexed(overviewFilter, {
-        applyCoverage: false,
         applyTaxon: false,
         applyName: false,
         applySources: false,
@@ -620,15 +507,12 @@ export function createClientHitsAdapter(
   function sourceCounts(
     filter: Omit<GenesFilter, "sources"> & { sources?: Set<number> },
   ): Map<number, number> {
-    // Reflect heatmap taxon/name slice (+ excluded terms); ignore coverage and
+    // Reflect heatmap taxon/name slice (+ excluded terms); ignore
     // the source toggles themselves so chip totals stay independent of which
     // sources are currently enabled.
     const { entries } = filterIndexed(
       {
         sources: new Set([1, 2, 3]),
-        minMatched: 0,
-        maxMatched: Number.MAX_SAFE_INTEGER,
-        matchedSegments: null,
         excludeTerms: filter.excludeTerms,
         taxid: filter.taxid ?? null,
         name: filter.name ?? null,
@@ -638,7 +522,6 @@ export function createClientHitsAdapter(
         includeCells: filter.includeCells ?? [],
       },
       {
-        applyCoverage: false,
         applyTaxon: true,
         applyName: true,
         applySources: false,
@@ -653,13 +536,9 @@ export function createClientHitsAdapter(
   }
 
   return {
-    termCount,
     activeTerms,
-    coverage,
     annotations,
-    organismCount,
-    speciesCount,
-    nodeCounts,
+    aliasOnlyCount,
     tree: getTree,
     overviewRowCounts,
     cladeTotals,

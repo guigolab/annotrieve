@@ -15,7 +15,7 @@ import { useCellPoints } from "@/lib/hooks/use-cell-points"
 import { usePhone } from "@/lib/hooks/use-media-query"
 import { cn } from "@/lib/utils"
 
-/** What a click on a tile or violin opened. */
+/** What a click on a tile opened. */
 export interface PointsTarget {
   /** A clade's taxid, or "all" for the "All clades" row. */
   cladeId: string
@@ -62,7 +62,7 @@ function describePoint(p: CardPoint, gene: string) {
 }
 
 /**
- * The points card: every annotation behind a tile or violin, one dot each on a log length axis,
+ * The points card: every annotation behind a tile, one dot each on a log length axis,
  * coloured by source (a ring when the annotation has several copies, drawn at their mean). It
  * floats over the bottom of the matrix; drag across the dots to pick a length range.
  */
@@ -107,11 +107,17 @@ export function GenesPointsCard({ target, adapter, onClose, onList, onHeight }: 
   }, [onHeight])
 
   useEffect(() => {
+    // Capture, ahead of the expanded view's own Escape: the first press closes only this card.
+    // A menu, popover or dialog that is open on top keeps its Escape.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose()
+      if (e.key !== "Escape" || document.querySelector("[data-radix-popper-content-wrapper]")) return
+      const dialog = e.target instanceof Element ? e.target.closest('[role="dialog"]') : null
+      if (dialog && !dialog.contains(rootRef.current)) return
+      e.stopPropagation()
+      onClose()
     }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
+    window.addEventListener("keydown", onKey, true)
+    return () => window.removeEventListener("keydown", onKey, true)
   }, [onClose])
 
   const summary = useMemo(() => (points ? pointsSummary(points) : null), [points])

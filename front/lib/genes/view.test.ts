@@ -4,7 +4,6 @@ import { describe, it } from "node:test"
 import {
   DEFAULT_VIEW,
   GENES_VIEWS,
-  isMatrixView,
   parseView,
   resolveViewFromUrl,
 } from "./view"
@@ -29,6 +28,8 @@ describe("parseView", () => {
     assert.equal(parseView("selection"), null)
     assert.equal(parseView("distribution"), null)
     assert.equal(parseView("lengths"), null)
+    // The Length tab is gone; its links open the default tab.
+    assert.equal(parseView("length"), null)
     assert.equal(parseView("grid"), null)
   })
 })
@@ -44,16 +45,10 @@ describe("resolveViewFromUrl", () => {
   })
 })
 
-describe("isMatrixView", () => {
-  it("is true for the two clade × gene tabs only", () => {
-    assert.deepEqual(GENES_VIEWS.filter(isMatrixView), ["presence", "length"])
-  })
-})
-
-describe("TAB_VIEWS", () => {
-  it("lists the four tabs in order", async () => {
-    const { TAB_VIEWS, parseView } = await import("./view")
-    assert.deepEqual([...TAB_VIEWS], ["presence", "length", "annotations", "compare"])
+describe("GENES_VIEWS", () => {
+  it("lists the three tabs in order", async () => {
+    const { GENES_VIEWS, parseView } = await import("./view")
+    assert.deepEqual([...GENES_VIEWS], ["presence", "annotations", "compare"])
     assert.equal(parseView("compare"), "compare")
   })
 })

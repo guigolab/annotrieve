@@ -71,6 +71,17 @@ export function mergeGeneNames(
   return uniqueTerms([...existing, ...incoming], limit)
 }
 
+/** The set after adding `incoming` to `existing` within `limit`, and the new names that did not fit. */
+export function addWithinLimit(
+  existing: string[],
+  incoming: string[],
+  limit = MAX_NAMES_GET,
+): { next: string[]; dropped: string[] } {
+  const next = mergeGeneNames(existing, incoming, limit)
+  const have = new Set(next.map((n) => n.toLowerCase()))
+  return { next, dropped: uniqueTerms(incoming, Infinity).filter((n) => !have.has(n.toLowerCase())) }
+}
+
 /**
  * Drop exclusion keys that no longer correspond to a name in the gene set.
  */
@@ -95,14 +106,15 @@ export function pruneExcludedToNames(
  */
 export function exactNamesBeforePrefixSheet(
   queryText: string,
-  limit = MAX_NAMES_GET,
+  // Not cut to the gene limit: whoever adds them counts what did not fit.
+  limit = Infinity,
 ): string[] | null {
   const { exact, prefixes } = partitionTokens(tokenizeGeneQuery(queryText))
   if (!prefixes.length) return null
   return uniqueNames(exact, limit)
 }
 
-/** Prefix tokens only — used to leave prefixes in the input after committing exacts. */
+/** Prefix tokens only, used to leave prefixes in the input after committing exacts. */
 export function prefixTokensOnly(queryText: string): string {
   const { prefixes } = partitionTokens(tokenizeGeneQuery(queryText))
   return prefixes.join(", ")

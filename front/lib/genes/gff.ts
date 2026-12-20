@@ -117,9 +117,17 @@ function intervalsOf(features: Feature[], accept: (feature: Feature) => boolean)
   return features.filter(accept).map(intervalFromFeature)
 }
 
-function childrenOf(features: Feature[], parentId: string): Feature[] {
-  if (!parentId) return []
-  return features.filter((feature) => feature.parents.includes(parentId))
+/** Features by parent id, built once: a gene can have hundreds of transcripts. */
+function childrenIndex(features: Feature[]): (parentId: string) => Feature[] {
+  const byParent = new Map<string, Feature[]>()
+  for (const feature of features) {
+    for (const parent of new Set(feature.parents)) {
+      const list = byParent.get(parent)
+      if (list) list.push(feature)
+      else byParent.set(parent, [feature])
+    }
+  }
+  return (parentId) => (parentId ? byParent.get(parentId) ?? [] : [])
 }
 
 function clipParts(parts: GffInterval[], windowStart: number, windowEnd: number): GffInterval[] {
@@ -173,12 +181,6 @@ function annotateUtrs(utrs: GffInterval[], cds: GffInterval[], strand: string): 
   }))
 }
 
-/** Sort exons in transcription order (5' → 3'). */
-export function sortExonsByStrand(exons: GffInterval[], strand: string): GffInterval[] {
-  const sorted = [...exons].sort((a, b) => a.start - b.start || a.end - b.end)
-  return strand === "-" ? sorted.reverse() : sorted
-}
-
 /** Parse a GFF3 slice into the isoforms of one gene id.
  *  The scale is the gene locus. Exons, UTRs, and CDS parented by the gene
  *  itself become one synthetic transcript.
@@ -224,14 +226,15 @@ export function parseGff(
   }
   if (!features.length) return null
 
-  const direct = childrenOf(features, geneId)
+  const childrenOf = childrenIndex(features)
+  const direct = childrenOf(geneId)
   if (!direct.length) return null
 
   const geneLevel = direct.filter((feature) => isStructure(feature.type))
   const transcriptFeatures = direct.filter((feature) => !isStructure(feature.type))
 
   const models: GffTranscript[] = transcriptFeatures.map((transcript, index) => {
-    const parts = childrenOf(features, transcript.id).filter((feature) =>
+    const parts = childrenOf(transcript.id).filter((feature) =>
       isStructure(feature.type),
     )
     const exons = intervalsOf(parts, (feature) => feature.type === "exon")

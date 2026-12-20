@@ -32,10 +32,28 @@ function cmpReleaseDesc(a: string | null, b: string | null): number {
   return kb.localeCompare(ka)
 }
 
+/** Source preference on a tie: RefSeq, then Ensembl, then GenBank (codes 3, 1, 2). */
+const SOURCE_RANK: Record<number, number> = { 3: 0, 1: 1, 2: 2 }
+
+/**
+ * "Best per species" order, first difference wins (< 0: `a` is better):
+ * most matched genes, on a reference genome, newest release, RefSeq > Ensembl > GenBank,
+ * then the id (only so the same search always shows the same row).
+ */
+function cmpBest(a: ScoredAnnotation, b: ScoredAnnotation): number {
+  return (
+    b.k - a.k ||
+    Number(b.row.isReferenceGenome === true) - Number(a.row.isReferenceGenome === true) ||
+    cmpReleaseDesc(a.row.releaseDate, b.row.releaseDate) ||
+    (SOURCE_RANK[a.row.source] ?? 3) - (SOURCE_RANK[b.row.source] ?? 3) ||
+    a.row.annotationId.localeCompare(b.row.annotationId)
+  )
+}
+
 /**
  * Keep policies run after sources + coverage.
  * - all: identity
- * - best: one per species (max k; ties → newest release → annotationId)
+ * - best: one per species (see `cmpBest`)
  * - latest: one per (species × source) (newest release → annotationId)
  */
 export function applyKeep(
@@ -48,25 +66,7 @@ export function applyKeep(
     const best = new Map<number, ScoredAnnotation>()
     for (const item of rows) {
       const cur = best.get(item.speciesId)
-      if (!cur) {
-        best.set(item.speciesId, item)
-        continue
-      }
-      if (item.k > cur.k) {
-        best.set(item.speciesId, item)
-        continue
-      }
-      if (item.k < cur.k) continue
-      // cmpReleaseDesc < 0 ⇒ item is newer than cur (sorts first when desc).
-      const rel = cmpReleaseDesc(item.row.releaseDate, cur.row.releaseDate)
-      if (rel < 0) {
-        best.set(item.speciesId, item)
-        continue
-      }
-      if (rel > 0) continue
-      if (item.row.annotationId.localeCompare(cur.row.annotationId) < 0) {
-        best.set(item.speciesId, item)
-      }
+      if (!cur || cmpBest(item, cur) < 0) best.set(item.speciesId, item)
     }
     return [...best.values()]
   }
@@ -106,7 +106,9 @@ export function matchesSpeciesSearch(
   if (node?.scientific_name?.toLowerCase().includes(q)) return true
   const assembly = item.row.assemblyName
   if (assembly && assembly.toLowerCase().includes(q)) return true
-  if (item.row.annotationId.toLowerCase().includes(q)) return true
+  if (item.row.assemblyAccession?.toLowerCase().includes(q)) return true
+  // The id is not on screen: part of it would match rows for no visible reason.
+  if (item.row.annotationId.toLowerCase() === q) return true
   return false
 }
 
@@ -193,7 +195,7 @@ export type PipelineRow =
 /** Source names for sorting by source (codes: 1 Ensembl, 2 GenBank, 3 RefSeq). */
 const SOURCE_ORDER: Record<number, string> = { 1: "Ensembl", 2: "GenBank", 3: "RefSeq" }
 
-function sortItems(
+export function sortItems(
   items: ScoredAnnotation[],
   sort: AnnotationsSort | null,
   sortDir: AnnotationsSortDir,

@@ -1,6 +1,6 @@
 import pytest
 
-from jobs.services.usage_path import PathClassification, classify_path, normalize_api_path
+from jobs.services.usage_path import PathClassification, classify_genes_path, classify_path, normalize_api_path
 
 pytestmark = pytest.mark.unit
 
@@ -85,3 +85,47 @@ class TestClassifyPath:
 
     def test_unknown_is_other(self):
         assert classify_path("/unknown/thing").capability == "other"
+
+
+G = "/annotrieve-genes/api/v1"
+
+
+class TestClassifyGenesPath:
+    def test_search_with_gene_names(self):
+        r = classify_genes_path(f"{G}/hits?names=TP53,brca1,hox*,tp53&sources=RefSeq")
+        assert r.capability == "genes_search"
+        assert r.gene_names == ("tp53", "brca1")  # lower case, no prefix term, no repeats
+
+    def test_names_endpoint_is_search_without_genes(self):
+        r = classify_genes_path(f"{G}/names?prefix=tp")
+        assert (r.capability, r.gene_names) == ("genes_search", ())
+
+    def test_download_counts_once_when_started(self):
+        assert classify_genes_path(f"{G}/downloads", "POST").capability == "genes_fasta"
+        assert classify_genes_path(f"{G}/downloads?dry_run=true", "POST") is None
+        assert classify_genes_path(f"{G}/downloads/abc123", "GET") is None
+        assert classify_genes_path(f"{G}/downloads/abc123/fasta", "GET") is None
+        assert classify_genes_path(f"{G}/downloads/abc123", "DELETE") is None
+
+    def test_probes_and_polling_do_not_count(self):
+        for path in ("/health", "/downloads/quota", "/ncbi/status"):
+            assert classify_genes_path(G + path) is None
+
+    def test_transcripts_and_docs(self):
+        assert classify_genes_path(f"{G}/transcripts?annotation_id=a").capability == "genes_transcripts"
+        assert classify_genes_path(f"{G}/openapi.json").capability == "genes_other"
+        assert classify_genes_path(f"{G}/").capability == "genes_other"
+
+    def test_unknown_paths_are_not_visitors(self):
+        assert classify_genes_path(f"{G}/.git/config") is None
+        assert classify_genes_path(f"{G}/admin") is None
+
+    def test_preflights_and_head_requests_are_not_visits(self):
+        assert classify_genes_path(f"{G}/hits?names=tp53", "OPTIONS") is None
+        assert classify_genes_path(f"{G}/hits?names=tp53", "HEAD") is None
+        assert classify_genes_path(f"{G}/hits?names=tp53", "GET").capability == "genes_search"
+
+    def test_only_the_current_url_is_read(self):
+        assert classify_genes_path("/annotrieve-xrefs/api/v1/hits?names=tp53") is None
+        assert classify_genes_path("/genes?id=1") is None
+        assert classify_genes_path("/annotrieve/api/v0/annotations") is None

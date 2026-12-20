@@ -1,11 +1,5 @@
 import { create } from "zustand"
 
-import type { CoverageRange } from "@/lib/genes/coverage"
-import {
-  clampCoverageRange,
-  defaultCoverageRange,
-  isDefaultCoverageRange,
-} from "@/lib/genes/coverage"
 import {
   DEFAULT_GROUP,
   DEFAULT_KEEP,
@@ -21,7 +15,6 @@ import {
   EMPTY_LIST_FILTERS,
   type GenesListFilters,
 } from "@/lib/genes/list-filters"
-import type { ReleaseYears } from "@/lib/genes/release"
 import { MAX_NAMES_GET } from "@/lib/genes/prefix"
 import type { SelectedTaxon } from "@/lib/genes/taxa"
 import { taxidsOf } from "@/lib/genes/taxa"
@@ -47,9 +40,6 @@ export interface GenesState {
   /** Include-only Annotations list filters. */
   listFilters: GenesListFilters
   sources: Set<number>
-  coverage: CoverageRange | null
-  /** Selected release years of the Annotations list (URL `ry`). */
-  release: ReleaseYears | null
   keep: KeepPolicy
   group: GroupMode
   /** Null = no column sort (annotationId order). */
@@ -71,8 +61,6 @@ export interface GenesState {
   view: GenesView
   /** Heatmap count unit. */
   unit: CountUnit
-  /** Compare tab: the gene drawn (one at a time) and the annotations chosen; none chosen = nothing drawn. */
-  comparePicks: string[]
   /** Hydrated from URL once. */
   urlReady: boolean
 
@@ -80,9 +68,7 @@ export interface GenesState {
   setQueryNames: (names: string[]) => void
   setExcluded: (excluded: Set<string>) => void
   toggleSource: (code: number) => void
-  setCoverage: (range: CoverageRange | null, termCount: number) => void
   patchListFilters: (patch: Partial<GenesListFilters>) => void
-  setRelease: (range: ReleaseYears | null) => void
   setKeep: (keep: KeepPolicy) => void
   setSort: (sort: AnnotationsSort | null, sortDir?: AnnotationsSortDir) => void
   setSearch: (search: string) => void
@@ -94,9 +80,8 @@ export interface GenesState {
   setViewRank: (rank: string | null) => void
   setView: (view: GenesView) => void
   setUnit: (unit: CountUnit) => void
-  setCompare: (picks: string[]) => void
   /**
-   * Annotations list Reset: clears list filters, sources, coverage, keep,
+   * Annotations list Reset: clears list filters, sources, keep,
    * group, sort, search, excluded, selections. Does not touch query,
    * viewRank, unit, or pins.
    */
@@ -107,8 +92,6 @@ export interface GenesState {
     excluded: Set<string>
     listFilters: GenesListFilters
     sources: Set<number>
-    coverage: CoverageRange | null
-    release: ReleaseYears | null
     includeTaxa: SelectedTaxon[]
     excludeTaxa: SelectedTaxon[]
     viewRank: string | null
@@ -119,7 +102,6 @@ export interface GenesState {
     sort: AnnotationsSort | null
     sortDir: AnnotationsSortDir
     search: string
-    comparePicks: string[]
   }>) => void
   setUrlReady: (ready: boolean) => void
 }
@@ -139,8 +121,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
   excluded: new Set(),
   listFilters: { ...EMPTY_LIST_FILTERS },
   sources: defaultSources(),
-  coverage: null,
-  release: null,
   keep: DEFAULT_KEEP,
   group: DEFAULT_GROUP,
   sort: DEFAULT_SORT,
@@ -151,7 +131,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
   excludeTaxa: [],
   viewRank: null,
   view: DEFAULT_VIEW,
-  comparePicks: [],
   unit: DEFAULT_COUNT_UNIT,
   urlReady: false,
 
@@ -171,16 +150,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
     set({ sources: next })
   },
 
-  setCoverage: (range, termCount) => {
-    if (!range || isDefaultCoverageRange(range, termCount)) {
-      set({ coverage: null })
-      return
-    }
-    set({
-      coverage: clampCoverageRange(range, termCount),
-    })
-  },
-
   patchListFilters: (patch) => {
     const listFilters = { ...get().listFilters, ...patch }
     set({
@@ -188,7 +157,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
     })
   },
 
-  setRelease: (release) => set({ release }),
   setKeep: (keep) => set({ keep }),
   setSort: (sort, sortDir) =>
     set({
@@ -226,10 +194,12 @@ export const useGenesStore = create<GenesState>((set, get) => ({
         const label = labelFor(taxon.taxid)
         return label && label !== taxon.label ? { ...taxon, label } : taxon
       })
-    set({
-      includeTaxa: map(get().includeTaxa),
-      excludeTaxa: map(get().excludeTaxa),
-    })
+    const { includeTaxa, excludeTaxa } = get()
+    const include = map(includeTaxa)
+    const exclude = map(excludeTaxa)
+    // Its caller re-runs when the taxa change: new arrays for the same labels would never settle.
+    if (include.every((t, i) => t === includeTaxa[i]) && exclude.every((t, i) => t === excludeTaxa[i])) return
+    set({ includeTaxa: include, excludeTaxa: exclude })
   },
   setViewRank: (rank) =>
     set({
@@ -241,8 +211,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
   resetViewFilters: () =>
     set({
       sources: defaultSources(),
-      coverage: null,
-      release: null,
       listFilters: { ...EMPTY_LIST_FILTERS },
       excluded: new Set(),
       keep: DEFAULT_KEEP,
@@ -258,8 +226,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
       queryText: "",
       excluded: new Set(),
       listFilters: { ...EMPTY_LIST_FILTERS },
-      coverage: null,
-      release: null,
       keep: DEFAULT_KEEP,
       group: DEFAULT_GROUP,
       sort: DEFAULT_SORT,
@@ -268,7 +234,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
       expanded: new Set(),
       view: DEFAULT_VIEW,
       unit: DEFAULT_COUNT_UNIT,
-      comparePicks: [],
         }),
 
   hydrateFromUrl: (partial) => {
@@ -285,8 +250,6 @@ export const useGenesStore = create<GenesState>((set, get) => ({
         ? { listFilters: partial.listFilters }
         : {}),
       ...(partial.sources != null ? { sources: partial.sources } : {}),
-      ...(partial.coverage !== undefined ? { coverage: partial.coverage } : {}),
-      ...(partial.release !== undefined ? { release: partial.release } : {}),
       ...(partial.includeTaxa !== undefined
         ? { includeTaxa: partial.includeTaxa }
         : {}),
@@ -301,10 +264,8 @@ export const useGenesStore = create<GenesState>((set, get) => ({
       ...(partial.sort !== undefined ? { sort: partial.sort } : {}),
       ...(partial.sortDir !== undefined ? { sortDir: partial.sortDir } : {}),
       ...(partial.search !== undefined ? { search: partial.search } : {}),
-      ...(partial.comparePicks !== undefined ? { comparePicks: partial.comparePicks } : {}),
     })
   },
-  setCompare: (picks) => set({ comparePicks: picks }),
   setUrlReady: (ready) => set({ urlReady: ready }),
 }))
 
@@ -318,19 +279,4 @@ export function effectiveViewRank(
 ): string | null {
   if (viewRank != null) return viewRank
   return includeTaxidCount === 0 ? "kingdom" : null
-}
-
-/** Active (non-excluded) resolved names. */
-export function activeNames(
-  resolved: string[],
-  excluded: Set<string>,
-): string[] {
-  return resolved.filter((n) => !excluded.has(n.toLowerCase()))
-}
-
-export function effectiveCoverage(
-  coverage: CoverageRange | null,
-  termCount: number,
-): CoverageRange {
-  return coverage ?? defaultCoverageRange(termCount)
 }

@@ -25,7 +25,8 @@ export function useMediaQuery(query: string): boolean {
 }
 
 /** The phone breakpoint every genes view switches its layout at. */
-export const PHONE_QUERY = "(max-width: 640px)"
+/** In rem, so a larger text size in the browser moves the breakpoint with it (same width at the default size). */
+export const PHONE_QUERY = "(max-width: 40rem)"
 
 /** True on a phone-width viewport (see `PHONE_QUERY`). */
 export function usePhone(): boolean {

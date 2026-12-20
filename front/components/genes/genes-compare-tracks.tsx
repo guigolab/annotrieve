@@ -127,7 +127,7 @@ interface HoverState {
   lines: string[]
 }
 
-interface TrackTooltipHandle {
+export interface TrackTooltipHandle {
   show: (state: HoverState) => void
   hide: () => void
 }
@@ -135,7 +135,7 @@ interface TrackTooltipHandle {
 /**
  * The feature card. It owns its state, so pointer moves re-render this card only, not the tracks.
  */
-const TrackTooltip = forwardRef<TrackTooltipHandle>(function TrackTooltip(_props, ref) {
+export const TrackTooltip = forwardRef<TrackTooltipHandle>(function TrackTooltip(_props, ref) {
   const [hover, setHover] = useState<HoverState | null>(null)
   useImperativeHandle(ref, () => ({ show: setHover, hide: () => setHover(null) }), [])
   if (!hover) return null
@@ -157,7 +157,7 @@ const TrackTooltip = forwardRef<TrackTooltipHandle>(function TrackTooltip(_props
   )
 })
 
-const StructureTrack = memo(function StructureTrack({
+export const StructureTrack = memo(function StructureTrack({
   transcript,
   category,
   scale,

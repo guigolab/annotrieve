@@ -12,7 +12,8 @@ export interface XrefsErrorDetail {
 /**
  * Compact /hits row: annotation_id, taxid, source, matched term indexes,
  * release_date, assembly_name, then (presence index) alias_only term indexes,
- * organism_name, assembly_accession. Use `fields` for the authoritative order.
+ * organism_name, assembly_accession, is_reference_genome (the assembly is a reference genome; planned, not
+ * deployed yet). Use `fields` for the authoritative order.
  */
 export type HitsRow = [
   string,
@@ -24,13 +25,15 @@ export type HitsRow = [
   number[]?,
   (string | null)?,
   (string | null)?,
+  boolean?,
 ]
 
 export type AliasMode = "off" | "suggest" | "include"
 
 /**
  * A search term as the server resolved it. A trailing `*` makes a prefix term:
- * `names` lists what it expanded to (the server never expands silently).
+ * `names` lists what it expanded to (the server never expands silently), but only the first 200:
+ * `n_names` is the real count and `truncated` says the list was cut. Page `GET /names` for all of them.
  */
 export interface HitTerm {
   input: string
@@ -41,6 +44,8 @@ export interface HitTerm {
   kind?: "exact" | "prefix"
   names?: string[]
   n_names?: number
+  /** True when `names` holds fewer than `n_names`. */
+  truncated?: boolean
   found?: boolean
   from_prefix?: string
   /** Annotations reachable only through an alias (alias=suggest). */
@@ -89,7 +94,12 @@ export interface NamesResponse {
   prefix: string
   include_taxids: number[]
   exclude_taxids: number[]
+  /** All the names under the prefix; `results` is one page of them. */
   total: number
+  limit?: number
+  offset?: number
+  /** Where the next page starts; null on the last page (absent on older servers). */
+  next_offset?: number | null
   results: NameSuggestion[]
   alias?: AliasMode
   source_filter?: string[]
@@ -126,7 +136,8 @@ export interface LociResponse {
   exclude_taxids: number[]
   data_version: string
   n_annotations: number
-  n_loci_upper_bound: number
+  /** Gene rows of the names inside the scope (an upper bound); null when too many to count. */
+  n_loci_upper_bound: number | null
   rows?: LocusRow[]
   next_cursor?: string | null
 }
@@ -191,33 +202,6 @@ export interface GeneXrefsResponse {
   namespaces?: GeneXrefNamespace[]
 }
 
-/** A database present in one annotation, with its number of distinct accessions. */
-export interface AnnotationNamespace {
-  namespace: string
-  slug: string
-  kind: "database" | "name" | string
-  accession_count: number
-}
-
-export interface AnnotationNamespacesResponse {
-  total: number
-  results: AnnotationNamespace[]
-}
-
-/** An accession of one database in one annotation, and how many genes carry it. */
-export interface NamespaceAccession {
-  accession: string
-  display?: string | null
-  gene_count: number
-}
-
-export interface NamespaceAccessionsResponse {
-  total: number
-  limit: number
-  offset: number
-  results: NamespaceAccession[]
-}
-
 /** What a download extracts (`POST /downloads`). */
 export type SequenceAction = "cds" | "transcript" | "protein" | "genomic"
 
@@ -252,7 +236,7 @@ export interface DownloadBody {
   loci?: SequencesLocus[]
   query?: SequencesQuery
   transcript?: TranscriptPreset
-  /** Genes taken at most (the server caps a download at 1,000 sequences). */
+  /** Genes taken at most (the server caps a download at `max_sequences`, 5,000 now). */
   max_genes?: number
   /** `skip` (default for query) | `fail` (default for loci): skipped genes are listed in the report. */
   on_error?: "skip" | "fail"
@@ -279,6 +263,8 @@ export interface DownloadEstimate {
   n_skipped?: number | null
   skip_reasons?: Record<string, number> | null
   est_bp_upper_bound: number
+  /** The server's own words when it could not count (older servers do not send it). */
+  note?: string | null
   max_genes: number
   max_sequences: number
   over_limit: boolean
@@ -322,6 +308,18 @@ export interface DownloadStatus {
   own_ncbi_key?: boolean
 }
 
+/** `GET /ncbi/status`, also `ncbi` in the quota: the answer is at most 30 s old. */
+export interface NcbiStatus {
+  /** `unknown`: not checked yet, show nothing. */
+  status: "ok" | "degraded" | "down" | "unknown"
+  /** timeout, connection, server_error, rate_limited, api_key_rejected, bad_response. */
+  reason?: string | null
+  checked_at?: number | null
+  since?: number | null
+  retry_after_s?: number | null
+  affects?: string[]
+}
+
 /** `GET /downloads/quota`: this client's rolling 24-hour allowance. */
 export interface DownloadQuota {
   limit: number
@@ -338,59 +336,10 @@ export interface DownloadQuota {
   /** NCBI requests per second the server's key allows, shared by the `slots` downloads on it. */
   requests_per_s?: number | null
   slots?: number
+  /** Whether NCBI is answering right now (absent on older servers). */
+  ncbi?: NcbiStatus | null
   /** Downloads on a key the client brings (no daily quota). Absent: the server takes no keys. */
   own_key?: { active: number; max_active: number; slots: number; requests_per_s: number }
-}
-
-/** Fixed log-size buckets shared by every `/distributions` cell. */
-export interface DistributionBins {
-  scale: "log10"
-  min_bp: number
-  max_bp: number
-  n: number
-}
-
-export interface DistributionColumn {
-  id: string
-  taxids: number[]
-  /** Annotations of the request's scope under this column: the denominator. */
-  n_annotations: number
-}
-
-/**
- * One (gene, clade) cell: `[name, column, n_with_gene, n_multi_copy, mean, min, p25, median, p75, max, hist]`.
- * `name` and `column` are positions in `names` and `columns`; cells without the gene are omitted.
- */
-export type DistributionSummaryRow = [
-  number,
-  number,
-  number,
-  number,
-  number,
-  number,
-  number,
-  number,
-  number,
-  number,
-  number[],
-  /** Whiskers; absent on servers that predate them. */
-  number?,
-  number?,
-]
-
-export interface DistributionsResponse {
-  data_version?: string
-  terms: HitTerm[]
-  alias: AliasMode
-  include_taxids: number[]
-  exclude_taxids: number[]
-  source_filter?: string[]
-  bins: DistributionBins
-  names: { name: string; term: number }[]
-  columns: DistributionColumn[]
-  fields: string[]
-  total: number
-  rows: DistributionSummaryRow[]
 }
 
 /** `[annotation_id, taxid, length, copies, via]` */
@@ -404,9 +353,4 @@ export interface DistributionPointsResponse {
   fields: string[]
   total: number
   rows: DistributionPointRow[]
-}
-
-export interface FeatureTypesResponse {
-  total: number
-  results: { feature_type: string; count: number }[]
 }

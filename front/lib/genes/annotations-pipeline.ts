@@ -1,9 +1,3 @@
-import {
-  applyRelease,
-  buildReleaseBins,
-  type ReleaseBin,
-  type ReleaseYears,
-} from "@/lib/genes/release"
 import type { FlatTreeNode } from "@/lib/api/taxons"
 import type { GenesHitsAdapter } from "@/lib/genes/adapter"
 import {
@@ -11,6 +5,7 @@ import {
   DEFAULT_KEEP,
   DEFAULT_SORT,
   DEFAULT_SORT_DIR,
+  isDefaultAnnotationsSort,
   type AnnotationsSort,
   type AnnotationsSortDir,
   type GroupMode,
@@ -22,6 +17,7 @@ import {
   applySearch,
   buildGroupedRows,
   scoreAnnotations,
+  sortItems,
   type PipelineRow,
   type ScoredAnnotation,
 } from "@/lib/genes/keep"
@@ -41,17 +37,18 @@ export interface AnnotationsPipelineResult {
   rows: PipelineRow[]
   /** Annotation rows only (post-search, pre-group expansion). */
   annotations: ScoredAnnotation[]
-  /** Annotations per release year before the release filter (the facet's own chart). */
-  releaseBins: ReleaseBin[]
   /**
    * With a keep policy (best / latest): per species, its annotations the list does not show,
    * newest first, for the "+N more" under a species. Empty when every annotation is shown.
    */
   othersBySpecies: Map<number, ScoredAnnotation[]>
+  /** These annotations of the search, listed or not: a ticked row outlives the filter that hides it. */
+  find: (ids: ReadonlySet<string>) => ScoredAnnotation[]
 }
 
 /**
- * Pipeline: filterIndexed (scope→list→sources→coverage) → release → keep → search → group → sort.
+ * Pipeline: filterIndexed (scope→list→sources) → search → keep → sort.
+ * The search runs before keep, so a species is found by any of its assemblies.
  */
 export function runAnnotationsPipeline(opts: {
   adapter: GenesHitsAdapter
@@ -62,7 +59,6 @@ export function runAnnotationsPipeline(opts: {
   sort?: AnnotationsSort | null
   sortDir?: AnnotationsSortDir
   search?: string
-  release?: ReleaseYears | null
 }): AnnotationsPipelineResult {
   const keep = opts.keep ?? DEFAULT_KEEP
   const group = opts.group ?? DEFAULT_GROUP
@@ -81,24 +77,24 @@ export function runAnnotationsPipeline(opts: {
   }
 
   const scored = scoreAnnotations(page.results, kById, opts.taxonIndex)
-  const releaseBins = buildReleaseBins(scored)
-  const released = applyRelease(scored, opts.release ?? null)
-  const kept = applyKeep(released, keep)
-  const searched = applySearch(kept, search, opts.taxonIndex)
-  const othersBySpecies = keep === "all" ? new Map<number, ScoredAnnotation[]>() : hiddenBySpecies(released, searched)
+  const matching = applySearch(scored, search, opts.taxonIndex)
+  const kept = applyKeep(matching, keep)
+  // The default order is the adapter's own (most genes first).
+  const searched = !sort || isDefaultAnnotationsSort(sort, sortDir) ? kept : sortItems(kept, sort, sortDir)
+  const othersBySpecies = keep === "all" ? new Map<number, ScoredAnnotation[]>() : hiddenBySpecies(scored, searched)
   const species = new Set(searched.map((s) => s.speciesId))
   const rows = buildGroupedRows(searched, group, sort, opts.taxonIndex, sortDir)
 
   return {
     filteredTotal,
     keptTotal: kept.length,
-    candidateTotal: keep === "all" ? searched.length : applySearch(released, search, opts.taxonIndex).length,
+    candidateTotal: matching.length,
     visibleTotal: searched.length,
     visibleSpecies: species.size,
     rows,
     annotations: searched,
-    releaseBins,
     othersBySpecies,
+    find: (ids) => scoreAnnotations(opts.adapter.rows.filter((r) => ids.has(r.annotationId)), kById, opts.taxonIndex),
   }
 }
 

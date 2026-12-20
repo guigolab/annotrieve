@@ -10,6 +10,7 @@ import {
 } from "./xrefs"
 import {
   downloadErrorMessage,
+  ncbiNotice,
 } from "@/lib/genes/sequences-download"
 import type { DownloadStatus } from "./xrefs-types"
 import {
@@ -133,6 +134,40 @@ describe("requestDownload", () => {
         return true
       },
     )
+  })
+
+  it("says NCBI is down, not that the server is busy, when a new download is refused", async () => {
+    const ncbi = { status: "down", reason: "timeout", retry_after_s: 120, affects: ["downloads"] }
+    withFetchHandler(() =>
+      mockJsonResponse(
+        { detail: { code: "ncbi_unavailable", message: "NCBI is down", ncbi } },
+        { status: 503, headers: { "Retry-After": "120" } },
+      ),
+    )
+    await assert.rejects(
+      () => requestDownload(BODY),
+      (err: unknown) => {
+        const text = downloadErrorMessage(err)
+        assert.match(text, /NCBI is not answering, so new FASTA downloads are paused/)
+        assert.match(text, /Try again in about 2 minutes/)
+        assert.doesNotMatch(text, /busy/)
+        return true
+      },
+    )
+  })
+
+  it("shows a banner only for down and degraded, and keeps the server's own limits mild", () => {
+    assert.equal(ncbiNotice({ status: "ok" }), null)
+    assert.equal(ncbiNotice({ status: "unknown" }), null)
+    assert.equal(ncbiNotice(null), null)
+    assert.equal(ncbiNotice(undefined), null)
+    const down = ncbiNotice({ status: "down", retry_after_s: 10 })
+    assert.equal(down?.level, "down")
+    assert.doesNotMatch(down!.text, /Try again in/)
+    assert.equal(ncbiNotice({ status: "degraded", reason: "rate_limited" })?.level, "degraded")
+    assert.match(ncbiNotice({ status: "degraded", reason: "rate_limited" })!.text, /limiting this server's requests/)
+    assert.match(ncbiNotice({ status: "degraded", reason: "api_key_rejected" })!.text, /not accepting the server's key/)
+    assert.match(ncbiNotice({ status: "degraded", reason: "timeout" })!.text, /slow or returning errors/)
   })
 
   it("cancels the download on the server when aborted while waiting", async () => {

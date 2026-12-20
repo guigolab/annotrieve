@@ -440,7 +440,7 @@ Legend: **Keep** unchanged · **Touch** modify · **New** · **Delete** · **Ver
 
 **Data layer notes**
 
-- Species unit: `overviewRowCounts(..., unit)` / `nodeCounts(...)`; build species-keyed vectors (`byName[i] = 1`
+- Species unit: `overviewRowCounts(..., unit)` (`nodeCounts` has since been removed); build species-keyed vectors (`byName[i] = 1`
   if any annotation of the species has gene *i*) and de-duplicate species when folding a node. Add `unit` to cache
   keys. Add `HitTreeNode.speciesCount` so row labels follow the unit.
 - Generalise `filterIndexed`'s single `taxid`/`name` to the Show only filters of §6.4 (cell sets as

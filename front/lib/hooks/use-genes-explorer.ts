@@ -1,17 +1,17 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 
 import type { HitTerm } from "@/lib/api/xrefs-types"
+import { useGenesNotice } from "@/lib/genes/notice"
 import { createClientHitsAdapter } from "@/lib/genes/adapter"
-import {
-  clampCoverageRange,
-  isDefaultCoverageRange,
-} from "@/lib/genes/coverage"
 import { defaultSources, makeFilter } from "@/lib/genes/filters"
+import { describeIgnored } from "@/lib/genes/url"
+import { useDataset } from "@/lib/genes/dataset-store"
+import { EMPTY_SET } from "@/lib/genes/compare-set"
+import { resolveSelection, settleSelection } from "@/lib/genes/selection-link"
+import type { PackableSelection } from "@/lib/genes/url-pack"
 import {
-  activeNames,
-  effectiveCoverage,
   effectiveViewRank,
   excludeTaxids as excludeTaxidsOf,
   includeTaxids as includeTaxidsOf,
@@ -27,25 +27,32 @@ import {
 import { getAnnotation } from "@/lib/api/annotations"
 import { toPortalAnnotation } from "@/lib/annotation-display"
 import { useUIStore } from "@/lib/stores/ui"
-import { describeIgnored, resolveCoverageFromUrl } from "@/lib/genes/url"
 import {
   useGenesUrlSync,
   type GenesHydratePayload,
 } from "@/lib/hooks/use-genes-url-sync"
+import { describeNestedExclusion, describeScopeWhere, splitZeroHits } from "@/lib/genes/gene-set"
 import { useGenesHits } from "@/lib/hooks/use-genes-hits"
 import { useFlattenedTreeStore } from "@/lib/stores/flattened-tree"
-import { toast } from "sonner"
 
 /** Stable empty list so memo deps keyed on the hit terms do not churn before data arrives. */
 const EMPTY_TERMS: HitTerm[] = []
 
+const NO_NAMES: string[] = []
+const NO_TAXIDS: number[] = []
+const NO_IDS: string[] = []
+
 export function useGenesExplorer() {
+  // What the link just opened asked for and the page does not do (names over the limit, prefixes, unknown sources).
+  const [linkNote, setLinkNote] = useState<string | null>(null)
+  const [pendingSelection, setPendingSelection] = useState<PackableSelection | null>(null)
+  const ticked = useDataset((s) => s.selected)
+  const pickedGenes = useDataset((s) => s.genes)
+  const ticks = useMemo(() => ({ ticked, genes: pickedGenes }), [ticked, pickedGenes])
   const queryNames = useGenesStore((s) => s.queryNames)
   const excluded = useGenesStore((s) => s.excluded)
   const listFilters = useGenesStore((s) => s.listFilters)
   const sources = useGenesStore((s) => s.sources)
-  const coverage = useGenesStore((s) => s.coverage)
-  const release = useGenesStore((s) => s.release)
   const expanded = useGenesStore((s) => s.expanded)
   const includeTaxa = useGenesStore((s) => s.includeTaxa)
   const excludeTaxa = useGenesStore((s) => s.excludeTaxa)
@@ -53,19 +60,14 @@ export function useGenesExplorer() {
   const view = useGenesStore((s) => s.view)
   const unit = useGenesStore((s) => s.unit)
   const keep = useGenesStore((s) => s.keep)
-  const group = useGenesStore((s) => s.group)
   const sort = useGenesStore((s) => s.sort)
   const sortDir = useGenesStore((s) => s.sortDir)
   const search = useGenesStore((s) => s.search)
-  const comparePicks = useGenesStore((s) => s.comparePicks)
-  const setCompare = useGenesStore((s) => s.setCompare)
   const urlReady = useGenesStore((s) => s.urlReady)
 
-  const setCoverage = useGenesStore((s) => s.setCoverage)
   const toggleSource = useGenesStore((s) => s.toggleSource)
   const patchListFilters = useGenesStore((s) => s.patchListFilters)
   const setKeep = useGenesStore((s) => s.setKeep)
-  const setRelease = useGenesStore((s) => s.setRelease)
   const setSort = useGenesStore((s) => s.setSort)
   const setSearch = useGenesStore((s) => s.setSearch)
   const toggleExpanded = useGenesStore((s) => s.toggleExpanded)
@@ -82,7 +84,6 @@ export function useGenesExplorer() {
   const includeTaxids = useMemo(() => includeTaxidsOf({ includeTaxa }), [includeTaxa])
   const excludeTaxids = useMemo(() => excludeTaxidsOf({ excludeTaxa }), [excludeTaxa])
 
-  const pendingUrl = useRef<GenesHydratePayload | null>(null)
   // The annotation sheet is part of the URL: `a=<annotation id>`. A link that carries it opens the
   // sheet once the annotation is fetched; until then the id is held so the URL keeps it.
   const openSheetId = useUIStore((s) =>
@@ -101,13 +102,14 @@ export function useGenesExplorer() {
     void fetchFlattenedTree()
   }, [fetchFlattenedTree])
 
-  const taxonIndex = useMemo(() => buildTaxonIndex(flatNodes), [flatNodes])
+  const taxonIndex = buildTaxonIndex(flatNodes)
 
   useEffect(() => {
     if (!taxonIndex.size) return
     if (!includeTaxa.length && !excludeTaxa.length) return
     relabelTaxa((taxid) => taxonIndex.get(String(taxid))?.scientific_name)
-  }, [taxonIndex, includeTaxa.length, excludeTaxa.length, relabelTaxa])
+    // On the taxa themselves, not their count: Back can swap one taxon for another, unlabelled.
+  }, [taxonIndex, includeTaxa, excludeTaxa, relabelTaxa])
 
   // The store outlives the page. Until the URL is re-read on the next mount, do not let
   // stale store state be written back to the URL (this ping-pongs with Back/Forward).
@@ -115,7 +117,7 @@ export function useGenesExplorer() {
 
   const onHydrate = useCallback(
     (parsed: GenesHydratePayload) => {
-      pendingUrl.current = parsed
+      setLinkNote(describeIgnored(parsed.raw.ignored))
       hydrateFromUrl({
         queryNames: parsed.queryNames,
         excluded: parsed.excluded,
@@ -126,13 +128,15 @@ export function useGenesExplorer() {
         viewRank: parsed.viewRank,
         view: parsed.view,
         unit: parsed.unit,
-        release: parsed.release,
         keep: parsed.keep,
         search: parsed.search,
-        comparePicks: parsed.comparePicks,
+        sort: parsed.sort,
+        sortDir: parsed.sortDir,
       })
-      const ignored = describeIgnored(parsed.raw.ignored)
-      if (ignored) toast.warning(ignored, { id: "genes-link-ignored", duration: 8000 })
+      // The ticks follow the link. "Every listed row" waits for the list (see pendingSelection).
+      const sel = parsed.selection
+      useDataset.getState().setSet(sel && !sel.all ? resolveSelection(sel, []) : EMPTY_SET)
+      setPendingSelection(sel?.all ? sel : null)
       const wanted = parsed.sheet
       const ui = useUIStore.getState()
       const showing =
@@ -143,13 +147,14 @@ export function useGenesExplorer() {
         ui.closeRightSidebar()
       } else if (wanted && wanted !== showing) {
         setPendingSheet(wanted)
+        useGenesNotice.getState().dismiss()
         void getAnnotation(wanted)
           .then((record) => {
             const annotation = toPortalAnnotation(record)
             if (!annotation) throw new Error("annotation not readable")
             useUIStore.getState().openRightSidebar("file-overview", { annotation })
           })
-          .catch(() => toast.error("Could not open the annotation this link points to"))
+          .catch(() => useGenesNotice.getState().notify("Could not open the annotation this link points to."))
           .finally(() => setPendingSheet((cur) => (cur === wanted ? null : cur)))
       }
       setUrlReady(true)
@@ -163,52 +168,12 @@ export function useGenesExplorer() {
     excludeTaxids,
   )
 
-  const resolvedNames = useMemo(() => {
-    if (!hits) return [] as string[]
-    return (hits.terms ?? [])
-      .filter((t) => t.n_hits > 0)
-      .map((t) => t.name)
-  }, [hits])
 
   const adapter = useMemo(() => {
     if (!hits || !taxonIndex.size) return null
     return createClientHitsAdapter(hits, taxonIndex, includeTaxids)
   }, [hits, taxonIndex, includeTaxids])
 
-  const termCount = useMemo(
-    () => adapter?.termCount(excluded) ?? 0,
-    [adapter, excluded],
-  )
-  const active = useMemo(
-    () => activeNames(resolvedNames, excluded),
-    [resolvedNames, excluded],
-  )
-
-  useEffect(() => {
-    const pending = pendingUrl.current
-    if (!pending || !termCount) return
-    pendingUrl.current = null
-    const range = resolveCoverageFromUrl(pending.raw, termCount)
-    const def = effectiveCoverage(null, termCount)
-    if (range.min === def.min && range.max === def.max) {
-      setCoverage(null, termCount)
-    } else {
-      setCoverage(range, termCount)
-    }
-  }, [termCount, hits, setCoverage])
-
-  // Re-clamp coverage when N changes (e.g. after excluding names).
-  useEffect(() => {
-    if (!coverage) return
-    const next = clampCoverageRange(coverage, termCount)
-    if (isDefaultCoverageRange(next, termCount)) {
-      setCoverage(null, termCount)
-      return
-    }
-    if (next.min !== coverage.min || next.max !== coverage.max) {
-      setCoverage(next, termCount)
-    }
-  }, [termCount, excluded, coverage, setCoverage])
 
   const rankAllowance = useMemo(
     () => allowedGenesViewRanks(includeTaxids, taxonIndex),
@@ -219,24 +184,17 @@ export function useGenesExplorer() {
     setExpanded(new Set())
   }, [queryNames, includeTaxids, excludeTaxids, viewRank, setExpanded])
 
-  const covMin = coverage?.min ?? (termCount > 0 ? 1 : 0)
-  const covMax = coverage?.max ?? termCount
-  const covSegments = coverage?.segments ?? null
   const filter = useMemo(
     () =>
       makeFilter({
         sources,
-        minMatched: covMin,
-        maxMatched: covMax,
-        matchedSegments: covSegments,
         excludeTerms: excluded,
         includeTaxids: listFilters.includeTaxids,
         includeNames: listFilters.includeNames,
         nameMatch: listFilters.nameMatch,
         includeCells: listFilters.includeCells,
-        termCount,
       }),
-    [sources, covMin, covMax, covSegments, excluded, listFilters, termCount],
+    [sources, excluded, listFilters],
   )
 
   const effectiveRank = useMemo(
@@ -297,17 +255,10 @@ export function useGenesExplorer() {
       sort,
       sortDir,
       search,
-      release,
     })
-  }, [adapter, filter, taxonIndex, keep, sort, sortDir, search, release])
+  }, [adapter, filter, taxonIndex, keep, sort, sortDir, search])
 
-  const coverageData = useMemo(
-    () =>
-      adapter
-        ? adapter.coverage(filter)
-        : { bins: [], termCount: 0, matchedCounts: [] },
-    [adapter, filter],
-  )
+  const aliasOnlyCount = useMemo(() => (adapter ? adapter.aliasOnlyCount(filter) : 0), [adapter, filter])
 
   const sourceCounts = useMemo(
     () => (adapter ? adapter.sourceCounts(filter) : new Map<number, number>()),
@@ -323,17 +274,14 @@ export function useGenesExplorer() {
     () =>
       makeFilter({
         sources: defaultSources(),
-        minMatched: termCount > 0 ? 1 : 0,
-        maxMatched: termCount > 0 ? termCount : Number.MAX_SAFE_INTEGER,
         excludeTerms: excluded,
         taxid: null,
         name: null,
         includeTaxids: [],
         includeNames: [],
         includeCells: [],
-        termCount,
       }),
-    [excluded, termCount],
+    [excluded],
   )
 
   const overviewAnnotationTotal = useMemo(() => {
@@ -341,25 +289,28 @@ export function useGenesExplorer() {
     return adapter.annotations(overviewFilter, { limit: 1, offset: 0 }).total
   }, [adapter, overviewFilter])
 
-  const overviewSpeciesTotal = useMemo(() => {
-    if (!adapter) return 0
-    return adapter.speciesCount(overviewFilter)
-  }, [adapter, overviewFilter])
-
   const excludeList = useMemo(
     () => [...excluded].sort(),
     [excluded],
   )
 
-  useGenesUrlSync(
+  const listedIds = useMemo(() => annotationsPipeline?.annotations.map((i) => i.row.annotationId) ?? NO_IDS, [annotationsPipeline])
+  // A link that ticked "every listed row" is resolved once the list it was made for is on screen.
+  const listReady = annotationsPipeline != null && !hitsQuery.isPlaceholderData && !hitsQuery.isFetching
+  useEffect(() => {
+    if (!pendingSelection) return
+    const settled = settleSelection(pendingSelection, queryNames.length > 0, listReady, listedIds)
+    if (settled === "wait") return
+    if (settled !== "drop") useDataset.getState().setSet(settled)
+    setPendingSelection(null)
+  }, [pendingSelection, queryNames, listReady, listedIds])
+
+  const { selectionOmitted } = useGenesUrlSync(
     {
       names: queryNames,
       exclude: excludeList,
       listFilters,
       sources,
-      coverage,
-      release,
-      termCount,
       includeTaxids,
       excludeTaxids,
       viewRank,
@@ -367,7 +318,11 @@ export function useGenesExplorer() {
       unit,
       keep,
       search,
-      comparePicks,
+      sort,
+      sortDir,
+      ticks,
+      listed: listedIds,
+      pendingSelection,
       sheet: sheetId,
       ready: urlReady,
     },
@@ -375,13 +330,36 @@ export function useGenesExplorer() {
   )
 
   const hitsTerms = hits?.terms ?? EMPTY_TERMS
-  const matchedNothing = useMemo(
-    () => hitsTerms.filter((term) => term.n_hits === 0),
-    [hitsTerms],
+  // No hits inside a taxon scope does not make a gene unknown: ask for those names without it.
+  // While the hits on hand are the previous search's, there is nothing to say about them yet.
+  const stale = hitsQuery.isPlaceholderData
+  // In the order the user searched them (the server lists terms by name).
+  const matchedNothingNames = useMemo(() => {
+    if (stale) return []
+    const rank = (name: string) => {
+      const i = queryNames.findIndex((q) => q.toLowerCase() === name.toLowerCase())
+      return i < 0 ? queryNames.length : i
+    }
+    return hitsTerms
+      .filter((term) => term.n_hits === 0)
+      .map((term) => term.name)
+      .sort((a, b) => rank(a) - rank(b))
+  }, [hitsTerms, stale, queryNames])
+  const scoped = includeTaxids.length > 0 || excludeTaxids.length > 0
+  const { hitsQuery: anywhereQuery, hits: anywhere } = useGenesHits(
+    scoped ? matchedNothingNames : NO_NAMES,
+    NO_TAXIDS,
+    NO_TAXIDS,
   )
-  const matchedNothingNames = useMemo(
-    () => matchedNothing.map((term) => term.name),
-    [matchedNothing],
+  const anywhereFailed = anywhereQuery.isError
+  const { notFound: notFoundNames, outOfScope: outOfScopeNames } = useMemo(
+    () => splitZeroHits(matchedNothingNames, scoped, anywhere?.terms ?? null, anywhereFailed),
+    [matchedNothingNames, scoped, anywhere, anywhereFailed],
+  )
+  const scopeWhere = useMemo(() => describeScopeWhere(includeTaxa, excludeTaxa), [includeTaxa, excludeTaxa])
+  const scopeHint = useMemo(
+    () => describeNestedExclusion(includeTaxa, excludeTaxa, (id) => taxonIndex.get(id)?.parentId),
+    [includeTaxa, excludeTaxa, taxonIndex],
   )
   const showResults = queryNames.length > 0
   const isLoading = hitsQuery.isLoading && !hits
@@ -397,20 +375,21 @@ export function useGenesExplorer() {
   return {
     queryNames,
     excluded,
-    active,
-    matchedNothing,
-    matchedNothingNames,
+    notFoundNames,
+    outOfScopeNames,
+    scopeWhere,
+    scopeHint,
     showResults,
     hitsTerms,
     adapter,
     adapterTerms,
     filter,
     tree,
-    coverageData,
+    aliasOnlyCount,
+    linkNote,
+    dismissLinkNote: () => setLinkNote(null),
     sourceCounts,
-    termCount,
     overviewAnnotationTotal,
-    overviewSpeciesTotal,
     taxonIndex,
 
     isLoading,
@@ -424,8 +403,6 @@ export function useGenesExplorer() {
     listFilters,
     annotationsPipeline,
     sources,
-    coverage,
-    release,
     keep,
     sort,
     sortDir,
@@ -435,11 +412,10 @@ export function useGenesExplorer() {
     excludeTaxa,
     includeTaxids,
     excludeTaxids,
-    viewRank,
     effectiveViewRank: effectiveRank,
     view,
     unit,
-    comparePicks,
+    selectionOmitted,
     rankOptions,
     hideAutoRank: includeTaxids.length === 0,
     rankSelectDisabled: rankAllowance.mixed,
@@ -448,17 +424,14 @@ export function useGenesExplorer() {
       : null,
 
     setTaxa,
-    setCoverage,
     toggleSource,
     patchListFilters,
-    setRelease,
     setKeep,
     setSort,
     setSearch,
     setViewRank,
     setView,
     setUnit,
-    setCompare,
     toggleExpanded,
     setExpanded,
     resetViewFilters,

@@ -2,10 +2,20 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
 import { pinIdFor, type TranscriptPin } from "./compare-store"
+import { XrefsApiError } from "@/lib/api/xrefs"
 import {
+  buildQueryBody,
+  buildTickedBody,
+  downloadErrorMessage,
+  flankToCommit,
+  transcriptHelp,
+  uncountedNote,
+  usesTranscript,
   buildSequencesBody,
   clampBufferBp,
+  extraSequences,
   formatSequenceCount,
+  genomicSize,
   MAX_SEQUENCES_BUFFER_BP,
   sequenceCount,
   skippedNote,
@@ -115,26 +125,22 @@ describe("clampBufferBp (text input values)", () => {
   })
 })
 
-describe("buildLociBody", () => {
-  it("builds loci refs for one annotation and skips errors", async () => {
-    const { buildLociBody } = await import("./sequences-download")
-    const body = buildLociBody("ann1", [7, 9], { action: "cds" })
-    assert.deepEqual(body?.loci, [{ locus_ref: "ann1:7" }, { locus_ref: "ann1:9" }])
-    assert.equal(body?.on_error, "skip")
-    assert.equal(body?.buffer_bp, 0)
+describe("extraSequences", () => {
+  const exact = (n: number, skipped = 0) => ({ n, kind: "exact" as const, skipped, skipReason: null })
+  it("counts the sequences beyond one per listed gene", () => {
+    assert.equal(extraSequences(exact(21), 19), 2)
+    assert.equal(extraSequences(exact(19), 19), 0)
   })
-
-  it("sends the flank only for transcripts", async () => {
-    const { buildLociBody } = await import("./sequences-download")
-    assert.equal(buildLociBody("a", [1], { action: "transcript", bufferBp: 50 })?.buffer_bp, 50)
-    assert.equal(buildLociBody("a", [1], { action: "genomic", bufferBp: 50 })?.buffer_bp, 50)
-    assert.equal(buildLociBody("a", [1], { action: "protein", bufferBp: 50 })?.buffer_bp, 0)
-    assert.equal(buildLociBody("a", [1], { action: "protein", bufferBp: 50 })?.buffer_bp, 0)
+  it("gives the most it can be for an up-to count", () => {
+    assert.equal(extraSequences({ n: 1839, kind: "up_to", skipped: null, skipReason: null }, 1814), 25)
   })
-
-  it("returns null with no genes", async () => {
-    const { buildLociBody } = await import("./sequences-download")
-    assert.equal(buildLociBody("a", [], { action: "cds" }), null)
+  it("takes skipped genes into account", () => {
+    assert.equal(extraSequences(exact(19, 2), 19), 2)
+  })
+  it("says nothing for all transcripts, a bound, or fewer sequences than genes", () => {
+    assert.equal(extraSequences(exact(40), 19, "all"), 0)
+    assert.equal(extraSequences({ n: 40, kind: "at_least", skipped: null, skipReason: null }, 19), 0)
+    assert.equal(extraSequences(exact(10), 19), 0)
   })
 })
 
@@ -191,5 +197,106 @@ describe("sequenceCount", () => {
 
   it("names one sequence in the singular", () => {
     assert.equal(formatSequenceCount(sequenceCount(estimate({ n_sequences: 1, n_skipped: 0 }))), "1 sequence")
+  })
+})
+
+describe("buildTickedBody", () => {
+  const loci = [
+    { annotation_id: "a", local_id: 7 },
+    { annotation_id: "a", local_id: 8 },
+    { annotation_id: "a", local_id: 9 },
+    { annotation_id: "b", local_id: 1 },
+    { annotation_id: "b", local_id: 2 },
+  ]
+  it("takes every gene of a whole row and only the ticked genes of a partial one", () => {
+    const body = buildTickedBody(loci, { ticked: new Set(["b"]), genes: new Set(["a:7", "a:8"]) }, { action: "cds", transcript: "longest" })
+    assert.deepEqual(body?.loci?.map((l) => l.locus_ref), ["a:7", "a:8", "b:1", "b:2"])
+    assert.equal(body?.transcript, "longest")
+    assert.equal(body?.query, undefined)
+  })
+  it("asks for nothing when no ticked gene is among the searched names", () => {
+    assert.equal(buildTickedBody(loci, { ticked: new Set(), genes: new Set(["a:99"]) }, { action: "cds" }), null)
+  })
+})
+
+describe("transcriptHelp", () => {
+  it("says what Longest means for each sequence type", () => {
+    assert.match(transcriptHelp("longest", "cds"), /longest coding sequence/)
+    assert.match(transcriptHelp("longest", "protein"), /longest coding sequence/)
+    assert.match(transcriptHelp("longest", "transcript"), /longest spliced transcript/)
+    assert.equal(transcriptHelp("all", "cds"), transcriptHelp("all", "transcript"))
+  })
+})
+
+describe("downloadErrorMessage", () => {
+  it("names the real sequence limit, not an old one", () => {
+    const msg = downloadErrorMessage(new XrefsApiError("x", 413, { code: "too_many_sequences", message: "too many" }))
+    assert.match(msg, /5,000 sequences/)
+  })
+})
+
+describe("flankToCommit", () => {
+  it("applies a typed flank, clamped, once", () => {
+    assert.equal(flankToCommit("1500", 0), 1500)
+    assert.equal(flankToCommit("1500", 1500), null)
+    assert.equal(flankToCommit("20000", 0), MAX_SEQUENCES_BUFFER_BP)
+    assert.equal(flankToCommit("20000", MAX_SEQUENCES_BUFFER_BP), null)
+  })
+  it("waits while the field is empty, and treats no value as 0", () => {
+    assert.equal(flankToCommit("", 500), null)
+    assert.equal(flankToCommit("0", undefined), null)
+    assert.equal(flankToCommit("0", 500), 0)
+  })
+})
+
+describe("genomic has no transcript choice", () => {
+  it("sends no transcript for genomic, and keeps it for the others", () => {
+    const p = { action: "genomic" as const, transcript: "all" as const }
+    assert.equal(usesTranscript("genomic"), false)
+    assert.equal(buildQueryBody(["tp53"], ["a1"], p)?.transcript, undefined)
+    assert.equal(buildQueryBody(["tp53"], ["a1"], { ...p, action: "cds" })?.transcript, "all")
+    assert.equal(buildTickedBody([{ annotation_id: "a1", local_id: 1 }], { ticked: new Set(["a1"]), genes: new Map() } as never, p)?.transcript, undefined)
+  })
+})
+
+describe("uncountedNote", () => {
+  const big = estimate({ n_genes: 2238, n_genes_at_least: 2238, n_sequences: null })
+  it("warns when more than 1,000 genes were not counted and All can give several each", () => {
+    assert.match(uncountedNote(big, "all", "cds") ?? "", /not counted for more than 1,000 genes/)
+    assert.equal(uncountedNote({ ...big, note: "Server words." }, "all", "protein"), "Server words.")
+  })
+  it("stays quiet when the count is sound or one sequence per gene is certain", () => {
+    assert.equal(uncountedNote(big, "longest", "cds"), null)
+    assert.equal(uncountedNote(big, "all", "genomic"), null)
+    assert.equal(uncountedNote({ ...big, n_sequences: 3000 }, "all", "cds"), null)
+    assert.equal(uncountedNote({ ...big, n_genes: 1000, n_genes_at_least: 1000 }, "all", "cds"), null)
+    assert.equal(uncountedNote({ ...big, over_limit: true }, "all", "cds"), null)
+    assert.equal(uncountedNote({ ...big, n_genes: null, n_genes_at_least: 5001 }, "all", "cds") != null, true)
+  })
+})
+
+describe("genomicSize", () => {
+  const q = { action: "genomic" } as const
+  it("is exact for ticked genes and a floor for a list", () => {
+    const ticked = buildTickedBody([{ annotation_id: "a1", local_id: 1 }, { annotation_id: "a1", local_id: 2 }], { ticked: new Set(["a1"]), genes: new Map() } as never, q)
+    assert.deepEqual(genomicSize(ticked, 99), { count: 2, exact: true, ready: true })
+    assert.deepEqual(genomicSize(buildQueryBody(["tp53"], ["a1"], q), 7), { count: 7, exact: false, ready: true })
+  })
+  it("is not ready without a request", () => {
+    assert.deepEqual(genomicSize(null, 7), { count: 7, exact: false, ready: false })
+  })
+})
+
+describe("genomic from pinned models", () => {
+  it("asks for each gene once and names no transcript", () => {
+    const a = pin(1)
+    const sameGene = { ...pin(1), id: "other-pin", transcriptId: "t2" }
+    const body = buildSequencesBody([a, sameGene, pin(2)], { [a.id]: "t1" }, { action: "genomic", bufferBp: 100 })
+    assert.deepEqual(body?.loci, [{ locus_ref: "ann-1:1" }, { locus_ref: "ann-2:2" }])
+    assert.equal(body?.buffer_bp, 100)
+  })
+  it("says in words that a gene was too long", () => {
+    const c = sequenceCount(estimate({ n_sequences: 5, n_skipped: 1, skip_reasons: { window_too_large: 1 } }))
+    assert.match(skippedNote(c) ?? "", /gene too long/)
   })
 })

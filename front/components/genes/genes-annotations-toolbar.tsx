@@ -3,30 +3,46 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Check, Search, SlidersHorizontal, X } from "lucide-react"
 
-import { GenesCoverageHistogram } from "@/components/genes/genes-coverage-popover"
-import { GenesReleaseHistogram } from "@/components/genes/genes-release-histogram"
+import { GeneGlyph } from "@/components/genes/genes-glyph"
+import { HowToRead } from "@/components/genes/genes-view-actions"
 import { GenesViewToolbar } from "@/components/genes/genes-view-toolbar"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { formatBp } from "@/lib/genes/lengths"
 import type { KeepPolicy } from "@/lib/genes/annotations-controls"
-import type { CoverageRange } from "@/lib/genes/coverage"
-import { isDefaultCoverageRange } from "@/lib/genes/coverage"
 import type { GenesListFilters } from "@/lib/genes/list-filters"
-import { releaseLabel, type ReleaseBin, type ReleaseYears } from "@/lib/genes/release"
 import { SOURCE_DEFS } from "@/lib/genes/ui"
 import { cn } from "@/lib/utils"
+import { HIT_AREA_CHIP } from "@/lib/genes/hit-area"
 
 const SHOW_OPTIONS: { id: KeepPolicy; label: string; hint: string }[] = [
-  { id: "best", label: "Best per species", hint: "One annotation per species: the one with most of your genes, then the newest" },
+  { id: "best", label: "Best per species", hint: "One per species: most of your genes, then reference genome, then newest, then RefSeq, Ensembl, GenBank" },
   { id: "all", label: "All annotations", hint: "Every annotation, several per species when there are several" },
   { id: "latest", label: "Latest per species and source", hint: "The newest annotation of each species in each source" },
 ]
 
-/** `2–4`, or `1, 3–4` for a multi-select. */
-function coverageLabel(range: CoverageRange): string {
-  const parts = range.segments?.length ? range.segments : [{ min: range.min, max: range.max }]
-  return parts.map((s) => (s.min === s.max ? String(s.min) : `${s.min}–${s.max}`)).join(", ")
+/** "How to read" for the Annotations tab: the Your genes column and what the list shows. */
+function AnnotationsHelp() {
+  return (
+    <>
+      <section className="space-y-1.5">
+        <p className="font-medium">Your genes</p>
+        <p className="text-muted-foreground">One mark per gene of your set, in the order you typed them.</p>
+        <ul className="space-y-1">
+          <li className="flex items-center gap-2"><GeneGlyph kind="found" />Found: the annotation has it as a gene symbol</li>
+          <li className="flex items-center gap-2"><GeneGlyph kind="alias" />Alias: only found under another name</li>
+          <li className="flex items-center gap-2"><GeneGlyph kind="none" />None: not in this annotation</li>
+        </ul>
+      </section>
+      <section className="space-y-1.5">
+        <p className="font-medium">The list</p>
+        <p className="text-muted-foreground">
+          Rows are species; a chip such as +3 more opens that species&apos; other annotations. Tick rows to compare them or get their
+          sequences, and open a row for its genes.
+        </p>
+      </section>
+    </>
+  )
 }
 
 /** Inclusive gene length range in bp. */
@@ -81,7 +97,7 @@ function LengthFilter({
             key={p.label}
             type="button"
             onClick={() => onChange(p.range)}
-            className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted"
+            className="h-8 rounded-md border border-border px-2 text-xs hover:bg-muted"
           >
             {p.label}
           </button>
@@ -113,14 +129,14 @@ function LengthFilter({
 function Chip({ label, title, onRemove }: { label: string; title?: string; onRemove: () => void }) {
   return (
     <span
-      className="inline-flex h-8 max-w-[18rem] items-center gap-1 rounded-md bg-primary/10 pl-2.5 pr-1 text-xs font-medium text-foreground"
+      className="inline-flex h-8 max-w-[18rem] items-center gap-1 rounded-md bg-primary/10 pl-2.5 text-xs font-medium text-foreground"
       title={title ?? label}
     >
       <span className="truncate">{label}</span>
       <button
         type="button"
         onClick={onRemove}
-        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-primary/15 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-r-md text-muted-foreground hover:bg-primary/15 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         aria-label={`Remove ${label}`}
       >
         <X className="h-3.5 w-3.5" />
@@ -129,10 +145,22 @@ function Chip({ label, title, onRemove }: { label: string; title?: string; onRem
   )
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+/** A block of the Filters popover. `onClear` is its "Clear" link, null when nothing is set. */
+function Section({ title, onClear, children }: { title: string; onClear: (() => void) | null; children: ReactNode }) {
   return (
     <section className="space-y-2 py-3 first:pt-0 last:pb-0">
-      <p className="text-xs font-medium">{title}</p>
+      <div className="flex h-5 items-center justify-between">
+        <p className="text-xs font-medium">{title}</p>
+        {onClear ? (
+          <button
+            type="button"
+            onClick={onClear}
+            className={cn(HIT_AREA_CHIP, "rounded-sm text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring")}
+          >
+            Clear
+          </button>
+        ) : null}
+      </div>
       {children}
     </section>
   )
@@ -141,6 +169,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 interface GenesAnnotationsToolbarProps {
   /** Right-aligned: this tab's Download. */
   download?: ReactNode
+  /** Right after the download button (Compare). */
+  compare?: ReactNode
   search: string
   onSearchChange: (q: string) => void
   keep: KeepPolicy
@@ -148,16 +178,11 @@ interface GenesAnnotationsToolbarProps {
   /** Rows the table shows, and how many it chose them from (they differ with a keep policy). */
   shownCount: number
   candidateCount: number
+  /** No results yet: there is no count to show. */
+  loading?: boolean
   sources: Set<number>
   sourceCounts: Map<number, number>
   onToggleSource: (code: number) => void
-  termCount: number
-  coverage: CoverageRange | null
-  onCoverageChange: (range: CoverageRange | null) => void
-  matchedCounts: number[]
-  release: ReleaseYears | null
-  onReleaseChange: (years: ReleaseYears | null) => void
-  releaseBins: ReleaseBin[]
   listFilters: GenesListFilters
   taxonLabel: (taxid: string) => string
   onPatchListFilters: (patch: Partial<GenesListFilters>) => void
@@ -174,26 +199,21 @@ interface GenesAnnotationsToolbarProps {
 
 /**
  * The Annotations toolbar: search, what to show (best per species, all, latest), one Filters
- * button for source, genes found, release and length, and every applied filter as a chip.
+ * button for source and length, and every applied filter as a chip.
  */
 export function GenesAnnotationsToolbar({
   download,
+  compare,
   search,
   onSearchChange,
   keep,
   onKeepChange,
   shownCount,
   candidateCount,
+  loading,
   sources,
   sourceCounts,
   onToggleSource,
-  termCount,
-  coverage,
-  onCoverageChange,
-  matchedCounts,
-  release,
-  onReleaseChange,
-  releaseBins,
   listFilters,
   taxonLabel,
   onPatchListFilters,
@@ -230,10 +250,10 @@ export function GenesAnnotationsToolbar({
     return () => window.removeEventListener("keydown", onKey)
   }, [])
 
-  const coverageActive = coverage != null && !isDefaultCoverageRange(coverage, termCount)
   const sourcesActive = sources.size < SOURCE_DEFS.length
   const keepActive = keep !== "best"
-  const facetCount = (keepActive ? 1 : 0) + (sourcesActive ? 1 : 0) + (coverageActive ? 1 : 0) + (release ? 1 : 0) + (lengthRange ? 1 : 0)
+  // "Show" lives in Filters, so it counts there.
+  const facetCount = (keepActive ? 1 : 0) + (sourcesActive ? 1 : 0) + (lengthRange ? 1 : 0)
   const countLabel =
     shownCount < candidateCount
       ? `${shownCount.toLocaleString()} of ${candidateCount.toLocaleString()}`
@@ -267,14 +287,48 @@ export function GenesAnnotationsToolbar({
           },
         ]
       : []),
-    ...(coverageActive ? [{ key: "found", label: `Found ${coverageLabel(coverage!)} of ${termCount}`, onRemove: () => onCoverageChange(null) }] : []),
-    ...(release ? [{ key: "release", label: `Released ${releaseLabel(release)}`, onRemove: () => onReleaseChange(null) }] : []),
     ...(lengthRange && onLengthRangeChange
       ? [{ key: "length", label: `Length ${formatBp(lengthRange.min)}–${formatBp(lengthRange.max)}`, onRemove: () => onLengthRangeChange(null) }]
       : []),
   ]
 
-  const control = "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-border px-3 text-xs font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+  // One choice; it says what it means only for the one picked.
+  const showOptions = (
+    <div role="radiogroup" aria-label="Show" className="-mx-1 space-y-0.5">
+      {SHOW_OPTIONS.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          role="radio"
+          aria-checked={o.id === keep}
+          onClick={() => onKeepChange(o.id)}
+          className="flex w-full items-start gap-2 rounded-sm px-1 py-1.5 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Check className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", o.id === keep ? "opacity-100" : "opacity-0")} aria-hidden />
+          <span>
+            <span className="block text-sm">{o.label}</span>
+            {o.id === keep ? <span className="block text-xs text-muted-foreground">{o.hint}</span> : null}
+          </span>
+        </button>
+      ))}
+    </div>
+  )
+  const clearSources = sourcesActive ? () => SOURCE_DEFS.forEach((s) => (!sources.has(s.code) ? onToggleSource(s.code) : null)) : null
+
+  const countEl = loading ? null : (
+    <span className="shrink-0 text-xs tabular-nums text-muted-foreground" title={`${show.label}: ${countLabel} annotations listed`}>
+      {countLabel}
+      {/* The noun, where there is room: a bare "3,015 of 4,660" does not say what is counted. */}
+      <span className="max-md:sr-only"> annotations</span>
+    </span>
+  )
+
+  const control = cn(
+    "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+    // A plain button; an applied facet shows in its "· N" and its colour.
+    "px-2.5 text-[13px]",
+    facetCount && "text-primary",
+  )
 
   return (
     <div className={cn("space-y-1.5 py-2", className)}>
@@ -282,24 +336,28 @@ export function GenesAnnotationsToolbar({
         className="py-0"
         trailing={
           <>
+            <span className="mr-2 flex">{countEl}</span>
             {download}
+            {compare}
           </>
         }
       >
-        <div className={cn("relative max-w-full shrink-0", narrow ? "min-w-0 flex-1 basis-full" : "w-60")}>
+        <div className={cn("relative max-w-full", narrow ? "min-w-0 flex-1 basis-full" : "min-w-40 shrink basis-[250px]")}>
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <Input
             ref={searchRef}
             value={searchDraft}
             onChange={(e) => setSearchDraft(e.target.value)}
-            placeholder="Search species or assembly  ( / )"
+            placeholder="Species or assembly"
+            title="Press / to search"
+            aria-keyshortcuts="/"
             aria-label="Search species, assemblies and accessions"
             className="h-9 pl-9 pr-8 text-sm"
           />
           {searchDraft ? (
             <button
               type="button"
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+              className="absolute right-0 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => {
                 setSearchDraft("")
                 onSearchChange("")
@@ -313,33 +371,19 @@ export function GenesAnnotationsToolbar({
 
         <Popover>
           <PopoverTrigger asChild>
-            <button type="button" className={cn(control, facetCount && "border-primary/50")}>
+            <button type="button" className={control}>
               <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
               Filters{facetCount ? ` · ${facetCount}` : ""}
             </button>
           </PopoverTrigger>
-          <PopoverContent align="start" className="max-h-[min(80vh,40rem)] w-[min(24rem,calc(100vw-2rem))] divide-y divide-border/60 overflow-y-auto p-3">
-            <Section title="Show">
-              <div role="radiogroup" aria-label="Show" className="-mx-1 space-y-0.5">
-                {SHOW_OPTIONS.map((o) => (
-                  <button
-                    key={o.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={o.id === keep}
-                    onClick={() => onKeepChange(o.id)}
-                    className="flex w-full items-start gap-2 rounded-sm px-1 py-1.5 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <Check className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", o.id === keep ? "opacity-100" : "opacity-0")} aria-hidden />
-                    <span>
-                      <span className="block text-sm">{o.label}</span>
-                      <span className="block text-xs text-muted-foreground">{o.hint}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </Section>
-            <Section title="Source">
+          <PopoverContent
+            align="start"
+            aria-label="Filters"
+            className="max-h-[min(var(--radix-popover-content-available-height),40rem)] w-[min(25rem,calc(100vw-2rem))] overflow-y-auto p-3"
+          >
+            <div className="divide-y divide-border/60">
+            <Section title="Show" onClear={null}>{showOptions}</Section>
+            <Section title="Source" onClear={clearSources}>
               <div className="flex flex-wrap gap-1.5">
                 {SOURCE_DEFS.map((s) => {
                   const on = sources.has(s.code)
@@ -362,28 +406,15 @@ export function GenesAnnotationsToolbar({
                 })}
               </div>
             </Section>
-            {termCount >= 2 ? (
-              <Section title="Genes found">
-                <GenesCoverageHistogram matchedCounts={matchedCounts} termCount={termCount} range={coverage} onChange={onCoverageChange} />
-              </Section>
-            ) : null}
-            <Section title="Released">
-              <GenesReleaseHistogram bins={releaseBins} years={release} onChange={onReleaseChange} />
-            </Section>
             {lengthValues && onLengthRangeChange ? (
-              <Section title="Gene length">
+              <Section title="Gene length" onClear={lengthRange ? () => onLengthRangeChange(null) : null}>
                 <LengthFilter values={lengthValues} range={lengthRange} onChange={onLengthRangeChange} />
               </Section>
             ) : null}
+            </div>
+            <HowToRead className="mt-3 border-t border-border/60 pt-2"><AnnotationsHelp /></HowToRead>
           </PopoverContent>
         </Popover>
-
-        <span
-          className="shrink-0 text-xs tabular-nums text-muted-foreground"
-          title={`${show.label}: ${countLabel} listed`}
-        >
-          {countLabel} listed
-        </span>
 
         {showReset ? (
           <button

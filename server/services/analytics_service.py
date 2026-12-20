@@ -120,7 +120,7 @@ def get_usage_capabilities() -> Dict[str, Any]:
             )
         items.sort(key=lambda row: (-row["unique_users"], row["label"]))
         as_of = rollup.as_of.isoformat() if rollup.as_of else None
-        return {"items": items, "as_of": as_of}
+        return {"items": items, "by_service": dict(rollup.by_service or {}), "as_of": as_of}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error fetching capabilities: {e}")
 
@@ -133,6 +133,7 @@ def get_top_entities() -> Dict[str, Any]:
                 "top_assemblies": [],
                 "top_annotations": [],
                 "top_taxons": [],
+                "top_genes": [],
                 "as_of": None,
             }
         as_of = rollup.as_of.isoformat() if rollup.as_of else None
@@ -140,6 +141,7 @@ def get_top_entities() -> Dict[str, Any]:
             "top_assemblies": list(rollup.top_assemblies or [])[:10],
             "top_annotations": list(rollup.top_annotations or [])[:10],
             "top_taxons": list(rollup.top_taxons or [])[:10],
+            "top_genes": list(rollup.top_genes or [])[:10],
             "as_of": as_of,
         }
     except Exception as e:

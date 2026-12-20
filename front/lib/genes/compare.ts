@@ -4,26 +4,6 @@ import type { ScoredAnnotation } from "@/lib/genes/keep"
 /** Annotations the Compare tab draws at most. Their gene slices are read only while on screen. */
 export const COMPARE_MAX = 100
 
-/** Tokens a link carries at most. */
-const TOKENS_MAX = 400
-
-const TOKEN = /^[\w-]{8,64}(:\d+)?$/
-
-/** The tokens of a `cp=` list (an annotation id, or `id:localId` for one gene): valid ones, once each. */
-export function parseComparePicks(raw: string | null | undefined): string[] {
-  if (!raw?.trim()) return []
-  const out: string[] = []
-  const seen = new Set<string>()
-  for (const part of raw.split(",")) {
-    const id = part.trim()
-    if (!TOKEN.test(id) || seen.has(id)) continue
-    seen.add(id)
-    out.push(id)
-    if (out.length >= TOKENS_MAX) break
-  }
-  return out
-}
-
 /** How many of the searched genes this annotation has (by symbol or as an alias). */
 export function genesIn(item: ScoredAnnotation, termIndexes: readonly number[]): number {
   const matched = new Set(item.row.matchedTerms)

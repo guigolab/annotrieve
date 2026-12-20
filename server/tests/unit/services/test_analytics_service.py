@@ -79,11 +79,13 @@ class TestAnalyticsService:
         rollup = MagicMock(
             by_capability={"search": 3, "download": 1},
             by_capability_requests={"search": 10, "download": 2},
+            by_service={"genes": {"unique_users": 2, "requests": 5}},
             as_of=datetime(2026, 2, 1, tzinfo=timezone.utc),
         )
         with patch.object(svc, "_rollup_or_none", return_value=rollup):
             populated = svc.get_usage_capabilities()
         assert len(populated["items"]) >= 1
+        assert populated["by_service"] == {"genes": {"unique_users": 2, "requests": 5}}
         assert populated["items"][0]["unique_users"] >= populated["items"][-1]["unique_users"]
 
     def test_top_entities_empty_and_capped(self):
@@ -95,11 +97,14 @@ class TestAnalyticsService:
             top_assemblies=[{"id": str(i)} for i in range(15)],
             top_annotations=[],
             top_taxons=[],
+            top_genes=[{"id": f"g{i}", "unique_users": 3} for i in range(12)],
             as_of=None,
         )
         with patch.object(svc, "_rollup_or_none", return_value=rollup):
             populated = svc.get_top_entities()
         assert len(populated["top_assemblies"]) == 10
+        assert len(populated["top_genes"]) == 10
+        assert empty["top_genes"] == []
 
     def test_country_frequencies_and_top_visitors(self):
         with (

@@ -1,13 +1,13 @@
-import { applyKeep, type ScoredAnnotation } from "@/lib/genes/keep"
+import { annotationOfRef, type CompareSet } from "@/lib/genes/compare-set"
+import type { ScoredAnnotation } from "@/lib/genes/keep"
 
 /**
  * The dataset of a FASTA download is genes × annotations. The genes come from the search; the
  * annotations come from one of these scopes.
  * - listed: every annotation the list shows now (filters and keep policy applied).
  * - selected: the rows the user ticked.
- * - best: the best annotation of each species among the listed ones.
  */
-export type DatasetScope = "listed" | "selected" | "best"
+export type DatasetScope = "listed" | "selected"
 
 const NO_TERMS: ReadonlySet<number> = new Set()
 
@@ -28,6 +28,18 @@ export function countSequences(items: readonly ScoredAnnotation[], excluded: Rea
   return n
 }
 
+/** As `countSequences`, for ticked annotations: a partly ticked one gives one per ticked gene. */
+export function countTicked(items: readonly ScoredAnnotation[], set: CompareSet, excluded: ReadonlySet<number> = NO_TERMS): number {
+  const genes = new Map<string, number>()
+  for (const ref of set.genes) genes.set(annotationOfRef(ref), (genes.get(annotationOfRef(ref)) ?? 0) + 1)
+  let n = 0
+  for (const item of items) {
+    const id = item.row.annotationId
+    n += set.ticked.has(id) ? countSequences([item], excluded) : (genes.get(id) ?? 0)
+  }
+  return n
+}
+
 /** Everything the list can show: the listed annotations plus each species' other ones. */
 export function poolOf(listed: readonly ScoredAnnotation[], others: ReadonlyMap<number, ScoredAnnotation[]>): ScoredAnnotation[] {
   const seen = new Set<string>()
@@ -41,6 +53,18 @@ export function poolOf(listed: readonly ScoredAnnotation[], others: ReadonlyMap<
   return out
 }
 
+/** `pool` plus the ticked annotations it no longer holds (hidden by the search or a filter). */
+export function withTicked(
+  pool: ScoredAnnotation[],
+  selected: ReadonlySet<string>,
+  find: ((ids: ReadonlySet<string>) => ScoredAnnotation[]) | undefined,
+): ScoredAnnotation[] {
+  if (!selected.size || !find) return pool
+  const missing = new Set(selected)
+  for (const item of pool) missing.delete(item.row.annotationId)
+  return missing.size ? [...pool, ...find(missing)] : pool
+}
+
 /** The annotations of one scope. `pool` holds the rows a user can tick, `selected` their ids. */
 export function scopeItems(
   scope: DatasetScope,
@@ -49,18 +73,7 @@ export function scopeItems(
   selected: ReadonlySet<string>,
 ): ScoredAnnotation[] {
   if (scope === "listed") return [...listed]
-  if (scope === "best") return applyKeep([...listed], "best")
   return pool.filter((item) => selected.has(item.row.annotationId))
-}
-
-/** The best annotation of each species among `items`, as ids (to tick them all at once). */
-export function bestIds(items: readonly ScoredAnnotation[]): string[] {
-  return applyKeep([...items], "best").map((item) => item.row.annotationId)
-}
-
-/** "Best per species" only says something new when some species has more than one listed annotation. */
-export function bestChangesList(listed: readonly ScoredAnnotation[]): boolean {
-  return applyKeep([...listed], "best").length < listed.length
 }
 
 /** The names a download asks for: the search's genes, minus the ones switched off. */

@@ -1,11 +1,27 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
-import { EMPTY_SET, fromTokens, hasGene, setAnnotation, stateOf, toggleGene, toTokens, type CompareSet } from "./compare-set"
+import { EMPTY_SET, annotationOfRef, fromTokens, hasGene, setAnnotation, tickedAnnotations, toggleGene, toTokens, type CompareSet } from "./compare-set"
+
+/** How many of an annotation's genes are in: all (ticked), some, or none. */
+const stateOf = (set: CompareSet, annotationId: string): "all" | "some" | "none" =>
+  set.ticked.has(annotationId) ? "all" : [...set.genes].some((ref) => annotationOfRef(ref) === annotationId) ? "some" : "none"
 
 const A = "a".repeat(32)
 const B = "b".repeat(32)
 const make = (ticked: string[], genes: string[]): CompareSet => ({ ticked: new Set(ticked), genes: new Set(genes) })
+
+describe("tickedAnnotations", () => {
+  it("keeps an annotation ticked when one of its genes is unticked", () => {
+    const next = toggleGene(make([A], []), A, 9, [7, 8, 9])
+    assert.equal(next.ticked.has(A), false)
+    assert.deepEqual([...tickedAnnotations(next)], [A])
+  })
+  it("counts whole rows and single genes once each", () => {
+    assert.deepEqual([...tickedAnnotations(make([A], [`${B}:1`, `${B}:2`]))], [A, B])
+    assert.equal(tickedAnnotations(EMPTY_SET).size, 0)
+  })
+})
 
 describe("toggleGene", () => {
   it("adds and removes a single gene of an annotation that is not whole", () => {

@@ -1,8 +1,10 @@
+import { hasGene, locusRef, type CompareSet } from "@/lib/genes/compare-set"
 import type { TranscriptPin } from "@/lib/genes/compare-store"
 import { XrefsApiError } from "@/lib/api/xrefs"
 import type {
   DownloadEstimate,
   DownloadStatus,
+  NcbiStatus,
   SequenceAction,
   DownloadBody,
   SequencesLocus,
@@ -12,7 +14,7 @@ import type {
 export const MAX_SEQUENCES_BUFFER_BP = 10_000
 
 /** The server never returns more than this many sequences from one download. */
-/** The sequence types a flank (`buffer_bp`) applies to: the transcript and the whole span with introns. */
+/** The sequence types a flank (`buffer_bp`) applies to: the transcript and the whole gene. */
 export function usesFlank(action: SequenceAction): boolean {
   return action === "transcript" || action === "genomic"
 }
@@ -20,11 +22,57 @@ export function usesFlank(action: SequenceAction): boolean {
 export const MAX_FASTA_SEQUENCES = 5000
 
 /** Which transcript of each gene a gene-level download takes. The server's default is the longest. */
-export const FASTA_TRANSCRIPT_CHOICES: { id: TranscriptPreset; label: string; help: string }[] = [
-  { id: "longest", label: "Longest", help: "The longest transcript of each gene." },
-  { id: "longest_cds", label: "Longest CDS", help: "The transcript with the longest coding sequence." },
-  { id: "all", label: "All", help: "Every transcript of each gene, one sequence each." },
+export const FASTA_TRANSCRIPT_CHOICES: { id: TranscriptPreset; label: string }[] = [
+  { id: "longest", label: "Longest" },
+  { id: "longest_cds", label: "Longest CDS" },
+  { id: "all", label: "All" },
 ]
+
+/**
+ * What a transcript choice gives for this sequence type. "Longest" is the longest coding sequence
+ * for CDS and protein, but the longest spliced transcript for transcript (checked on
+ * 2,233 genes: the CDS pick equals "Longest CDS" every time, the transcript pick differs for 386).
+ */
+export function transcriptHelp(id: TranscriptPreset, action: SequenceAction): string {
+  if (id === "longest_cds") return "The transcript with the longest coding sequence."
+  if (id === "longest") {
+    return action === "cds" || action === "protein"
+      ? "The transcript with the longest coding sequence of each gene."
+      : "The longest spliced transcript of each gene."
+  }
+  return "Every transcript of each gene, one sequence each."
+}
+
+/** Genomic is the whole gene, start to end (one record per gene), so there is no transcript to choose. */
+export function usesTranscript(action: SequenceAction): boolean {
+  return action !== "genomic"
+}
+
+/** The server counts sequences from the GFFs only up to this many genes. */
+const COUNT_MAX_GENES = 1000
+
+/**
+ * Genomic needs no dry run: one record per gene, so the genes we already know are the count. Ticked
+ * genes were listed one by one (`body.loci`): exact. Otherwise the list's count is a floor (a name
+ * with several copies gives more). `ready` is false while there is nothing to download yet.
+ */
+export function genomicSize(body: DownloadBody | null, listedGenes: number): { count: number; exact: boolean; ready: boolean } {
+  const ticked = body?.loci?.length
+  return ticked != null ? { count: ticked, exact: true, ready: true } : { count: listedGenes, exact: false, ready: body != null }
+}
+
+/**
+ * Why the sequence count is only a floor: more genes than the server counts, and a transcript rule
+ * that can give several sequences per gene. Null when the count is sound (or the download is refused anyway).
+ */
+export function uncountedNote(e: DownloadEstimate, transcript: TranscriptPreset | undefined, action: SequenceAction): string | null {
+  if (e.over_limit || e.n_sequences != null || !usesTranscript(action) || transcript !== "all") return null
+  if ((e.n_genes ?? e.n_genes_at_least) <= COUNT_MAX_GENES) return null
+  return (
+    e.note ||
+    `Sequences not counted for more than ${COUNT_MAX_GENES.toLocaleString()} genes. One gene can give several sequences; a download over ${MAX_FASTA_SEQUENCES.toLocaleString()} sequences is refused after it has started.`
+  )
+}
 
 export interface SequencesDownloadParams {
   action: SequenceAction
@@ -52,6 +100,13 @@ export function clampBufferBp(raw: number | string | null | undefined): number {
   return Math.min(MAX_SEQUENCES_BUFFER_BP, Math.floor(n))
 }
 
+/** The flank to apply for what is typed: null while the field is empty (mid-edit) or already applied. */
+export function flankToCommit(draft: string, current: number | undefined): number | null {
+  if (draft === "") return null
+  const v = clampBufferBp(draft)
+  return v === (current ?? 0) ? null : v
+}
+
 /**
  * Build a `/downloads` body from the selection and the transcripts the structure view drew.
  * A pin whose transcript is not known yet (its GFF was never drawn) is sent without one, so
@@ -63,13 +118,20 @@ export function buildSequencesBody(
   params: SequencesDownloadParams,
 ): DownloadBody | null {
   if (!pins.length) return null
+  const action = params.action
   const loci: SequencesLocus[] = []
+  const seen = new Set<string>()
   for (const pin of pins) {
-    const transcriptId = pin.transcriptId ?? resolvedTranscripts[pin.id]
     const locus_ref = `${pin.annotationId}:${pin.localId}`
+    if (action === "genomic") {
+      // The whole gene, whatever transcript was pinned: one record per gene.
+      if (!seen.has(locus_ref)) loci.push({ locus_ref })
+      seen.add(locus_ref)
+      continue
+    }
+    const transcriptId = pin.transcriptId ?? resolvedTranscripts[pin.id]
     loci.push(transcriptId ? { locus_ref, transcript_id: transcriptId } : { locus_ref })
   }
-  const action = params.action
   const buffer_bp =
     usesFlank(action) ? clampBufferBp(params.bufferBp) : 0
   return {
@@ -77,23 +139,6 @@ export function buildSequencesBody(
     loci,
     on_error: "skip",
     buffer_bp,
-    include_exon_coords: Boolean(params.includeExonCoords),
-  }
-}
-
-/** A `/downloads` body for genes of one annotation, from their `local_id`s. */
-export function buildLociBody(
-  annotationId: string,
-  localIds: readonly number[],
-  params: SequencesDownloadParams,
-): DownloadBody | null {
-  if (!localIds.length) return null
-  return {
-    action: params.action,
-    loci: localIds.map((id) => ({ locus_ref: `${annotationId}:${id}` })),
-    ...(params.transcript ? { transcript: params.transcript } : {}),
-    on_error: "skip",
-    buffer_bp: usesFlank(params.action) ? clampBufferBp(params.bufferBp) : 0,
     include_exon_coords: Boolean(params.includeExonCoords),
   }
 }
@@ -112,8 +157,30 @@ export function buildQueryBody(
   return {
     action: params.action,
     query: { names: [...names], annotation_ids: [...annotationIds], alias: "include" },
-    ...(params.transcript ? { transcript: params.transcript } : {}),
+    ...(params.transcript && usesTranscript(params.action) ? { transcript: params.transcript } : {}),
     max_genes: MAX_FASTA_SEQUENCES,
+    on_error: "skip",
+    buffer_bp: usesFlank(params.action) ? clampBufferBp(params.bufferBp) : 0,
+    include_exon_coords: Boolean(params.includeExonCoords),
+  }
+}
+
+/**
+ * A `/downloads` body for ticked rows where some genes are unticked: of the genes the search
+ * matched (`loci`), only those of a whole-ticked annotation or ticked on their own. Null if none.
+ */
+export function buildTickedBody(
+  loci: readonly { annotation_id: string; local_id: number }[],
+  set: CompareSet,
+  params: SequencesDownloadParams,
+): DownloadBody | null {
+  const refs = new Set<string>()
+  for (const l of loci) if (hasGene(set, l.annotation_id, l.local_id)) refs.add(locusRef(l.annotation_id, l.local_id))
+  if (!refs.size) return null
+  return {
+    action: params.action,
+    loci: [...refs].map((locus_ref) => ({ locus_ref })),
+    ...(params.transcript && usesTranscript(params.action) ? { transcript: params.transcript } : {}),
     on_error: "skip",
     buffer_bp: usesFlank(params.action) ? clampBufferBp(params.bufferBp) : 0,
     include_exon_coords: Boolean(params.includeExonCoords),
@@ -133,6 +200,29 @@ function waitText(seconds: number): string {
   return `${seconds} seconds`
 }
 
+const NCBI_DOWN = "NCBI is not answering, so new FASTA downloads are paused. Searches, counts and downloads already prepared still work."
+
+function ncbiDownText(retryAfterS: number | null | undefined): string {
+  return retryAfterS && retryAfterS >= 30 ? `${NCBI_DOWN} Try again in about ${waitText(retryAfterS)}.` : NCBI_DOWN
+}
+
+/**
+ * What to tell the person about NCBI (the server's status object), or null when there is nothing
+ * to say (`ok`, `unknown`, or an older server). `degraded` for the server's own limits (rate limit,
+ * key) is not an NCBI outage, so it stays mild.
+ */
+export function ncbiNotice(status: NcbiStatus | null | undefined): { level: "down" | "degraded"; text: string } | null {
+  if (status?.status === "down") return { level: "down", text: ncbiDownText(status.retry_after_s) }
+  if (status?.status !== "degraded") return null
+  const text =
+    status.reason === "rate_limited"
+      ? "NCBI is limiting this server's requests right now, so FASTA downloads may be slow."
+      : status.reason === "api_key_rejected"
+        ? "NCBI is not accepting the server's key right now, so FASTA downloads may be slow."
+        : "NCBI is slow or returning errors, so FASTA downloads may take longer or fail."
+  return { level: "degraded", text }
+}
+
 /** A message a person can act on, from what the API answered to a download request. */
 export function downloadErrorMessage(err: unknown): string {
   if (err instanceof XrefsApiError) {
@@ -148,6 +238,8 @@ export function downloadErrorMessage(err: unknown): string {
         return "The server restarted and no longer has your NCBI key. Enter it again if needed, then run it again."
       case "ncbi_key_rate_limited":
         return "Your NCBI key is over its request limit. Try again in a moment."
+      case "ncbi_unavailable":
+        return ncbiDownText((err.detail?.ncbi as NcbiStatus | undefined)?.retry_after_s ?? err.retryAfter)
       case "ncbi_unreachable":
         return "NCBI could not be reached to check your key. Try again in a moment."
       case "too_many_active_downloads":
@@ -158,7 +250,7 @@ export function downloadErrorMessage(err: unknown): string {
         return "The download queue is full. Try again in a few minutes."
       case "too_many_genes":
       case "too_many_sequences":
-        return "This selection is more than one download can hold (1,000 sequences). Narrow it and try again."
+        return `This selection is more than one download can hold (${MAX_FASTA_SEQUENCES.toLocaleString()} sequences). Narrow it and try again.`
       case "no_genes_matched":
         return "No gene matches this selection."
     }
@@ -173,7 +265,6 @@ export function downloadErrorMessage(err: unknown): string {
   return "The request failed. Check your connection and try again."
 }
 
-
 /** Why the server skips a gene, in words a person can use. */
 const SKIP_REASON_TEXT: Record<string, string> = {
   no_cds: "no coding sequence",
@@ -181,6 +272,7 @@ const SKIP_REASON_TEXT: Record<string, string> = {
   filtered_out: "no transcript passed the filters",
   annotation_not_found: "annotation not found",
   locus_not_found: "gene not found",
+  window_too_large: "gene too long",
 }
 
 /** What a dry run says the FASTA will hold. */
@@ -216,6 +308,15 @@ export function sequenceCount(e: DownloadEstimate, transcript?: TranscriptPreset
   }
   const genes = e.n_genes ?? e.n_genes_at_least
   return { n: genes, kind: transcript === "all" || !e.complete ? "at_least" : "up_to", skipped: null, skipReason: null }
+}
+
+/**
+ * Sequences beyond one per listed gene: a gene with several copies in an annotation, or another gene
+ * that carries the name as an alias. Zero for a lower bound, or when all transcripts are asked. An "up to" count (the genes the server found, copies included) gives the most it can be.
+ */
+export function extraSequences(c: SequenceCount, listedGenes: number, transcript?: TranscriptPreset): number {
+  if (c.kind === "at_least" || transcript === "all") return 0
+  return Math.max(0, c.n - (listedGenes - (c.skipped ?? 0)))
 }
 
 /** "41 sequences", "at least 7 sequences", "up to 10 sequences" (or only the number part with `noun: false`). */

@@ -1,7 +1,6 @@
 "use client"
 
-import { useCallback, useMemo, useReducer } from "react"
-import { toast } from "sonner"
+import { useCallback, useMemo, useReducer, useRef } from "react"
 
 import { planOpenPrefix } from "@/lib/genes/gene-set"
 import {
@@ -10,6 +9,7 @@ import {
   sheetReducer,
 } from "@/lib/genes/prefix-sheet"
 import {
+  addWithinLimit,
   exactNamesBeforePrefixSheet,
   mergeGeneNames,
   partitionTokens,
@@ -21,7 +21,7 @@ import {
 } from "@/lib/genes/tokenize"
 import { MAX_NAMES_GET } from "@/lib/genes/prefix"
 import { useGenesStore } from "@/lib/genes/store"
-import { toastUndo } from "@/lib/genes/toast-undo"
+import { useDataset } from "@/lib/genes/dataset-store"
 
 /**
  * The draft text of the add-genes field and how many names the set would hold with it.
@@ -46,21 +46,12 @@ export function useGeneSetActions() {
   const clearGeneSet = useGenesStore((s) => s.clearGeneSet)
 
   const [sheet, dispatch] = useReducer(sheetReducer, initialPrefixSheet)
-
-  const restoreGeneSet = useCallback(
-    (names: string[], text: string) => {
-      setQueryNames(names)
-      setQueryText(text)
-      const excluded = useGenesStore.getState().excluded
-      const pruned = pruneExcludedToNames(excluded, names)
-      if (pruned !== excluded) setExcluded(pruned)
-    },
-    [setQueryNames, setQueryText, setExcluded],
-  )
+  /** What was typed in the field when the editor borrowed it for a prefix; put back after. */
+  const heldText = useRef("")
 
   /**
-   * Merge exact names into the committed gene set and clear the draft input.
-   * Keeps existing exclusions for names that remain in the set.
+   * Merge exact names into the committed gene set and clear the draft input. Names over the
+   * limit stay in the input. Keeps existing exclusions for names that remain in the set.
    */
   const commitNames = useCallback(
     (
@@ -72,17 +63,16 @@ export function useGeneSetActions() {
         leaveQueryText?: string
       } = {},
     ) => {
-      const incoming = uniqueTerms(names, MAX_NAMES_GET)
+      // Not cut to the limit yet: the input keeps what does not fit.
+      const incoming = uniqueTerms(names, Infinity)
       if (!incoming.length && !opts.replace) return false
 
       const existing = useGenesStore.getState().queryNames
-      const next = opts.replace
-        ? uniqueTerms(incoming, MAX_NAMES_GET)
-        : mergeGeneNames(existing, incoming, MAX_NAMES_GET)
+      const { next, dropped } = addWithinLimit(opts.replace ? [] : existing, incoming)
       if (!next.length && !opts.replace) return false
 
       setQueryNames(next)
-      setQueryText(opts.leaveQueryText ?? "")
+      setQueryText([opts.leaveQueryText, ...dropped].filter(Boolean).join(", "))
 
       const excluded = useGenesStore.getState().excluded
       const pruned = pruneExcludedToNames(excluded, next)
@@ -111,10 +101,7 @@ export function useGeneSetActions() {
       })
       return { openedPrefix: true as const }
     }
-    const exact = uniqueNames(
-      partitionTokens(tokenizeGeneQuery(text)).exact,
-      MAX_NAMES_GET,
-    )
+    const exact = uniqueNames(partitionTokens(tokenizeGeneQuery(text)).exact, Infinity)
     const ok = commitNames(exact)
     return { openedPrefix: false as const, committed: ok }
   }, [commitNames, setQueryText])
@@ -157,29 +144,38 @@ export function useGeneSetActions() {
 
   const cancelPrefix = useCallback(() => {
     dispatch({ type: "close" })
-  }, [])
+    if (heldText.current) setQueryText(heldText.current)
+    heldText.current = ""
+  }, [setQueryText])
+
+  /** "Apply text" in the editor: the edited list replaces the set, the field's own text stays. */
+  const applyText = useCallback(
+    (names: string[]) => {
+      commitNames(names, { replace: true, leaveQueryText: useGenesStore.getState().queryText })
+    },
+    [commitNames],
+  )
+
+  /** A wildcard in the edited text: the prefix sheet reads it from the field. */
+  const prepareEditorPrefix = useCallback(
+    (draft: string) => {
+      heldText.current = useGenesStore.getState().queryText
+      setQueryText(draft)
+    },
+    [setQueryText],
+  )
 
   const applyPrefix = useCallback(
     (names: string[]) => {
       const next = namesToCommitFromSheet(names, sheet.removed)
       dispatch({ type: "close" })
       if (next.length) {
-        const before = useGenesStore.getState().queryNames.length
         commitNames(next)
-        const after = useGenesStore.getState().queryNames.length
-        const added = Math.max(0, after - before)
-        if (added > 0) {
-          toast.success(
-            added === 1
-              ? "Added 1 gene to the set"
-              : `Added ${added.toLocaleString()} genes to the set`,
-          )
-        } else {
-          toast.message("Those genes are already in the set")
-        }
       } else {
         setQueryText("")
       }
+      if (heldText.current) setQueryText(heldText.current)
+      heldText.current = ""
     },
     [sheet.removed, commitNames, setQueryText],
   )
@@ -225,20 +221,13 @@ export function useGeneSetActions() {
     (names: string[]) => {
       if (!names.length) return
       const drop = new Set(names.map((n) => n.toLowerCase()))
-      const prevNames = useGenesStore.getState().queryNames
-      const prevText = useGenesStore.getState().queryText
-      const next = prevNames.filter((n) => !drop.has(n.toLowerCase()))
+      const next = useGenesStore.getState().queryNames.filter((n) => !drop.has(n.toLowerCase()))
       setQueryNames(next)
       const excluded = useGenesStore.getState().excluded
       const pruned = pruneExcludedToNames(excluded, next)
       if (pruned !== excluded) setExcluded(pruned)
-      const label =
-        names.length === 1
-          ? `Removed ${names[0]}`
-          : `Removed ${names.length} genes`
-      toastUndo(`${label} · Undo`, () => restoreGeneSet(prevNames, prevText))
     },
-    [setQueryNames, setExcluded, restoreGeneSet],
+    [setQueryNames, setExcluded],
   )
 
   const removeName = useCallback(
@@ -248,18 +237,11 @@ export function useGeneSetActions() {
     [removeNames],
   )
 
+  // The ticks belong to the genes searched: they go with them.
   const clearAll = useCallback(() => {
-    const prevNames = useGenesStore.getState().queryNames
-    const prevText = useGenesStore.getState().queryText
-    if (!prevNames.length && !prevText.trim()) {
-      clearGeneSet()
-      return
-    }
     clearGeneSet()
-    toastUndo("Cleared gene set · Undo", () =>
-      restoreGeneSet(prevNames, prevText),
-    )
-  }, [clearGeneSet, restoreGeneSet])
+    useDataset.getState().clear()
+  }, [clearGeneSet])
 
   const removeZeroHitNames = useCallback(
     (zeroHitNames: string[]) => {
@@ -271,7 +253,7 @@ export function useGeneSetActions() {
 
   /**
    * Paste handler: a wildcard opens the prefix sheet (as typing does); otherwise 2+ exact
-   * tokens commit immediately with Undo.
+   * tokens commit immediately.
    */
   const commitPaste = useCallback(
     (pasted: string) => {
@@ -283,22 +265,13 @@ export function useGeneSetActions() {
       }
       const exact = uniqueNames(
         partitionTokens(tokenizeGeneQuery(pasted)).exact,
-        MAX_NAMES_GET,
+        Infinity,
       )
       if (exact.length < 2) return false
-      const prevNames = useGenesStore.getState().queryNames
-      const prevText = useGenesStore.getState().queryText
-      const before = prevNames.length
-      commitNames(exact)
-      const added = useGenesStore.getState().queryNames.length - before
-      if (added > 0) {
-        toastUndo(`Added ${added} genes · Undo`, () =>
-          restoreGeneSet(prevNames, prevText),
-        )
-      }
+      commitNames(exact, { leaveQueryText: useGenesStore.getState().queryText })
       return true
     },
-    [commitNames, restoreGeneSet, runSearch, setQueryText],
+    [commitNames, runSearch, setQueryText],
   )
 
   return {
@@ -309,6 +282,8 @@ export function useGeneSetActions() {
     openPrefix,
     cancelPrefix,
     applyPrefix,
+    applyText,
+    prepareEditorPrefix,
     applyExample,
     removeName,
     removeNames,

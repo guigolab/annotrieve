@@ -70,6 +70,8 @@ export interface TopEntitiesResponse {
   top_assemblies: TopEntityRow[]
   top_annotations: TopEntityRow[]
   top_taxons: TopEntityRow[]
+  /** Genes searched in the Genes API (absent on an older server). */
+  top_genes?: TopEntityRow[]
   as_of: string | null
 }
 

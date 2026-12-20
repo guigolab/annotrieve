@@ -22,11 +22,16 @@ from jobs.services.usage_path import (
     CAPABILITY_LABELS,
     TOP_N,
     PathClassification,
+    classify_genes_path,
     classify_path,
 )
 
 # Log file path (mounted from nginx container)
 API_LOG_PATH = os.getenv("LOCAL_LOGS_PATH", "server/logs") + "/api.log"
+
+# The Genes API's nginx log (a second mount of the same kind); unset = Annotrieve's log only.
+_GENES_LOGS_DIR = os.getenv("GENES_LOGS_PATH")
+GENES_LOG_PATH = f"{_GENES_LOGS_DIR}/api.log" if _GENES_LOGS_DIR else None
 
 # HMAC secret key for fingerprinting IPs (should be set via environment variable)
 HMAC_SECRET = os.getenv("IP_FINGERPRINT_SECRET")
@@ -37,6 +42,11 @@ if not HMAC_SECRET:
 IP_API_BATCH_URL = "http://ip-api.com/batch"
 MAX_IPS_PER_BATCH = 90
 
+# A searched gene name is listed publicly only when this many different visitors searched it.
+MIN_USERS_PER_TOP_GENE = 3
+# Distinct gene names kept while reading, so one scripted scan cannot grow the job's memory without limit.
+MAX_TRACKED_GENES = 200_000
+
 
 @dataclass
 class IpVisitSummary:
@@ -45,6 +55,7 @@ class IpVisitSummary:
     visit_days: Set[date] = field(default_factory=set)
     first_visit: Optional[datetime] = None
     last_visit: Optional[datetime] = None
+    services: Set[str] = field(default_factory=set)  # "annotrieve" and/or "genes"
 
     def add_visit(self, visit_time: datetime) -> None:
         self.visit_days.add(_visit_utc_date(visit_time))
@@ -67,6 +78,9 @@ class UsageAgg:
     assembly_fps: Dict[str, Set[str]] = field(default_factory=lambda: defaultdict(set))
     annotation_fps: Dict[str, Set[str]] = field(default_factory=lambda: defaultdict(set))
     taxon_fps: Dict[str, Set[str]] = field(default_factory=lambda: defaultdict(set))
+    gene_fps: Dict[str, Set[str]] = field(default_factory=lambda: defaultdict(set))
+    service_fps: Dict[str, Set[str]] = field(default_factory=lambda: defaultdict(set))
+    service_requests: Dict[str, int] = field(default_factory=lambda: defaultdict(int))
 
 
 def create_ip_fingerprint(ip: str) -> str:
@@ -81,17 +95,29 @@ def create_ip_fingerprint(ip: str) -> str:
     ).hexdigest()
 
 
-def parse_log_file(log_path: str) -> Tuple[Dict[str, IpVisitSummary], UsageAgg]:
+def parse_log_file(
+    log_path: str, genes_log_path: Optional[str] = None
+) -> Tuple[Dict[str, IpVisitSummary], UsageAgg]:
     """
-    Parse the JSON lines log file once.
+    Parse the JSON lines log files once each: Annotrieve's, then the Genes API's when given.
+    Both fill the same per-IP summaries, so a visitor of both services is one visitor whose visit
+    days are merged (the job rewrites a visitor's stats from what it just read).
     Returns (IP -> IpVisitSummary, UsageAgg for capabilities/entities).
     """
     ip_visits: Dict[str, IpVisitSummary] = {}
     usage = UsageAgg()
+    _read_log(log_path, "annotrieve", ip_visits, usage)
+    if genes_log_path:
+        _read_log(genes_log_path, "genes", ip_visits, usage)
+    return ip_visits, usage
 
+
+def _read_log(
+    log_path: str, service: str, ip_visits: Dict[str, IpVisitSummary], usage: UsageAgg
+) -> None:
     if not os.path.exists(log_path):
         print(f"Log file not found: {log_path}")
-        return ip_visits, usage
+        return
 
     try:
         with open(log_path, "r", encoding="utf-8") as f:
@@ -110,12 +136,20 @@ def parse_log_file(log_path: str) -> Tuple[Dict[str, IpVisitSummary], UsageAgg]:
                         continue
 
                     visit_time = datetime.fromisoformat(time_str.replace("Z", "+00:00"))
+                    if service == "genes":
+                        classification = classify_genes_path(uri, log_entry.get("method") or "GET")
+                        if classification is None:  # probes, polling, dry runs: not a visit
+                            continue
+                    else:
+                        classification = classify_path(uri)
                     if ip not in ip_visits:
                         ip_visits[ip] = IpVisitSummary()
                     ip_visits[ip].add_visit(visit_time)
+                    ip_visits[ip].services.add(service)
 
                     fingerprint = create_ip_fingerprint(ip)
-                    classification = classify_path(uri)
+                    usage.service_fps[service].add(fingerprint)
+                    usage.service_requests[service] += 1
                     _accumulate_usage(usage, fingerprint, classification)
 
                 except json.JSONDecodeError as e:
@@ -129,13 +163,14 @@ def parse_log_file(log_path: str) -> Tuple[Dict[str, IpVisitSummary], UsageAgg]:
         print(f"Error reading log file: {e}")
         raise
 
-    return ip_visits, usage
-
 
 def _accumulate_usage(usage: UsageAgg, fingerprint: str, classification: PathClassification) -> None:
     cap = classification.capability if classification.capability in CAPABILITY_LABELS else "other"
     usage.capability_fps[cap].add(fingerprint)
     usage.capability_requests[cap] += 1
+    for gene in classification.gene_names:
+        if gene in usage.gene_fps or len(usage.gene_fps) < MAX_TRACKED_GENES:
+            usage.gene_fps[gene].add(fingerprint)
 
     if not classification.entity_kind or not classification.entity_id:
         return
@@ -273,6 +308,17 @@ def build_and_save_usage_rollup(usage: UsageAgg) -> UsageRollup:
     rollup.top_assemblies = top_assemblies
     rollup.top_annotations = top_annotations
     rollup.top_taxons = top_taxons
+    rollup.by_service = {
+        service: {"unique_users": len(fps), "requests": usage.service_requests[service]}
+        for service, fps in usage.service_fps.items()
+        if fps
+    }
+    # A name typed by one or two visitors could identify them; a public list shows only shared ones.
+    shared_genes = {gene: fps for gene, fps in usage.gene_fps.items() if len(fps) >= MIN_USERS_PER_TOP_GENE}
+    rollup.top_genes = [
+        {"id": gene, "label": gene, "unique_users": unique_users}
+        for gene, unique_users in _top_n_from_fps(shared_genes)
+    ]
     rollup.save()
     return rollup
 
@@ -377,6 +423,7 @@ def update_user_stats(
         user.first_visit = first_visit
         user.last_visit = last_visit
         user.visits_count = visits_count
+        user.services = sorted(summary.services)
         user.save()
     else:
         if not country:
@@ -387,6 +434,7 @@ def update_user_stats(
             first_visit=first_visit,
             last_visit=last_visit,
             visits_count=visits_count,
+            services=sorted(summary.services),
         ).save()
 
 
@@ -403,8 +451,12 @@ def track_unique_users_by_country():
     """
     print("Starting track_unique_users_by_country job...")
 
-    print(f"Reading log file: {API_LOG_PATH}")
-    ip_summaries, usage_agg = parse_log_file(API_LOG_PATH)
+    print(f"Reading log files: {API_LOG_PATH}" + (f", {GENES_LOG_PATH}" if GENES_LOG_PATH else ""))
+    if GENES_LOG_PATH and not os.path.exists(GENES_LOG_PATH):
+        # Writing now would rewrite shared visitors from the Annotrieve log alone; keep last night's data.
+        print(f"Genes log not found: {GENES_LOG_PATH}; nothing was updated")
+        return
+    ip_summaries, usage_agg = parse_log_file(API_LOG_PATH, GENES_LOG_PATH)
 
     if not ip_summaries:
         print("No IP addresses found in log file")

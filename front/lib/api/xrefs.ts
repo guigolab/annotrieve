@@ -1,7 +1,7 @@
 import { getXrefsApiBase, joinUrl } from "@/lib/config/env"
 import { buildQuery, type Query } from "@/lib/api/base"
-import type { AliasMode, AnnotationGeneRow, AnnotationGenesResponse, GeneXrefsResponse, AnnotationNamespacesResponse,
-  FeatureTypesResponse, NamespaceAccessionsResponse, HitsMatch, HitsResponse, LociResponse, NamesResponse, DownloadBody, DownloadEstimate, DownloadQuota, DownloadStatus, DistributionPointsResponse, DistributionsResponse, SequencesDownload, XrefsErrorDetail } from "@/lib/api/xrefs-types"
+import type { AliasMode, AnnotationGenesResponse, GeneXrefsResponse,
+  HitsMatch, HitsResponse, LociResponse, NamesResponse, DownloadBody, DownloadEstimate, DownloadQuota, DownloadStatus, DistributionPointsResponse, SequencesDownload, XrefsErrorDetail } from "@/lib/api/xrefs-types"
 import {
   MAX_NAMES_GET,
   MAX_NAMES_POST,
@@ -164,32 +164,6 @@ export function searchHits(params: HitsSearchParams, init?: RequestInit) {
   )
 }
 
-export interface DistributionsParams {
-  names: string[]
-  /** Clades to group by (at most 50); none gives one column with everything. */
-  columns?: { id: string; taxids: number[] }[]
-  include_taxids?: number[] | null
-  exclude_taxids?: number[] | null
-  sources?: string[] | null
-  alias?: AliasMode
-}
-
-/** Gene length per clade (`POST /distributions`): one summary row per (gene, clade). */
-export function searchDistributions(params: DistributionsParams, init?: RequestInit) {
-  return xrefsPost<DistributionsResponse>(
-    "/distributions",
-    {
-      names: params.names,
-      columns: params.columns?.length ? params.columns : undefined,
-      include_taxids: params.include_taxids?.length ? params.include_taxids : undefined,
-      exclude_taxids: params.exclude_taxids?.length ? params.exclude_taxids : undefined,
-      sources: params.sources?.length ? params.sources : undefined,
-      alias: params.alias,
-    },
-    init,
-  )
-}
-
 /** One dot per annotation of one clade for one exact gene (`GET /distributions/{taxid}/points`). */
 export function getDistributionPoints(
   taxid: number,
@@ -214,6 +188,9 @@ export interface NamesSearchParams {
   /** Count only annotations from these sources. */
   sources?: string[] | null
   alias?: AliasMode
+  /** One page of the names: `limit` up to 1,000 (default 500), from `offset`. */
+  limit?: number
+  offset?: number
 }
 
 /** Prefix discovery (`GET /names`). */
@@ -226,6 +203,8 @@ export function searchNames(params: NamesSearchParams, init?: RequestInit) {
       exclude_taxids: canonicalTaxidCsv(params.exclude_taxids),
       sources: canonicalSourcesCsv(params.sources),
       alias: params.alias,
+      limit: params.limit,
+      offset: params.offset,
     },
     init,
   )
@@ -285,8 +264,8 @@ export function searchLoci(params: LociSearchParams, init?: RequestInit) {
 }
 
 /**
- * Plain link to a streamed loci export (`tsv` | `ndjson`) for an `<a href>` download.
- * The query goes in the URL, so keep it to GET-sized name lists.
+ * Plain link to a streamed loci export (`tsv` | `ndjson`) for an `<a href>` download: the server
+ * names the file (`Content-Disposition`). The query goes in the URL, so keep it to GET-sized name lists.
  */
 export function lociExportUrl(
   params: Omit<LociSearchParams, "cursor" | "dry_run">,
@@ -340,11 +319,6 @@ export function listAnnotationGenes(
   )
 }
 
-/** The feature types of one annotation's gene list, with their row counts. */
-export function listFeatureTypes(annotationId: string, init?: RequestInit) {
-  return xrefsGet<FeatureTypesResponse>(`/annotations/${encodeURIComponent(annotationId)}/feature-types`, undefined, init)
-}
-
 /**
  * Genes of one annotation for names that include prefix terms, through `/loci`.
  * Rows are shaped like the per-annotation route's, with `matches[].input` set to the term that
@@ -370,7 +344,8 @@ async function listAnnotationGenesByLoci(
   )
   const rows = (res.rows ?? []).slice(offset, offset + limit)
   return {
-    total: res.n_loci_upper_bound,
+    // No count (too many rows to count): a next cursor still means there are more, so the caller keeps paging.
+    total: res.n_loci_upper_bound ?? (res.next_cursor ? offset + limit + 1 : offset + rows.length),
     limit,
     offset,
     results: rows.map((r) => ({
@@ -395,18 +370,6 @@ async function listAnnotationGenesByLoci(
   }
 }
 
-export function getAnnotationGene(
-  annotationId: string,
-  localId: number,
-  init?: RequestInit,
-) {
-  return xrefsGet<AnnotationGeneRow>(
-    `/annotations/${encodeURIComponent(annotationId)}/genes/${localId}`,
-    undefined,
-    init,
-  )
-}
-
 export function listGeneXrefs(
   annotationId: string,
   localId: number,
@@ -428,29 +391,6 @@ export function listGeneXrefs(
       namespace: params?.namespace,
       level: params?.level,
     },
-    init,
-  )
-}
-
-/** The databases one annotation has identifiers from, with their accession counts. */
-export function listAnnotationNamespaces(annotationId: string, init?: RequestInit) {
-  return xrefsGet<AnnotationNamespacesResponse>(
-    `/annotations/${encodeURIComponent(annotationId)}/namespaces`,
-    undefined,
-    init,
-  )
-}
-
-/** Accessions of one database in one annotation; `prefix` needs 3+ characters. */
-export function listNamespaceAccessions(
-  annotationId: string,
-  namespace: string,
-  params?: { prefix?: string; limit?: number; offset?: number },
-  init?: RequestInit,
-) {
-  return xrefsGet<NamespaceAccessionsResponse>(
-    `/annotations/${encodeURIComponent(annotationId)}/namespaces/${encodeURIComponent(namespace)}/accessions`,
-    { prefix: params?.prefix || undefined, limit: params?.limit, offset: params?.offset },
     init,
   )
 }
@@ -507,6 +447,9 @@ export interface XrefsHealth {
   data_version?: string
   /** Annotations indexed and those whose GFF carries at least one gene name (newer builds). */
   corpus?: { n_annotations: number; n_annotations_with_names: number }
+  /** When the published index was built, and the Annotrieve catalogue it was built from (ISO). */
+  built_at?: string
+  catalogue_date?: string
 }
 
 /** Readiness of the published index; `corpus` says how much of it a name search can reach. */

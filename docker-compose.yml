@@ -77,6 +77,9 @@ services:
     volumes:
       - ${ANNOTATIONS_DATA_PATH}:${LOCAL_ANNOTATIONS_DIR}
       - /data/annotrieve/logs:${LOCAL_LOGS_PATH}:ro  # Read-only access to nginx logs
+      - /data/annotrieve-xrefs/logs:/var/log/genes:ro  # The Genes API's nginx log, read by the usage job
+    environment:
+      - GENES_LOGS_PATH=/var/log/genes
     env_file:
       - .env
     depends_on:

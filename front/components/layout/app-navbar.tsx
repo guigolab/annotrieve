@@ -14,7 +14,7 @@ import {
 import { useUIStore } from "@/lib/stores/ui"
 import { cn } from "@/lib/utils"
 
-const NavLink = ({ href, active, children }: { href: string; active: boolean; children: React.ReactNode }) => (
+const NavLink = ({ href, active, badge, children }: { href: string; active: boolean; badge?: string; children: React.ReactNode }) => (
   <Link
     href={href}
     className={cn(
@@ -26,6 +26,11 @@ const NavLink = ({ href, active, children }: { href: string; active: boolean; ch
     )}
   >
     {children}
+    {badge && (
+      <span className="absolute -right-7 -top-2.5 rounded-sm bg-secondary px-1 py-px text-[9px] font-semibold uppercase leading-none tracking-wide text-secondary-foreground">
+        {badge}
+      </span>
+    )}
   </Link>
 )
 
@@ -54,8 +59,7 @@ export function AppNavbar() {
           <div className="hidden sm:flex items-center gap-6" role="navigation" aria-label="Main pages">
             <NavLink href="/annotations" active={isAnnotations}>Annotations</NavLink>
             <NavLink href="/taxonomy" active={isTaxonomy}>Taxonomy</NavLink>
-            {/* Genes is in a private beta: reachable by its URL, listed only while you are on it */}
-            {isGenes && <NavLink href="/genes" active>Genes</NavLink>}
+            <NavLink href="/genes" active={isGenes} badge="beta">Genes</NavLink>
           </div>
         </div>
 
@@ -88,6 +92,22 @@ export function AppNavbar() {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-44">
+              {/* The page links are hidden in the bar on a phone: they are here instead. */}
+              <div className="sm:hidden">
+                <DropdownMenuItem asChild>
+                  <Link href="/annotations/">Annotations</Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link href="/taxonomy/">Taxonomy</Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link href="/genes/" className="flex items-center gap-2">
+                    Genes
+                    <span className="rounded-sm bg-secondary px-1 py-px text-[9px] font-semibold uppercase leading-none tracking-wide text-secondary-foreground">beta</span>
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </div>
               <DropdownMenuItem asChild>
                 <Link href="/community/" className="flex items-center gap-2">
                   <Users className="h-3.5 w-3.5" />

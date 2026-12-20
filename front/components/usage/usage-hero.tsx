@@ -41,7 +41,7 @@ export function UsageHero({ summary, loading, className }: UsageHeroProps) {
       <div className="space-y-2 max-w-3xl">
         <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">Public usage</h1>
         <p className="text-sm sm:text-base text-muted-foreground leading-relaxed">
-          Anonymous usage of Annotrieve&apos;s API — UI, CLI, and scripts. We never store IP
+          Anonymous usage of Annotrieve&apos;s APIs (annotations and genes) — UI, CLI, and scripts. We never store IP
           addresses; counts reflect distinct clients with API activity (hashed fingerprints and
           approximate country only).
         </p>
